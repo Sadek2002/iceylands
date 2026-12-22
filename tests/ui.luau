@@ -38,7 +38,11 @@ local services = {
 local gui = roblox.Instance.new("ScreenGui")
 gui.AbsoluteSize = roblox.Vector2.new(1280, 720)
 local cache = {}
+local delayed = {}
 local environment = {
+    task = { delay = function(seconds, callback)
+        table.insert(delayed, { seconds = seconds, run = callback })
+    end },
     _G = {},
     game = { GetService = function(_, name) return assert(services[name], name) end },
     Instance = { new = function(class, parent)
@@ -63,10 +67,10 @@ end
 environment._G.IceylandsLoader = { LoadModule = loadModule }
 
 local config = loadModule("src/core/Config.lua").new()
-local lastToast
+local notifications = loadModule("src/core/Notifications.lua").new(gui)
 local app = {
     Config = config, State = config:Load("Default"),
-    Toasts = { Push = function(_, message) lastToast = message end },
+    Toasts = notifications,
     Destroy = function() end,
 }
 local window = loadModule("src/ui/Window.lua").new(gui, app)
@@ -113,12 +117,25 @@ assert(not window.Save.Visible)
 find("TextBox", "21M")
 click("Add item")
 label("Within cap")
+local alert = notifications.Visible[1]
+assert(alert.Parent == notifications.Holder and delayed[1].seconds == 6)
+assert(notifications.Holder.AnchorPoint == roblox.Vector2.new(1, 1))
+find("TextLabel", "◆  ITEM FOUND", alert)
+find("TextLabel", "PREVIEW", alert)
+find("TextLabel", "Huge Robot", alert)
+find("TextLabel", "20.3M gems", alert)
+find("TextLabel", "Cap  21M", alert)
+click("×", alert)
+delayed[1].run()
+assert(#notifications.Visible == 0)
 assert(window.Save.Visible)
 assert(#app.State.Items == 2 and app.State.Items[2].maxGems == 21000000)
 click("Edit", label("Huge Robot").Parent)
 fill("Max gems", "0")
 click("Apply changes")
-assert(lastToast:find("positive") and app.State.Items[2].maxGems == 21000000)
+label("Enter a positive whole gem amount, like 20.3M.")
+assert(app.State.Items[2].maxGems == 21000000)
+delayed[#delayed].run()
 click("Cancel")
 click("Edit", label("Exclusive Egg 75").Parent)
 fill("Max gems", "175M")
@@ -137,6 +154,18 @@ assert(#app.State.Items == 2)
 typeText(find("TextBox"), "missing")
 assert(label("No items match your search.").Parent.Visible)
 click("Sniping settings")
+assert(#notifications.Visible == 1)
+find("TextLabel", "Exclusive Egg 75", notifications.Visible[1])
+click("Preview alert")
+local first = delayed[#delayed]
+click("Preview alert")
+first.run()
+assert(#notifications.Visible == 2)
+find("TextLabel", "Huge Robot", notifications.Visible[2])
+delayed[#delayed].run()
+assert(#notifications.Visible == 1)
+click("×", notifications.Visible[1])
+assert(#notifications.Visible == 0)
 click("Pro")
 assert(app.State.PlaceId == "15588442388")
 click("", label("Auto hop").Parent)
@@ -151,11 +180,24 @@ click("Sniping settings")
 click("", label("Auto hop").Parent)
 click("Normal")
 assert(app.State.PlaceId == "15502339080")
+for _, timer in ipairs(delayed) do timer.run() end
+assert(#notifications.Visible == 0)
 app.State.Items = {}
 click("Items")
 assert(label("Add your first item or browse the catalog.").Parent.Visible)
+click("+ New item")
+fill("Item name", "Robot")
+fill("Max gems", "20M")
+click("", label("Partial name").Parent)
+click("Add item")
+assert(#notifications.Visible == 0)
+click("Edit", label("Robot").Parent)
+fill("Max gems", "20.3M")
+click("Apply changes")
+find("TextLabel", "Huge Robot", notifications.Visible[1])
+find("TextLabel", "Cap  20.3M", notifications.Visible[1])
 window:Toggle()
-assert(not window.Frame.Visible)
+assert(not window.Frame.Visible and notifications.Holder.Visible)
 window:Toggle()
 assert(window.Frame.Visible)
-print("Item list, search, editor, navigation, plaza preferences and preset save passed")
+print("Item list, search, editor, navigation, alerts, plaza preferences and preset save passed")
