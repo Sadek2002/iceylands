@@ -235,8 +235,10 @@ function Components.Segments(parent, names, current, callback)
     row.BackgroundTransparency = 1
     row.Size = UDim2.new(1, 0, 0, 38)
     row.Parent = parent
+    local buttons = {}
     for i, name in ipairs(names) do
         local button = Instance.new("TextButton")
+        buttons[name] = button
         button.Size = UDim2.new(1 / #names, -4, 1, 0)
         button.Position = UDim2.fromScale((i - 1) / #names, 0)
         button.BackgroundColor3 = name == current and Theme.Colors.Accent or Theme.Colors.PanelLight
@@ -247,9 +249,15 @@ function Components.Segments(parent, names, current, callback)
         button.Parent = row
         corner(button)
         button.Activated:Connect(function()
+            if buttons[current] then
+                buttons[current].BackgroundColor3 = Theme.Colors.PanelLight
+            end
+            current = name
+            button.BackgroundColor3 = Theme.Colors.Accent
             callback(name)
         end)
     end
+    return row
 end
 
 function Components.Button(parent, title, description, buttonText, callback)
