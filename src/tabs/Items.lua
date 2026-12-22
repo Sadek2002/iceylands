@@ -21,16 +21,18 @@ local function samplePrice(item)
     if item.uid then
         return nil
     end
-    local lowest
+    local lowest, match
     local term = item.name:lower()
     for _, sample in ipairs(Catalog) do
         local name = sample.name:lower()
         if (name == term or (item.partial and name:find(term, 1, true)))
             and (not item.class or sample.class:lower() == item.class:lower()) then
-            lowest = math.min(lowest or math.huge, sample.gems)
+            if not lowest or sample.gems < lowest then
+                lowest, match = sample.gems, sample.name
+            end
         end
     end
-    return lowest
+    return lowest, match
 end
 
 local function header(page, title)
@@ -95,7 +97,12 @@ local function editor(page, services)
             return
         end
         services.State.Items = valid
+        local saved = valid[index or #valid]
+        local sample, sampleName = samplePrice(saved)
         close(true)
+        if sample and sample <= saved.maxGems then
+            services.Toasts:PreviewItem(sampleName, gems(sample), gems(saved.maxGems))
+        end
     end, "primary")
     if index then
         local footer = Layout.Row(list, 34)

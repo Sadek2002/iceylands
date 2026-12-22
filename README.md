@@ -25,6 +25,11 @@ Use Presets to rebind the key or remove the UI.
 
 ## Sniping settings
 
+Use **Preview alert** to see a sample item notification in the bottom right.
+Adding or applying an item with a matching sample at or below your cap also
+shows the alert. It closes after six seconds or when you select **×**.
+Alerts use the offline catalog and never indicate a purchase.
+
 Set the scan interval and attempt limit. Auto hop reveals a single Normal or
 Pro plaza choice, idle time and cooldown. Turning it off keeps the selection.
 Imported custom place IDs remain until you choose a plaza. These are preview

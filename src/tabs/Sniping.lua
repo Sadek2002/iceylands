@@ -1,6 +1,7 @@
 local Runtime = _G.IceylandsLoader
 local Components = Runtime.LoadModule("src/ui/Components.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
+local Theme = Runtime.LoadModule("src/shared/Theme.lua")
 local Presets = Runtime.LoadModule("src/core/Presets.lua")
 
 local Sniping = {}
@@ -23,7 +24,12 @@ function Sniping.Mount(page, services)
         card.Position = UDim2.new(side * 0.5, side * 5, 0, 0)
     end
 
-    Layout.Section(list, "Listing preferences")
+    local heading = Layout.Row(list, 36)
+    local title = Layout.Text(heading, "Listing preferences", 13, Theme.Colors.AccentSoft, true)
+    title.Size = UDim2.new(1, -140, 1, 0)
+    Layout.Action(heading, "Preview alert", 126, 0, function()
+        services.Toasts:PreviewItem("Huge Robot", "20.3M", "21M")
+    end)
     local listing = Layout.Row(list, 76)
     slider(listing, 0, "ScanInterval", "Scan interval (s)", "Time between checks.")
     slider(listing, 1, "MaxTriesPerListing", "Attempt limit", "Attempts per listing.")
