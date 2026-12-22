@@ -1,7 +1,9 @@
 local TweenService = game:GetService("TweenService")
+local GuiService = game:GetService("GuiService")
 local Runtime = _G.IceylandsLoader
 local Theme = Runtime.LoadModule("src/shared/Theme.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
+local Presets = Runtime.LoadModule("src/core/Presets.lua")
 local colors = Theme.Colors
 local Notifications = {}
 Notifications.__index = Notifications
@@ -36,6 +38,51 @@ function Notifications.new(root)
     return self
 end
 
+function Notifications:Configure(services)
+    self.Services = services
+end
+
+function Notifications:_state()
+    local services = self.Services
+    return services and services.State or nil
+end
+
+function Notifications:_reducedMotion()
+    local ok, value = pcall(function()
+        return GuiService.ReducedMotionEnabled
+    end)
+    return ok and value or false
+end
+
+function Notifications:_animate(object, info, goal)
+    if self:_reducedMotion() then
+        for key, value in pairs(goal) do
+            object[key] = value
+        end
+        return
+    end
+    TweenService:Create(object, info, goal):Play()
+end
+
+function Notifications:_playSound()
+    local state = self:_state()
+    if not (state and state.ToastSounds) then
+        return
+    end
+    pcall(function()
+        local sound = Instance.new("Sound")
+        sound.SoundId = "rbxasset://sounds/click.mp3"
+        sound.Volume = 0.35
+        sound.Parent = self.Holder
+        if sound.Ended then
+            sound.Ended:Once(function()
+                sound:Destroy()
+            end)
+        end
+        sound:Play()
+    end)
+end
+
 function Notifications:_show(toast, duration, key)
     local visible = self.Visible
     local function dismiss()
@@ -57,6 +104,7 @@ function Notifications:_show(toast, duration, key)
     toast.Name = key or "Notice"
     table.insert(visible, toast)
     toast.Parent = self.Holder
+    self:_playSound()
     task.delay(duration, dismiss)
     return dismiss
 end
@@ -86,7 +134,12 @@ function Notifications:PreviewItem(name, price, cap)
     local limit = text("Cap  " .. cap, 148, 65, -164, 13, colors.Muted)
     limit.TextXAlignment = Enum.TextXAlignment.Right
 
-    local duration = 6
+    local duration = Presets.Defaults().ToastDuration
+    local state = self:_state()
+    if state and type(state.ToastDuration) == "number" then
+        local range = Presets.Limits.ToastDuration
+        duration = math.clamp(math.floor(state.ToastDuration), range[1], range[2])
+    end
     local dismiss = self:_show(toast, duration, "Sample • " .. name)
     local close = Layout.Action(toast, "×", 32, 6, dismiss)
     close.Position = UDim2.new(1, -6, 0, 21)
@@ -102,9 +155,11 @@ function Notifications:PreviewItem(name, price, cap)
     local bar = Layout.Round(Layout.Row(track, 3), 2)
     bar.BackgroundColor3 = colors.Success
     bar.BackgroundTransparency = 0
-    TweenService:Create(bar, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
-        Size = UDim2.fromOffset(0, 3),
-    }):Play()
+    if not self:_reducedMotion() then
+        TweenService:Create(bar, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
+            Size = UDim2.fromOffset(0, 3),
+        }):Play()
+    end
 end
 
 function Notifications:Push(message, tone)
@@ -133,7 +188,7 @@ function Notifications:Push(message, tone)
     label.Parent = toast
 
     toast.BackgroundTransparency = 1
-    TweenService:Create(toast, TweenInfo.new(0.18), { BackgroundTransparency = 0.12 }):Play()
+    self:_animate(toast, TweenInfo.new(0.18), { BackgroundTransparency = 0.12 })
 
     self:_show(toast, 2.4)
 end

@@ -34,6 +34,15 @@ function Sniping.Mount(page, services)
     slider(listing, 0, "ScanInterval", "Scan interval (s)", "Time between checks.")
     slider(listing, 1, "MaxTriesPerListing", "Attempt limit", "Attempts per listing.")
 
+    Layout.Section(list, "Alert preferences")
+    local alerts = Layout.Row(list, 76)
+    slider(alerts, 0, "ToastDuration", "Alert duration (s)", "How long item alerts stay.")
+    local sound = Components.Toggle(alerts, "Alert sound", "Play a short sound with alerts.", state.ToastSounds, function(on)
+        change("ToastSounds", on)
+    end)
+    sound.Size = UDim2.new(0.5, -5, 0, 56)
+    sound.Position = UDim2.new(0.5, 5, 0, 10)
+
     Layout.Section(list, "Plaza preferences")
     local hopControls = {}
     local function updateVisibility()

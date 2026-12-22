@@ -108,6 +108,45 @@ assert(not session.Files and session:Save("Test", restored))
 assert(session:Load("Test").ScanInterval == 2.4)
 print("Preset validation, JSON, snapshots, persistence and fallback passed")
 
+-- Preset management: rename, duplicate and delete.
+files.readOnly = false
+assert(store:Save("Manage", state))
+local ok, renamed = store:Rename("Manage", "Renamed")
+assert(ok and renamed == "Renamed" and store.Profiles.Renamed and not store.Profiles.Manage)
+assert(store.Active == "Renamed")
+assert(not store:Rename("Renamed", "Renamed"))
+assert(not store:Rename("Renamed", "") and not store:Rename("Missing", "X"))
+ok, renamed = store:Duplicate("Renamed", "Copy")
+assert(ok and renamed == "Copy" and store.Profiles.Copy and store.Profiles.Renamed)
+assert(store.Profiles.Copy.Items[1].maxGems == store.Profiles.Renamed.Items[1].maxGems)
+assert(not store:Duplicate("Copy", "Copy"))
+assert(not store:Delete("Renamed"))
+assert(store:Load("Copy"))
+assert(store:Load("Renamed"))
+ok = store:Delete("Copy")
+assert(ok and not store.Profiles.Copy and store.Profiles.Renamed)
+local reopenedStore = loadModule("src/core/Config.lua", files).new()
+assert(reopenedStore.Profiles.Renamed and not reopenedStore.Profiles.Manage and not reopenedStore.Profiles.Copy)
+print("Preset rename, duplicate and delete passed")
+
+-- Item enabled flags and toast preferences survive save, load and reopen.
+local toggled = assert(Config.Import([[{"Items":[
+    {"name":"Sloth","maxGems":"5M","enabled":false},
+    {"name":"Dog","maxGems":"5M"}]}]], state))
+assert(toggled.Items[1].enabled == false and toggled.Items[2].enabled == true)
+assert(store:Save("Toggled", toggled))
+assert(store:Load("Toggled").Items[1].enabled == false)
+local reopenedToggled = loadModule("src/core/Config.lua", files).new()
+assert(reopenedToggled:Load("Toggled").Items[1].enabled == false)
+assert(not Config.Import([[{"Items":[{"name":"Sloth","maxGems":"5M","enabled":"yes"}]}]], state))
+assert(Presets.Validate({ Items = {}, ToastDuration = 20 }).ToastDuration == 20)
+assert(Presets.Validate({ Items = {}, ToastDuration = 2 }).ToastDuration == 2)
+assert(not Presets.Validate({ Items = {}, ToastDuration = 21 }))
+assert(not Presets.Validate({ Items = {}, ToastDuration = 2.5 }))
+assert(Presets.Validate({ Items = {}, ToastSounds = true }).ToastSounds)
+assert(not Presets.Validate({ Items = {}, ToastSounds = 1 }))
+print("Item enabled flags and toast preference validation passed")
+
 local migrated = assert(Config.Import([[{"Items":[],"ExampleToggle":true,"ExampleSlider":75,
     "ForagingPreview":false,"ForagingRadius":120,"ForagingDelay":1.3,"ForagingStopDistance":7}]], state))
 assert(#migrated.Items == 0 and not migrated.ExampleToggle and not migrated.ForagingRadius)
