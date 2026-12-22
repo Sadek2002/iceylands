@@ -2,7 +2,6 @@ local fs = require("@lune/fs")
 local serde = require("@lune/serde")
 local roblox = require("@lune/roblox")
 local luau = require("@lune/luau")
-local Presets = require("../src/core/Presets")
 local constants = require("../src/shared/Constants")
 local catalog = require("../src/shared/Catalog")
 
@@ -11,15 +10,17 @@ local json = {
     JSONEncode = function(_, value) return serde.encode("json", value) end,
 }
 
+local mockGame = {
+    GetService = function(_, service) assert(service == "HttpService") return json end,
+}
 local modules = {
-    ["src/core/Presets.lua"] = Presets,
     ["src/shared/Constants.lua"] = constants,
     ["src/shared/Catalog.lua"] = catalog,
 }
 local function loadModule(path, files)
     local environment = {
         _G = { IceylandsLoader = { LoadModule = function(key) return assert(modules[key], key) end } },
-        game = { GetService = function(_, service) assert(service == "HttpService") return json end },
+        game = mockGame,
         Enum = roblox.Enum,
     }
     if files then
@@ -35,6 +36,21 @@ local function loadModule(path, files)
     return luau.load(fs.readFile(path), { environment = environment })()
 end
 
+local Guard = loadModule("src/core/Guard.lua")
+for _, placeId in ipairs({ 15502339080, 15588442388 }) do
+    mockGame.PlaceId = placeId
+    mockGame.GameId = 3317771874
+    assert(Guard.IsAllowed())
+    mockGame.GameId = 1
+    assert(not Guard.IsAllowed())
+end
+mockGame.GameId = 3317771874
+mockGame.PlaceId = 1
+assert(not Guard.IsAllowed())
+print("Plaza and universe checks passed")
+
+local Presets = loadModule("src/core/Presets.lua")
+modules["src/core/Presets.lua"] = Presets
 local files = {}
 local Config = loadModule("src/core/Config.lua", files)
 local store = Config.new()
