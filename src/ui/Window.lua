@@ -1,7 +1,8 @@
 local UserInputService = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
 local Runtime = _G.IceylandsLoader
 local Theme = Runtime.LoadModule("src/shared/Theme.lua")
+local Layout = Runtime.LoadModule("src/ui/Layout.lua")
+local colors = Theme.Colors
 local Assets = Runtime.LoadModule("src/shared/Assets.lua")
 local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 local SnowflakeSymbol = utf8.char(0x2744)
@@ -108,111 +109,67 @@ function Window.new(root, services)
     frame.Name = "MainWindow"
     frame.AnchorPoint = Vector2.new(0.5, 0.5)
     frame.Position = UDim2.fromScale(0.5, 0.5)
-    frame.Size = UDim2.fromOffset(560, 430)
-    frame.BackgroundColor3 = Theme.Colors.Panel
-    frame.BackgroundTransparency = 0.14
+    frame.BackgroundColor3 = colors.Background
     frame.Parent = root
-    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
+    Layout.Round(frame, 15)
+    local stroke = Instance.new("UIStroke", frame)
+    stroke.Color = colors.Stroke
+    stroke.Transparency = 0.3
 
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = Theme.Colors.Stroke
-    stroke.Transparency = 0.48
-    stroke.Parent = frame
-
-    local scale = Instance.new("UIScale")
-    scale.Parent = frame
+    local scale = Instance.new("UIScale", frame)
     local function fit()
         local size = root.AbsoluteSize
-        scale.Scale = math.clamp(math.min((size.X - 12) / 560, (size.Y - 12) / 430), 0.1, 1)
+        local width = math.clamp(size.X - 20, 560, 650)
+        frame.Size = UDim2.fromOffset(width, 526)
+        scale.Scale = math.clamp(math.min((size.X - 16) / width, (size.Y - 16) / 526), 0.1, 1)
     end
     root:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
     fit()
 
-    local header = Instance.new("Frame")
-    header.BackgroundTransparency = 1
-    header.Size = UDim2.new(1, 0, 0, 56)
-    header.Parent = frame
+    local header = Layout.Row(frame, 58)
     makeDraggable(header, frame)
+    local logo = Layout.Text(header, SnowflakeSymbol, 25, colors.Accent, true)
+    logo.Position = UDim2.fromOffset(18, 0)
+    logo.Size = UDim2.new(0, 30, 1, 0)
+    local title = Layout.Text(header, Constants.Name, 18, colors.Text, true)
+    title.Position = UDim2.fromOffset(50, 0)
+    title.Size = UDim2.new(0, 101, 1, 0)
+    local badge = Layout.Text(header, "PREVIEW", 10, colors.AccentSoft, true)
+    badge.Position = UDim2.fromOffset(151, 18)
+    badge.Size = UDim2.fromOffset(70, 22)
+    badge.BackgroundTransparency = 0
+    badge.BackgroundColor3 = colors.PanelLight
+    badge.TextXAlignment = Enum.TextXAlignment.Center
+    Layout.Round(badge, 6)
 
-    local logo = Instance.new("TextLabel")
-    logo.BackgroundTransparency = 1
-    logo.Position = UDim2.fromOffset(18, 13)
-    logo.Size = UDim2.fromOffset(28, 28)
-    logo.Font = Theme.FontBold
-    logo.Text = SnowflakeSymbol
-    logo.TextSize = 23
-    logo.TextColor3 = Theme.Colors.AccentSoft
-    logo.Parent = header
+    self.Profile = Layout.Text(header, "", 12, colors.Muted)
+    self.Profile.Position = UDim2.fromOffset(230, 0)
+    self.Profile.Size = UDim2.new(1, -412, 1, 0)
+    self.Profile.TextXAlignment = Enum.TextXAlignment.Right
+    self.Save = Layout.Action(header, "Save preset", 102, 67, function()
+        local ok, message = services.Config:Save(services.Config.Active, services.State)
+        if ok then
+            self:SetDirty(false)
+        end
+        services.Toasts:Push(message, ok and "success" or nil)
+    end)
+    self:SetDirty(false)
 
-    local title = Instance.new("TextLabel")
-    title.BackgroundTransparency = 1
-    title.Position = UDim2.fromOffset(52, 0)
-    title.Size = UDim2.new(1, -140, 1, 0)
-    title.Font = Theme.FontBold
-    title.TextSize = 16
-    title.TextColor3 = Theme.Colors.Text
-    title.TextXAlignment = Enum.TextXAlignment.Left
-    title.Text = Constants.Name
-    title.Parent = header
+    local tabArea = Layout.Row(frame, 42)
+    tabArea.Position = UDim2.fromOffset(20, 58)
+    tabArea.Size = UDim2.new(1, -40, 0, 42)
+    local tabs = Instance.new("UIListLayout", tabArea)
+    tabs.FillDirection = Enum.FillDirection.Horizontal
+    tabs.SortOrder = Enum.SortOrder.LayoutOrder
+    tabs.Padding = UDim.new(0, 10)
+    local divider = Layout.Row(frame, 1)
+    divider.Position = UDim2.fromOffset(0, 100)
+    divider.BackgroundTransparency = 0
+    divider.BackgroundColor3 = colors.PanelLight
 
-    local close = Instance.new("TextButton")
-    close.AnchorPoint = Vector2.new(1, 0)
-    close.Position = UDim2.new(1, -16, 0, 12)
-    close.Size = UDim2.fromOffset(32, 32)
-    close.BackgroundTransparency = 1
-    close.Font = Theme.Font
-    close.Text = "X"
-    close.TextSize = 26
-    close.TextColor3 = Theme.Colors.Text
-    close.Parent = header
-
-    local sidebar = Instance.new("Frame")
-    sidebar.Position = UDim2.fromOffset(0, 56)
-    sidebar.Size = UDim2.new(0, 164, 1, -56)
-    sidebar.BackgroundColor3 = Theme.Colors.Black
-    sidebar.BackgroundTransparency = 0.65
-    sidebar.Parent = frame
-
-    local tabArea = Instance.new("Frame")
-    tabArea.BackgroundTransparency = 1
-    tabArea.Position = UDim2.fromOffset(0, 0)
-    tabArea.Size = UDim2.new(1, 0, 1, -66)
-    tabArea.Parent = sidebar
-
-    local tabList = Instance.new("UIListLayout")
-    tabList.Padding = UDim.new(0, 8)
-    tabList.SortOrder = Enum.SortOrder.LayoutOrder
-    tabList.Parent = tabArea
-
-    local tabPad = Instance.new("UIPadding")
-    tabPad.PaddingTop = UDim.new(0, 10)
-    tabPad.PaddingLeft = UDim.new(0, 14)
-    tabPad.PaddingRight = UDim.new(0, 10)
-    tabPad.Parent = tabArea
-
-    local bottomArea = Instance.new("Frame")
-    bottomArea.BackgroundTransparency = 1
-    bottomArea.AnchorPoint = Vector2.new(0, 1)
-    bottomArea.Position = UDim2.new(0, 0, 1, 0)
-    bottomArea.Size = UDim2.new(1, 0, 0, 66)
-    bottomArea.Parent = sidebar
-
-    local bottomList = Instance.new("UIListLayout")
-    bottomList.Padding = UDim.new(0, 8)
-    bottomList.SortOrder = Enum.SortOrder.LayoutOrder
-    bottomList.Parent = bottomArea
-
-    local bottomPad = Instance.new("UIPadding")
-    bottomPad.PaddingTop = UDim.new(0, 10)
-    bottomPad.PaddingLeft = UDim.new(0, 14)
-    bottomPad.PaddingRight = UDim.new(0, 10)
-    bottomPad.Parent = bottomArea
-
-    local content = Instance.new("Frame")
-    content.Position = UDim2.fromOffset(164, 56)
-    content.Size = UDim2.new(1, -164, 1, -56)
-    content.BackgroundTransparency = 1
-    content.Parent = frame
+    local content = Layout.Row(frame, 0)
+    content.Position = UDim2.fromOffset(20, 116)
+    content.Size = UDim2.new(1, -40, 1, -132)
 
     local iconButton = Instance.new("ImageButton")
     iconButton.Name = "MinimizedIcon"
@@ -244,22 +201,17 @@ function Window.new(root, services)
     end
 
     local function minimize()
-        TweenService:Create(frame, TweenInfo.new(0.18), { Size = UDim2.fromOffset(520, 390), BackgroundTransparency = 1 }):Play()
-        task.wait(0.18)
         frame.Visible = false
         iconButton.Visible = true
     end
 
     local function restore()
         frame.Visible = true
-        frame.Size = UDim2.fromOffset(540, 410)
-        frame.BackgroundTransparency = 0.3
         iconButton.Visible = false
-        TweenService:Create(frame, TweenInfo.new(0.18), { Size = UDim2.fromOffset(560, 430), BackgroundTransparency = 0.14 }):Play()
     end
 
-    close.MouseButton1Click:Connect(minimize)
-
+    local minimizeButton = Layout.Action(header, "—", 34, 20, minimize)
+    minimizeButton.TextSize = 17
     makeDraggableClick(iconButton, iconButton, restore, {
         CircleHitbox = true,
         CircleRadiusScale = 0.47,
@@ -267,9 +219,7 @@ function Window.new(root, services)
 
     self.Root = root
     self.Frame = frame
-    self.Sidebar = sidebar
     self.TabArea = tabArea
-    self.BottomArea = bottomArea
     self.Content = content
     self.Minimize = minimize
     self.Restore = restore
@@ -345,78 +295,45 @@ function Window:Destroy()
     end
 end
 
-function Window:AddTab(name, icon, mount, options)
-    options = options or {}
+function Window:SetDirty(dirty)
+    self.Profile.Text = self.Services.Config.Active .. (dirty and "  •  Unsaved" or "")
+    self.Profile.TextColor3 = dirty and colors.Warning or colors.Muted
+    self.Save.BackgroundColor3 = dirty and colors.Accent or colors.PanelLight
+    self.Save.TextColor3 = dirty and colors.Black or colors.Text
+end
 
+function Window:AddTab(name, width, mount)
     local button = Instance.new("TextButton")
-    button.Size = UDim2.new(1, 0, 0, 46)
-    button.BackgroundColor3 = Theme.Colors.PanelLight
+    button.Size = UDim2.fromOffset(width, 42)
     button.BackgroundTransparency = 1
-    button.Font = Theme.Font
+    button.Font = Theme.FontBold
     button.TextSize = 14
-    button.TextColor3 = Theme.Colors.Muted
-    button.TextXAlignment = Enum.TextXAlignment.Left
-    button.Text = "   " .. name
-    button.Parent = options.Bottom and self.BottomArea or self.TabArea
-    Instance.new("UICorner", button).CornerRadius = UDim.new(0, 7)
-
-    button.MouseButton1Click:Connect(function()
-        self:SelectTab(name)
+    button.Text = name
+    button.Parent = self.TabArea
+    local line = Layout.Row(button, 3)
+    line.Position = UDim2.new(0, 0, 1, -3)
+    line.BackgroundTransparency = 0
+    line.BackgroundColor3 = colors.Accent
+    Layout.Round(line, 2)
+    button.Activated:Connect(function()
+        if self.Selected ~= name then
+            self:SelectTab(name)
+        end
     end)
-
-    self.Tabs[name] = {
-        Button = button,
-        Mount = mount,
-    }
+    self.Tabs[name] = { Button = button, Line = line, Mount = mount }
 end
 
 function Window:SelectTab(name)
-    local tab = self.Tabs[name]
-    if not tab then
-        return
-    end
-
+    local tab = assert(self.Tabs[name], name)
+    self.Selected = name
+    self.Save.Visible = name ~= "Presets" and not (name == "Items" and self.Services.ItemDraft)
+    self.Profile.Size = UDim2.new(1, self.Save.Visible and -412 or -304, 1, 0)
     for tabName, item in pairs(self.Tabs) do
-        local selected = tabName == name
-        item.Button.BackgroundTransparency = selected and 0.18 or 1
-        item.Button.TextColor3 = selected and Theme.Colors.Text or Theme.Colors.Muted
+        item.Line.Visible = tabName == name
+        item.Button.TextColor3 = tabName == name and colors.Accent or colors.Muted
     end
-
     self.Content:ClearAllChildren()
-
-    local page = Instance.new("Frame")
-    page.BackgroundTransparency = 1
-    page.Position = UDim2.fromOffset(20, 14)
-    page.Size = UDim2.new(1, -40, 1, -24)
-    page.Parent = self.Content
-
-    local title = Instance.new("TextLabel")
-    title.BackgroundTransparency = 1
-    title.Size = UDim2.new(1, 0, 0, 34)
-    title.Font = Theme.FontBold
-    title.TextSize = 22
-    title.TextColor3 = Theme.Colors.Text
-    title.TextXAlignment = Enum.TextXAlignment.Left
-    title.Text = name
-    title.Parent = page
-
-    local list = Instance.new("ScrollingFrame")
-    list.Position = UDim2.fromOffset(0, 48)
-    list.Size = UDim2.new(1, 0, 1, -48)
-    list.BackgroundTransparency = 1
-    list.BorderSizePixel = 0
-    list.CanvasSize = UDim2.fromOffset(0, 0)
-    list.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    list.ScrollBarThickness = 4
-    list.ScrollingDirection = Enum.ScrollingDirection.Y
-    list.Parent = page
-
-    local layout = Instance.new("UIListLayout")
-    layout.Padding = UDim.new(0, 8)
-    layout.SortOrder = Enum.SortOrder.LayoutOrder
-    layout.Parent = list
-
-    tab.Mount(list)
+    tab.Mount(self.Content, self.Services)
 end
 
 return Window

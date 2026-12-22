@@ -6,10 +6,9 @@ local Config = Runtime.LoadModule("src/core/Config.lua")
 local LoadingScreen = Runtime.LoadModule("src/ui/LoadingScreen.lua")
 local Window = Runtime.LoadModule("src/ui/Window.lua")
 local Notifications = Runtime.LoadModule("src/core/Notifications.lua")
-local BoothsTab = Runtime.LoadModule("src/tabs/Booths.lua")
-local GeneralTab = Runtime.LoadModule("src/tabs/General.lua")
-local ForagingTab = Runtime.LoadModule("src/tabs/Foraging.lua")
-local SettingsTab = Runtime.LoadModule("src/tabs/Settings.lua")
+local Items = Runtime.LoadModule("src/tabs/Items.lua")
+local Sniping = Runtime.LoadModule("src/tabs/Sniping.lua")
+local PresetTab = Runtime.LoadModule("src/tabs/Presets.lua")
 
 local Main = {}
 
@@ -198,18 +197,10 @@ function Main.Start()
     end
     services.Destroy = destroy
 
-    local function add(name, tab, options)
-        app:AddTab(name, nil, function(container)
-            tab.Mount(container, services)
-        end, options)
-    end
-
-    add("General", GeneralTab)
-    add("Booths", BoothsTab)
-    app:AddTab("Combat", "Lock", function() end)
-    add("Foraging", ForagingTab)
-    add("Settings", SettingsTab, { Bottom = true })
-    app:SelectTab("Booths")
+    app:AddTab("Items", 76, Items.Mount)
+    app:AddTab("Sniping settings", 154, Sniping.Mount)
+    app:AddTab("Presets", 90, PresetTab.Mount)
+    app:SelectTab("Items")
     app:SetHotkey(services.State.ToggleKey)
     if config.Warning then
         toasts:Push(config.Warning)
