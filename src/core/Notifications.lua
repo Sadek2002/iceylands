@@ -51,6 +51,7 @@ function Notifications:Push(message, tone)
     label.TextSize = 14
     label.TextColor3 = colors.Text
     label.TextXAlignment = Enum.TextXAlignment.Left
+    label.TextWrapped = true
     label.Text = message
     label.Parent = toast
 

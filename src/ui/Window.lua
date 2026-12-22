@@ -9,6 +9,13 @@ local SnowflakeSymbol = utf8.char(0x2744)
 local Window = {}
 Window.__index = Window
 
+local function track(handle, signal, callback)
+    local connection = signal:Connect(callback)
+    handle.Destroying:Once(function()
+        connection:Disconnect()
+    end)
+end
+
 local function makeDraggable(handle, target)
     local dragging = false
     local dragStart
@@ -22,13 +29,13 @@ local function makeDraggable(handle, target)
         end
     end)
 
-    UserInputService.InputEnded:Connect(function(input)
+    track(handle, UserInputService.InputEnded, function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragging = false
         end
     end)
 
-    UserInputService.InputChanged:Connect(function(input)
+    track(handle, UserInputService.InputChanged, function(input)
         if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
             local delta = input.Position - dragStart
             target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
@@ -69,7 +76,7 @@ local function makeDraggableClick(handle, target, onClick, options)
         end
     end)
 
-    UserInputService.InputChanged:Connect(function(input)
+    track(handle, UserInputService.InputChanged, function(input)
         if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
             local delta = input.Position - dragStart
             moved = math.max(moved, delta.Magnitude)
@@ -77,7 +84,7 @@ local function makeDraggableClick(handle, target, onClick, options)
         end
     end)
 
-    UserInputService.InputEnded:Connect(function(input)
+    track(handle, UserInputService.InputEnded, function(input)
         if not dragging then
             return
         end
@@ -111,6 +118,15 @@ function Window.new(root, services)
     stroke.Color = Theme.Colors.Stroke
     stroke.Transparency = 0.48
     stroke.Parent = frame
+
+    local scale = Instance.new("UIScale")
+    scale.Parent = frame
+    local function fit()
+        local size = root.AbsoluteSize
+        scale.Scale = math.clamp(math.min((size.X - 12) / 560, (size.Y - 12) / 430), 0.1, 1)
+    end
+    root:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+    fit()
 
     local header = Instance.new("Frame")
     header.BackgroundTransparency = 1
@@ -244,13 +260,7 @@ function Window.new(root, services)
 
     close.MouseButton1Click:Connect(minimize)
 
-    makeDraggableClick(iconButton, iconButton, function()
-        if getgenv and getgenv().IceylandsIgnoreReopenClicks then
-            return
-        end
-
-        restore()
-    end, {
+    makeDraggableClick(iconButton, iconButton, restore, {
         CircleHitbox = true,
         CircleRadiusScale = 0.47,
     })

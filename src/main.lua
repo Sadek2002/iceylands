@@ -6,8 +6,7 @@ local Config = Runtime.LoadModule("src/core/Config.lua")
 local LoadingScreen = Runtime.LoadModule("src/ui/LoadingScreen.lua")
 local Window = Runtime.LoadModule("src/ui/Window.lua")
 local Notifications = Runtime.LoadModule("src/core/Notifications.lua")
-local Performance = Runtime.LoadModule("src/core/Performance.lua")
-local DemoWorld = Runtime.LoadModule("src/core/DemoWorld.lua")
+local BoothsTab = Runtime.LoadModule("src/tabs/Booths.lua")
 local GeneralTab = Runtime.LoadModule("src/tabs/General.lua")
 local ForagingTab = Runtime.LoadModule("src/tabs/Foraging.lua")
 local SettingsTab = Runtime.LoadModule("src/tabs/Settings.lua")
@@ -15,6 +14,9 @@ local SettingsTab = Runtime.LoadModule("src/tabs/Settings.lua")
 local Main = {}
 
 local function getParent()
+    if game:GetService("RunService"):IsStudio() then
+        return game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+    end
     if typeof(gethui) == "function" then
         local ok, hui = pcall(gethui)
         if ok and hui then
@@ -140,7 +142,7 @@ local function confirmReinject(parent)
 end
 
 function Main.Start()
-    if not Guard.IsAllowed() then
+    if not game:GetService("RunService"):IsStudio() and not Guard.IsAllowed() then
         warn(Constants.Name .. " is not enabled for this experience.")
         return
     end
@@ -165,7 +167,7 @@ function Main.Start()
     root.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     root.Parent = parent
 
-    local state = Config.Load()
+    local config = Config.new()
     local toasts = Notifications.new(root)
 
     local loading = LoadingScreen.new(root)
@@ -179,96 +181,39 @@ function Main.Start()
     task.wait(1.75)
     loading:Destroy()
 
-    local app
+    local services = {
+        Config = config,
+        Toasts = toasts,
+        State = config:Load(config.Active),
+    }
+    local app = Window.new(root, services)
+    services.Window = app
 
     local function destroy()
-        Performance.Restore()
-        DemoWorld.Restore()
-
-        if getgenv then
-            getgenv().IceylandsIgnoreReopenClicks = nil
-        end
-
-        if app then
-            app:Destroy()
-            app = nil
-        end
-
+        app:Destroy()
         if getgenv then
             getgenv().IceylandsDestroy = nil
         end
+        root:Destroy()
+    end
+    services.Destroy = destroy
 
-        if root then
-            root:Destroy()
-            root = nil
-        end
+    local function add(name, tab, options)
+        app:AddTab(name, nil, function(container)
+            tab.Mount(container, services)
+        end, options)
     end
 
-    app = Window.new(root, {
-        Config = Config,
-        State = state,
-        Toasts = toasts,
-        Destroy = destroy,
-        Root = root,
-    })
-
-    app:AddTab("General", "Home", function(container)
-        GeneralTab.Mount(container, {
-            Config = Config,
-            State = state,
-            Toasts = toasts,
-        })
-    end)
-
+    add("General", GeneralTab)
+    add("Booths", BoothsTab)
     app:AddTab("Combat", "Lock", function() end)
-    app:AddTab("Foraging", "Foraging", function(container)
-        ForagingTab.Mount(container, {
-            Config = Config,
-            State = state,
-            Toasts = toasts,
-            Root = root,
-        })
-    end)
-    app:AddTab("Settings", "Settings", function(container)
-        SettingsTab.Mount(container, {
-            Config = Config,
-            State = state,
-            Toasts = toasts,
-            Destroy = destroy,
-            Root = root,
-            Window = app,
-        })
-    end, { Bottom = true })
-    app:SelectTab("General")
-
-    local perfOk, perfErr = pcall(function()
-        Performance.SetRenderingDisabled(root, state.DisableRendering)
-        Performance.SetFpsBoost(state.FpsBoost)
-    end)
-
-    if not perfOk then
-        warn(Constants.Name .. " performance setup failed: " .. tostring(perfErr))
+    add("Foraging", ForagingTab)
+    add("Settings", SettingsTab, { Bottom = true })
+    app:SelectTab("Booths")
+    app:SetHotkey(services.State.ToggleKey)
+    if config.Warning then
+        toasts:Push(config.Warning)
     end
-
-    local hotkeyOk, hotkeyErr = pcall(function()
-        return app:SetHotkey(state.ToggleKey)
-    end)
-
-    if not hotkeyOk then
-        warn(Constants.Name .. " hotkey setup failed: " .. tostring(hotkeyErr))
-    end
-
-    pcall(function()
-        DemoWorld.SetMovementDemo(state.MovementDemo)
-        DemoWorld.SetOverlayDemo(root, state.OverlayDemo)
-        DemoWorld.SetAutoCollectDemo(state.AutoCollectDemo, function(name)
-            toasts:Push("Collected " .. name, "success")
-        end)
-
-        if getgenv then
-            getgenv().IceylandsIgnoreReopenClicks = state.MovementDemo or state.AutoCollectDemo
-        end
-    end)
 
     if getgenv then
         getgenv().IceylandsDestroy = destroy

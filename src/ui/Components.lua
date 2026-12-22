@@ -92,7 +92,8 @@ function Components.Toggle(parent, title, description, initial, callback)
     return card
 end
 
-function Components.Slider(parent, title, description, min, max, initial, callback)
+function Components.Slider(parent, title, description, min, max, initial, callback, step)
+    step = step or 1
     local card = Components.Card(parent, 102)
     local value = initial
 
@@ -111,6 +112,7 @@ function Components.Slider(parent, title, description, min, max, initial, callba
     desc.BackgroundTransparency = 1
     desc.Position = UDim2.fromOffset(14, 36)
     desc.Size = UDim2.new(1, -100, 0, 18)
+    desc.TextTruncate = Enum.TextTruncate.AtEnd
     desc.Font = Theme.Font
     desc.TextSize = 12
     desc.TextColor3 = Theme.Colors.Muted
@@ -156,8 +158,9 @@ function Components.Slider(parent, title, description, min, max, initial, callba
     local dragging = false
     local function setFromX(x)
         local alpha = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
-        value = math.floor(min + (max - min) * alpha + 0.5)
-        fill.Size = UDim2.new(alpha, 0, 1, 0)
+        local steps = math.round((max - min) * alpha / step)
+        value = math.clamp(math.round((min + steps * step) * 100) / 100, min, max)
+        fill.Size = UDim2.new((value - min) / (max - min), 0, 1, 0)
         valueBox.Text = tostring(value)
         callback(value)
     end
@@ -167,19 +170,86 @@ function Components.Slider(parent, title, description, min, max, initial, callba
         setFromX(x)
     end)
 
-    game:GetService("UserInputService").InputEnded:Connect(function(input)
+    local ended = UserInputService.InputEnded:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragging = false
         end
     end)
 
-    game:GetService("UserInputService").InputChanged:Connect(function(input)
+    local changed = UserInputService.InputChanged:Connect(function(input)
         if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
             setFromX(input.Position.X)
         end
     end)
 
+    card.Destroying:Once(function()
+        ended:Disconnect()
+        changed:Disconnect()
+    end)
     return card
+end
+
+function Components.Field(parent, title, initial, placeholder, multiline)
+    local card = Components.Card(parent, multiline and 162 or 58)
+    local label = Instance.new("TextLabel")
+    label.BackgroundTransparency = 1
+    label.Position = UDim2.fromOffset(14, 0)
+    label.Size = UDim2.new(1, -28, 0, multiline and 36 or 58)
+    label.Font = Theme.FontBold
+    label.TextSize = 13
+    label.TextColor3 = Theme.Colors.Text
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Text = title
+    label.Parent = card
+
+    local box = Instance.new("TextBox")
+    box.BackgroundColor3 = Theme.Colors.Black
+    box.BackgroundTransparency = 0.22
+    box.Position = UDim2.fromOffset(multiline and 14 or 126, multiline and 36 or 10)
+    box.Size = UDim2.new(1, multiline and -28 or -140, 0, multiline and 114 or 38)
+    box.ClearTextOnFocus = false
+    box.Font = multiline and Enum.Font.Code or Theme.Font
+    box.TextSize = 13
+    box.TextColor3 = Theme.Colors.Text
+    box.PlaceholderColor3 = Theme.Colors.Muted
+    box.PlaceholderText = placeholder or ""
+    box.MultiLine = multiline == true
+    box.TextWrapped = multiline == true
+    box.TextXAlignment = Enum.TextXAlignment.Left
+    box.TextYAlignment = multiline and Enum.TextYAlignment.Top or Enum.TextYAlignment.Center
+    box.ClipsDescendants = true
+    box.Text = tostring(initial)
+    box.Parent = card
+    corner(box, UDim.new(0, 6))
+
+    local padding = Instance.new("UIPadding")
+    padding.PaddingLeft = UDim.new(0, 8)
+    padding.PaddingRight = UDim.new(0, 8)
+    padding.PaddingTop = UDim.new(0, multiline and 8 or 0)
+    padding.Parent = box
+    return box
+end
+
+function Components.Segments(parent, names, current, callback)
+    local row = Instance.new("Frame")
+    row.BackgroundTransparency = 1
+    row.Size = UDim2.new(1, 0, 0, 38)
+    row.Parent = parent
+    for i, name in ipairs(names) do
+        local button = Instance.new("TextButton")
+        button.Size = UDim2.new(1 / #names, -4, 1, 0)
+        button.Position = UDim2.fromScale((i - 1) / #names, 0)
+        button.BackgroundColor3 = name == current and Theme.Colors.Accent or Theme.Colors.PanelLight
+        button.Font = Theme.FontBold
+        button.TextSize = 13
+        button.TextColor3 = Theme.Colors.Text
+        button.Text = name
+        button.Parent = row
+        corner(button)
+        button.Activated:Connect(function()
+            callback(name)
+        end)
+    end
 end
 
 function Components.Button(parent, title, description, buttonText, callback)
@@ -349,6 +419,7 @@ function Components.Keybind(parent, title, description, initial, callback, captu
         end)
     end)
 
+    card.Destroying:Once(stopCapture)
     return control
 end
 
