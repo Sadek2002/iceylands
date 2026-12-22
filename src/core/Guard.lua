@@ -4,7 +4,8 @@ local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 local Guard = {}
 
 function Guard.IsAllowed()
-    return game.PlaceId == Constants.PlaceId and game.GameId == Constants.GameId
+    return game.GameId == Constants.GameId
+        and (game.PlaceId == Constants.PlaceIds.Normal or game.PlaceId == Constants.PlaceIds.Pro)
 end
 
 return Guard

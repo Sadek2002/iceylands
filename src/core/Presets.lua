@@ -1,8 +1,13 @@
+local Runtime = _G.IceylandsLoader
+local Constants = Runtime.LoadModule("src/shared/Constants.lua")
+
 local Presets = {}
 
--- Display metadata for the offline catalog, independent of the experience guard.
-Presets.PreviewUniverse = "3317771874"
-Presets.Plazas = { Normal = "15502339080", Pro = "15588442388" }
+Presets.PreviewUniverse = tostring(Constants.GameId)
+Presets.Plazas = {
+    Normal = tostring(Constants.PlaceIds.Normal),
+    Pro = tostring(Constants.PlaceIds.Pro),
+}
 
 Presets.Limits = {
     ScanInterval = { 0.1, 30, 0.1 },
