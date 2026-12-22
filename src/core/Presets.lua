@@ -1,5 +1,9 @@
 local Presets = {}
 
+-- Display metadata for the offline catalog, independent of the experience guard.
+Presets.PreviewUniverse = "3317771874"
+Presets.Plazas = { Normal = "15502339080", Pro = "15588442388" }
+
 Presets.Limits = {
     ScanInterval = { 0.1, 30, 0.1 },
     HopScanInterval = { 1, 600, 1 },
@@ -21,7 +25,7 @@ function Presets.Defaults()
         ForagingDelay = 1.3,
         ForagingStopDistance = 7,
         HopEnabled = true,
-        PlaceId = "",
+        PlaceId = Presets.Plazas.Normal,
         HopScanInterval = 45,
         HopCooldown = 10,
         ScanInterval = 1.5,
@@ -46,7 +50,7 @@ end
 
 function Presets.PlaceId(value)
     if value == "" then
-        return ""
+        return Presets.Plazas.Normal
     end
     if type(value) == "number" and value > 0 and value <= 9007199254740991 and value % 1 == 0 then
         value = string.format("%.0f", value)

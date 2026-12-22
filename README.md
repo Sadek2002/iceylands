@@ -19,9 +19,10 @@ Use Settings to rebind the key or remove the UI.
 - **Catalog**: choose from 12 sample names. Prices are illustrative, using the
   lowest observed price per name in the sample. The count shows how many saved
   rules have at least one sample within their cap. No individual UIDs are included.
-- **Timing**: the hopping toggle, place ID, idle time, cooldown, scan interval and
-  attempts are preview values only. Blank means current place. The place ID
-  does not alter the existing experience restriction outside Studio.
+- **Timing**: Auto Hop reveals a single Normal or Pro plaza selection. Normal
+  is the default. Turning Auto Hop off preserves the selection. Existing custom
+  place IDs are retained until a plaza is chosen. These are preview preferences
+  only. They do not check access, change the experience restriction or teleport.
 
 ## Presets
 

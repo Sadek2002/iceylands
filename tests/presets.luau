@@ -104,7 +104,15 @@ modules["src/ui/Components.lua"] = {
         controls[title] = box
         return box
     end,
-    Segments = function(_, _, _, select) controls.select = select end,
+    Segments = function(_, names, current, select)
+        local row = { current = current, select = select }
+        controls[names[1]] = row
+        return row
+    end,
+    TextBlock = function(_, title, text)
+        controls[title] = { Text = text }
+        return {}, controls[title]
+    end,
     Toggle = function(_, title, _, _, change) controls[title] = change end,
     Slider = function(_, title, _, _, _, _, change) controls[title] = change end,
 }
@@ -117,7 +125,7 @@ function services.Window:SelectTab(tab)
 end
 services.Window:SelectTab("Booths")
 assert(controls["Exclusive Egg 75"].description:find("Above cap"))
-controls.select("Catalog")
+controls.Items.select("Catalog")
 controls["Huge Robot"].click()
 controls["Max gems"].Text = "21M"
 controls["Add item"].click()
@@ -129,11 +137,23 @@ assert(controls["Offline preview"].description == "2 items  /  2 within cap")
 controls["Huge Robot"].click()
 controls["Remove item"].click()
 assert(#services.State.Items == 1)
-controls.select("Timing")
-controls["Server hopping"](false)
+controls.Items.select("Timing")
+assert(controls.Normal.Visible and controls.Normal.current == "Normal")
+assert(services.State.PlaceId == "15502339080")
+controls.Normal.select("Pro")
+assert(services.State.PlaceId == "15588442388")
+assert(controls["Plaza preview"].Text:find("3317771874  /  Pro"))
+controls["Auto Hop"](false)
+assert(not controls.Normal.Visible)
 controls["Idle time (s)"](55)
-controls["Place ID"].Text = "123456789"
-controls["Place ID"].commit()
-assert(services.State.PlaceId == "123456789" and not services.State.HopEnabled)
+assert(session:Save("Plaza", services.State))
+services.State = assert(session:Load("Plaza"))
+services.Window:SelectTab("Booths")
+assert(not controls.Normal.Visible and controls.Normal.current == "Pro")
+controls["Auto Hop"](true)
+assert(controls.Normal.Visible and services.State.HopEnabled)
+controls.Normal.select("Normal")
+assert(services.State.PlaceId == "15502339080")
+assert(Presets.PlaceId("") == services.State.PlaceId)
 assert(services.State.HopScanInterval == 55)
 print("Booths catalog, edit, removal and timing callbacks passed")

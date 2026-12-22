@@ -102,19 +102,26 @@ end
 
 local function timing(parent, services)
     local state = services.State
-    Components.Toggle(parent, "Server hopping", "Preview only. No teleports.", state.HopEnabled, function(enabled)
+    local selector
+    Components.Toggle(parent, "Auto Hop", "Preview only. No teleports.", state.HopEnabled, function(enabled)
         state.HopEnabled = enabled
+        selector.Visible = enabled
     end)
-    local place = Components.Field(parent, "Place ID", state.PlaceId, "Current place")
-    place.FocusLost:Connect(function()
-        local id = Presets.PlaceId(place.Text)
-        if id then
-            state.PlaceId = id
-        else
-            services.Toasts:Push("Enter a positive place ID")
-        end
-        place.Text = state.PlaceId
+    local selected = state.PlaceId == Presets.Plazas.Pro and "Pro" or "Normal"
+    if state.PlaceId ~= Presets.Plazas[selected] then
+        selected = nil
+    end
+    local details
+    local function description()
+        local label = selected or ("Custom " .. state.PlaceId)
+        return "Universe " .. Presets.PreviewUniverse .. "  /  " .. label .. "\nPro requires access."
+    end
+    selector = Components.Segments(parent, { "Normal", "Pro" }, selected, function(name)
+        selected = name
+        state.PlaceId = Presets.Plazas[name]
+        details.Text = description()
     end)
+    selector.Visible = state.HopEnabled
 
     local function slider(key, title, description)
         local range = Presets.Limits[key]
@@ -126,6 +133,8 @@ local function timing(parent, services)
     slider("HopCooldown", "Cooldown (s)", "Delay between simulated hops.")
     slider("ScanInterval", "Scan interval (s)", "Time between sample checks.")
     slider("MaxTriesPerListing", "Attempts per item", "Maximum attempts in the preset.")
+    local _, body = Components.TextBlock(parent, "Plaza preview", description(), 104)
+    details = body
 end
 
 function Booths.Mount(parent, services)
