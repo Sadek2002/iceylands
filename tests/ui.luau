@@ -73,6 +73,7 @@ local function tween(_, object, info, goal)
 end
 local services = {
     GuiService = { ReducedMotionEnabled = false },
+    RunService = { PreRender = {} },
     UserInputService = {
         WindowFocusReleased = signal(input, "blur"),
         InputBegan = signal(input, "began"), InputChanged = signal(input, "changed"), InputEnded = signal(input, "ended"),
@@ -101,7 +102,7 @@ local environment = {
     end },
     TweenInfo = { new = function(duration) return { duration = duration } end },
 }
-for _, key in ipairs({ "Vector2", "UDim", "UDim2", "Color3", "Enum" }) do
+for _, key in ipairs({ "Vector2", "UDim", "UDim2", "Color3", "ColorSequence", "Enum" }) do
     environment[key] = roblox[key]
 end
 local function loadModule(path)
@@ -111,6 +112,52 @@ local function loadModule(path)
     return cache[path]
 end
 environment._G.IceylandsLoader = { LoadModule = loadModule }
+
+local loading = loadModule("src/ui/LoadingScreen.lua")
+local screen = roblox.Instance.new("Folder")
+gui.Parent = screen
+local frames, last, peak = 0, 0, 0
+local firstPixel, firstY
+function services.RunService.PreRender:Wait()
+    local overlay = assert(gui:FindFirstChild("LoadingOverlay"))
+    local panel = overlay:FindFirstChild("Intro")
+    local progress = panel:FindFirstChild("Track"):FindFirstChild("Progress").Size.X.Scale
+    local percent = tonumber(panel:FindFirstChild("Percent").Text:match("%d+"))
+    assert(progress >= last and progress <= 1 and math.abs(progress * 100 - percent) <= 1)
+    assert(panel:FindFirstChild("Emblem"):FindFirstChild("Snowflake"))
+    if overlay.BackgroundTransparency > 0 then
+        assert(panel.GroupTransparency > 0.98)
+    end
+    local particle = assert(overlay:FindFirstChild("SnowPixel"))
+    if frames == 0 then
+        firstPixel, firstY = particle, particle.Position.Y.Offset
+        assert(progress == 0 and panel.GroupTransparency == 1)
+    elseif frames == 10 then
+        assert(firstPixel == particle and particle.Position.Y.Offset ~= firstY)
+        gui.AbsoluteSize = roblox.Vector2.new(320, 480)
+    elseif frames == 12 then
+        assert(panel:FindFirstChildOfClass("UIScale").Scale < 1)
+    end
+    frames += 1
+    last, peak = progress, math.max(peak, overlay.BackgroundTransparency)
+    assert(frames < 60)
+    return 1 / 30
+end
+loading.play(gui, "Default", 1)
+assert(frames == 50 and last == 1 and peak > 0.95 and not gui:FindFirstChild("LoadingOverlay"))
+services.GuiService.ReducedMotionEnabled = true
+loading.play(gui, "Default", 0)
+assert(frames == 50 and not gui:FindFirstChild("LoadingOverlay"))
+services.GuiService.ReducedMotionEnabled = false
+function services.RunService.PreRender:Wait()
+    gui.Parent = nil
+    return 1 / 30
+end
+loading.play(gui, "Default", 2)
+assert(not gui:FindFirstChild("LoadingOverlay"))
+gui.Parent = screen
+gui.AbsoluteSize = roblox.Vector2.new(1280, 720)
+print("Loading progress, snowfall, resize, reduced motion and early cleanup passed")
 
 local config = loadModule("src/core/Config.lua").new()
 local notifications = loadModule("src/core/Notifications.lua").new(gui)
