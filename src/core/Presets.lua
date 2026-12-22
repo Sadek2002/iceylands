@@ -13,6 +13,7 @@ Presets.Limits = {
     HopScanInterval = { 1, 600, 1 },
     HopCooldown = { 0, 120, 1 },
     MaxTriesPerListing = { 1, 10, 1 },
+    ToastDuration = { 2, 20, 1 },
 }
 
 function Presets.Defaults()
@@ -24,6 +25,8 @@ function Presets.Defaults()
         HopCooldown = 10,
         ScanInterval = 1.5,
         MaxTriesPerListing = 6,
+        ToastDuration = 6,
+        ToastSounds = false,
         Items = { { name = "Exclusive Egg 75", class = "Egg", maxGems = 160000000 } },
     }
 end
@@ -108,6 +111,7 @@ function Presets.Items(rows)
         local uid = uuid(row.uid or row.uuid)
         local gems = Presets.Gems(row.maxGems)
         if not gems or not (uid or name) or (row.partial ~= nil and type(row.partial) ~= "boolean")
+            or (row.enabled ~= nil and type(row.enabled) ~= "boolean")
             or (row.name ~= nil and not name) or (row.class ~= nil and not class)
             or (row.uid ~= nil and not uid) or (row.uuid ~= nil and uuid(row.uuid) ~= uid)
         then
@@ -118,7 +122,8 @@ function Presets.Items(rows)
             return nil, "Duplicate item " .. i
         end
         seen[key] = true
-        result[i] = { name = name, uid = uid, class = class, maxGems = gems, partial = row.partial or nil }
+        result[i] = { name = name, uid = uid, class = class, maxGems = gems, partial = row.partial or nil,
+            enabled = row.enabled ~= false }
     end
     return result
 end

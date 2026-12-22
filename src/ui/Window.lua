@@ -146,6 +146,7 @@ function Window:Destroy()
 end
 
 function Window:SetDirty(dirty)
+    self.Dirty = dirty
     self.Profile.Text = self.Services.Config.Active .. (dirty and "  •  Unsaved" or "")
     self.Profile.TextColor3 = dirty and colors.Warning or colors.Muted
     self.Save.BackgroundColor3 = dirty and colors.Accent or colors.PanelLight

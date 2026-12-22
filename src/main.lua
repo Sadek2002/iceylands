@@ -174,6 +174,7 @@ function Main.Start()
         Toasts = toasts,
         State = config:Load(config.Active),
     }
+    toasts:Configure(services)
     local app = Window.new(root, services)
     services.Window = app
 

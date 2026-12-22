@@ -73,6 +73,9 @@ local function editor(page, services)
     Components.Toggle(list, "Partial name", "Match text anywhere in the item name.", draft.partial, function(on)
         draft.partial = on
     end)
+    Components.Toggle(list, "Enabled", "Paused items are skipped while scanning.", draft.enabled ~= false, function(on)
+        draft.enabled = on
+    end)
 
     Layout.Action(bar, "Cancel", 86, 128, function() close(false) end)
     Layout.Action(bar, index and "Apply changes" or "Add item", 120, 0, function()
@@ -83,6 +86,7 @@ local function editor(page, services)
             class = class.Text ~= "" and class.Text or nil,
             maxGems = price.Text,
             partial = draft.partial,
+            enabled = draft.enabled ~= false,
         }
         local valid, err = Presets.Items(updated)
         if not valid then
@@ -98,10 +102,12 @@ local function editor(page, services)
         end
         services.State.Items = valid
         local saved = valid[index or #valid]
-        local sample, sampleName = samplePrice(saved)
         close(true)
-        if sample and sample <= saved.maxGems then
-            services.Toasts:PreviewItem(sampleName, gems(sample), gems(saved.maxGems))
+        if saved.enabled ~= false then
+            local sample, sampleName = samplePrice(saved)
+            if sample and sample <= saved.maxGems then
+                services.Toasts:PreviewItem(sampleName, gems(sample), gems(saved.maxGems))
+            end
         end
     end, "primary")
     if index then
@@ -140,6 +146,9 @@ local function entry(list, item, price, catalog, index, open)
     local meta = item.uid and ("UID • " .. item.uid:sub(1, 8)) or item.class or "Any class"
     if item.partial and not item.uid then
         meta ..= "  •  Partial"
+    end
+    if item.enabled == false then
+        meta ..= "  •  Paused"
     end
     local name = cell(row, item.name or item.uid, 60, 10, -348, colors.Text, 14, true)
     local detail = cell(row, meta, 60, 30, -348, colors.Muted, 12)
@@ -209,7 +218,7 @@ function Items.Mount(page, services)
     count.TextXAlignment = Enum.TextXAlignment.Right
 
     local columns = Layout.Row(page, 20)
-    columns.Position = UDim2.fromOffset(1, 96)
+    columns.Position = UDim2.fromOffset(1, 130)
     columns.Size = UDim2.new(1, -9, 0, 20)
     cell(columns, "ITEM", 12, 0, 80, colors.Muted, 11, true)
     if not catalog then
@@ -217,7 +226,7 @@ function Items.Mount(page, services)
     end
     cell(columns, "SAMPLE PRICE", -184, 0, 100, colors.Muted, 11, true)
 
-    local list = Layout.List(page, 121)
+    local list = Layout.List(page, 156)
     local rows = {}
     for i, item in ipairs(catalog and Catalog or items) do
         local index, price
@@ -236,26 +245,80 @@ function Items.Mount(page, services)
         local row = entry(list, item, price, catalog, index, function()
             edit(index and items[index] or { name = item.name, class = item.class, maxGems = price }, index)
         end)
-        rows[row] = table.concat({ item.name or "", item.class or "", item.uid or "" }, " "):lower()
+        rows[row] = {
+            row = row,
+            item = item,
+            text = table.concat({ item.name or "", item.class or "", item.uid or "" }, " "):lower(),
+        }
     end
+    local status
+    local filter
+    local function reindex()
+        for _, record in pairs(rows) do
+            record.order = nil
+        end
+        local ordered = {}
+        for _, record in pairs(rows) do
+            ordered[#ordered + 1] = record
+        end
+        local sort = services.ItemSort or "Name"
+        table.sort(ordered, function(a, b)
+            if sort == "Price" then
+                local left, right = a.item.maxGems or math.huge, b.item.maxGems or math.huge
+                if left ~= right then return left < right end
+            elseif sort == "Status" then
+                if (a.item.enabled ~= false) ~= (b.item.enabled ~= false) then
+                    return a.item.enabled ~= false
+                end
+            end
+            return (a.item.name or a.item.uid or "") < (b.item.name or b.item.uid or "")
+        end)
+        for slot, record in ipairs(ordered) do
+            record.row.LayoutOrder = slot
+            record.order = slot
+        end
+    end
+    status = Components.Segments(page, { "All", "Enabled", "Disabled" }, services.ItemStatus or "All", function(name)
+        services.ItemStatus = name
+        filter()
+    end)
+    status.Position = UDim2.fromOffset(0, 94)
+    status.Size = UDim2.fromOffset(210, 26)
+
+    local order = Components.Segments(page, { "Name", "Price", "Status" }, services.ItemSort or "Name", function(name)
+        services.ItemSort = name
+        reindex()
+    end)
+    order.Position = UDim2.fromOffset(222, 94)
+    order.Size = UDim2.fromOffset(190, 26)
+
     local empty = Layout.Row(list, 90)
     local message = Layout.Text(empty, "", 14, colors.Muted)
     message.TextXAlignment = Enum.TextXAlignment.Center
-    local function filter()
+    filter = function()
         services[queryKey] = search.Text
         local term = search.Text:lower()
+        local statusFilter = services.ItemStatus or "All"
         local visible = 0
-        for row, text in pairs(rows) do
-            row.Visible = text:find(term, 1, true) ~= nil
-            if row.Visible then
+        for _, record in pairs(rows) do
+            local item = record.item
+            local matches = term == "" or record.text:find(term, 1, true) ~= nil
+            local enabled = item.enabled ~= false
+            local passes = matches
+                and (statusFilter == "All" or (statusFilter == "Enabled") == enabled)
+            record.row.Visible = passes
+            if passes then
                 visible += 1
             end
         end
+        reindex()
         local total = catalog and #Catalog or #items
-        count.Text = term == "" and ("%d item%s"):format(total, total == 1 and "" or "s")
+        count.Text = term == "" and statusFilter == "All"
+            and ("%d item%s"):format(total, total == 1 and "" or "s")
             or ("%d of %d items"):format(visible, total)
         empty.Visible = visible == 0
-        message.Text = not catalog and #items == 0 and "Add your first item or browse the catalog." or "No items match your search."
+        message.Text = not catalog and #items == 0 and "Add your first item or browse the catalog."
+            or "No items match your filters."
         list.CanvasPosition = Vector2.zero
     end
     search:GetPropertyChangedSignal("Text"):Connect(filter)

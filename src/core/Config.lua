@@ -90,6 +90,94 @@ function Config:Save(name, state)
     return true, self.Files and "Preset saved" or "Saved for this session"
 end
 
+-- Rename a stored preset. Returns the new name or nil with a reason.
+function Config:Rename(old, new)
+    old = Presets.Name(old)
+    new = Presets.Name(new)
+    if not new then
+        return false, "Invalid preset name"
+    end
+    if not old or not self.Profiles[old] then
+        return false, "Preset not found"
+    end
+    if self.Profiles[new] then
+        return false, "A preset with that name already exists"
+    end
+    local profiles = table.clone(self.Profiles)
+    profiles[new] = table.clone(self.Profiles[old])
+    profiles[old] = nil
+    if self.Files then
+        local ok = pcall(function()
+            local active = self.Active == old and new or self.Active
+            local json = HttpService:JSONEncode({ active = active, profiles = profiles })
+            if not isfolder(Constants.Folder) then
+                makefolder(Constants.Folder)
+            end
+            writefile(Constants.ConfigFile, json)
+        end)
+        if not ok then
+            return false, "Could not write presets"
+        end
+    end
+    self.Profiles = profiles
+    if self.Active == old then
+        self.Active = new
+    end
+    return true, new
+end
+
+-- Delete a stored preset. The active preset cannot be deleted.
+function Config:Delete(name)
+    name = Presets.Name(name)
+    if not name or not self.Profiles[name] then
+        return false, "Preset not found"
+    end
+    if self.Active == name then
+        return false, "Load another preset before deleting this one"
+    end
+    local profiles = table.clone(self.Profiles)
+    profiles[name] = nil
+    if self.Files then
+        local ok = pcall(function()
+            local json = HttpService:JSONEncode({ active = self.Active, profiles = profiles })
+            writefile(Constants.ConfigFile, json)
+        end)
+        if not ok then
+            return false, "Could not write presets"
+        end
+    end
+    self.Profiles = profiles
+    return true, "Preset deleted"
+end
+
+-- Copy a stored preset under a fresh name. Returns the new name.
+function Config:Duplicate(name, copyName)
+    name = Presets.Name(name)
+    copyName = Presets.Name(copyName)
+    if not copyName then
+        return false, "Invalid preset name"
+    end
+    if not name or not self.Profiles[name] then
+        return false, "Preset not found"
+    end
+    if self.Profiles[copyName] then
+        return false, "A preset with that name already exists"
+    end
+    local profiles = table.clone(self.Profiles)
+    profiles[copyName] = Presets.Validate(self.Profiles[name])
+    if self.Files then
+        local ok = pcall(function()
+            local json = HttpService:JSONEncode({ active = self.Active, profiles = profiles })
+            writefile(Constants.ConfigFile, json)
+        end)
+        if not ok then
+            return false, "Could not write presets"
+        end
+    end
+    self.Profiles = profiles
+    return true, copyName
+end
+
 function Config.Import(text, current)
     if #text > 65536 then
         return nil, "JSON exceeds 64 KB"
