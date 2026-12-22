@@ -1,6 +1,6 @@
 # Iceylands
 
-Iceylands is a modular Roblox UI preview. Booths uses a static sample catalog.
+Iceylands is a modular Roblox UI preview. The snipe list uses a static sample catalog.
 The UI does not scan a game, send purchases, teleport, move a character or change performance settings.
 
 ## Studio preview
@@ -10,23 +10,29 @@ Insert the generated `Iceylands/IceylandsPreview.rbxm` under
 `StarterPlayer > StarterPlayerScripts` in a private Studio place and press Play.
 The model is Studio-only and includes the modules locally. It uses a snowflake
 fallback without a network request. Right Shift minimizes or restores the window.
-Use Settings to rebind the key or remove the UI.
+Use Presets to rebind the key or remove the UI.
 
-## Booths
+## Items
 
-- **Items**: add, edit or remove up to 100 entries. Apply edits before changing tabs.
-  Each entry has a separate whole-gem cap. Values such as `20.3M` are accepted.
-- **Catalog**: choose from 12 sample names. Prices are illustrative, using the
-  lowest observed price per name in the sample. The count shows how many saved
-  rules have at least one sample within their cap. No individual UIDs are included.
-- **Timing**: Auto Hop reveals a single Normal or Pro plaza selection. Normal
-  is the default. Turning Auto Hop off preserves the selection. Existing custom
-  place IDs are retained until a plaza is chosen. These are preview preferences
-  only. They do not check access, change the experience restriction or teleport.
+- Search by name, class or UID. Use **New item** to create a rule or open
+  **Catalog** to start with one of 12 sample items. The list supports 100 rules.
+- Each rule has its own gem cap. Enter whole gems or a shorthand like `20.3M`.
+  Sample prices show the lowest matching example. UID rules have no sample price.
+- **Edit** opens a draft. You can switch tabs without losing the draft.
+  Apply or cancel your changes, or confirm removal to delete an item.
+- **Save preset** in the header saves the current list and settings to the active
+  preset. Unapplied drafts are excluded.
+
+## Sniping settings
+
+Set the scan interval and attempt limit. Auto hop reveals a single Normal or
+Pro plaza choice, idle time and cooldown. Turning it off keeps the selection.
+Imported custom place IDs remain until you choose a plaza. These are preview
+preferences only and do not change which places are allowed.
 
 ## Presets
 
-Settings saves the current UI under the entered name. Saving an existing name
+Enter a name to save a separate preset. Saving an existing name
 replaces that preset. Load restores a snapshot. Export shows JSON in the text
 field and copies it when clipboard support is available.
 
@@ -53,5 +59,6 @@ Import edits the working copy. Save to update a named preset.
 
 ## Tests
 
-Run `lune run tests/presets.luau` for JSON, persistence, invalid input and
-Booths callback tests. The test uses in-memory files and no running game.
+Run `lune run tests/presets.luau` for JSON, persistence and validation tests.
+Run `lune run tests/ui.luau` to exercise the UI with simulated input and local
+Roblox instances. Neither suite requires a running game.

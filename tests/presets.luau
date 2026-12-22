@@ -108,68 +108,8 @@ assert(not session.Files and session:Save("Test", restored))
 assert(session:Load("Test").ScanInterval == 2.4)
 print("Preset validation, JSON, snapshots, persistence and fallback passed")
 
--- Exercise the tab callbacks without a renderer or a game session.
-local controls = {}
-modules["src/ui/Components.lua"] = {
-    Button = function(_, title, description, _, click)
-        controls[title] = { description = description, click = click }
-    end,
-    Field = function(_, title, value)
-        local box = { Text = tostring(value) }
-        box.FocusLost = { Connect = function(_, commit) box.commit = commit end }
-        controls[title] = box
-        return box
-    end,
-    Segments = function(_, names, current, select)
-        local row = { current = current, select = select }
-        controls[names[1]] = row
-        return row
-    end,
-    TextBlock = function(_, title, text)
-        controls[title] = { Text = text }
-        return {}, controls[title]
-    end,
-    Toggle = function(_, title, _, _, change) controls[title] = change end,
-    Slider = function(_, title, _, _, _, _, change) controls[title] = change end,
-}
-local booths = loadModule("src/tabs/Booths.lua")
-local services = { State = Presets.Defaults(), Window = {} }
-function services.Window:SelectTab(tab)
-    assert(tab == "Booths")
-    controls = {}
-    booths.Mount({}, services)
-end
-services.Window:SelectTab("Booths")
-assert(controls["Exclusive Egg 75"].description:find("Above cap"))
-controls.Items.select("Catalog")
-controls["Huge Robot"].click()
-controls["Max gems"].Text = "21M"
-controls["Add item"].click()
-assert(controls["Huge Robot"].description:find("Within cap"))
-controls["Exclusive Egg 75"].click()
-controls["Max gems"].Text = "175M"
-controls["Update item"].click()
-assert(controls["Offline preview"].description == "2 items  /  2 within cap")
-controls["Huge Robot"].click()
-controls["Remove item"].click()
-assert(#services.State.Items == 1)
-controls.Items.select("Timing")
-assert(controls.Normal.Visible and controls.Normal.current == "Normal")
-assert(services.State.PlaceId == "15502339080")
-controls.Normal.select("Pro")
-assert(services.State.PlaceId == "15588442388")
-assert(controls["Plaza preview"].Text:find("3317771874  /  Pro"))
-controls["Auto Hop"](false)
-assert(not controls.Normal.Visible)
-controls["Idle time (s)"](55)
-assert(session:Save("Plaza", services.State))
-services.State = assert(session:Load("Plaza"))
-services.Window:SelectTab("Booths")
-assert(not controls.Normal.Visible and controls.Normal.current == "Pro")
-controls["Auto Hop"](true)
-assert(controls.Normal.Visible and services.State.HopEnabled)
-controls.Normal.select("Normal")
-assert(services.State.PlaceId == "15502339080")
-assert(Presets.PlaceId("") == services.State.PlaceId)
-assert(services.State.HopScanInterval == 55)
-print("Booths catalog, edit, removal and timing callbacks passed")
+local migrated = assert(Config.Import([[{"Items":[],"ExampleToggle":true,"ExampleSlider":75,
+    "ForagingPreview":false,"ForagingRadius":120,"ForagingDelay":1.3,"ForagingStopDistance":7}]], state))
+assert(#migrated.Items == 0 and not migrated.ExampleToggle and not migrated.ForagingRadius)
+assert(Presets.PlaceId("") == "15502339080")
+print("Retired field migration passed")

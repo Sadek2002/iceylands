@@ -3,7 +3,6 @@ local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 
 local Presets = {}
 
-Presets.PreviewUniverse = tostring(Constants.GameId)
 Presets.Plazas = {
     Normal = tostring(Constants.PlaceIds.Normal),
     Pro = tostring(Constants.PlaceIds.Pro),
@@ -14,21 +13,11 @@ Presets.Limits = {
     HopScanInterval = { 1, 600, 1 },
     HopCooldown = { 0, 120, 1 },
     MaxTriesPerListing = { 1, 10, 1 },
-    ExampleSlider = { 0, 100, 1 },
-    ForagingRadius = { 25, 300, 1 },
-    ForagingStopDistance = { 4, 16, 1 },
-    ForagingDelay = { 0.2, 5, 0.1 },
 }
 
 function Presets.Defaults()
     return {
-        ExampleToggle = true,
-        ExampleSlider = 75,
         ToggleKey = "RightShift",
-        ForagingPreview = false,
-        ForagingRadius = 120,
-        ForagingDelay = 1.3,
-        ForagingStopDistance = 7,
         HopEnabled = true,
         PlaceId = Presets.Plazas.Normal,
         HopScanInterval = 45,
@@ -163,6 +152,12 @@ function Presets.ImportFilters(data, current)
     return Presets.Validate(copy)
 end
 
+-- Ignore retired demo fields when opening older presets.
+local retired = {
+    ExampleToggle = true, ExampleSlider = true, ForagingPreview = true,
+    ForagingRadius = true, ForagingDelay = true, ForagingStopDistance = true,
+}
+
 -- Rebuild from known fields so saved snapshots never share mutable item rows.
 function Presets.Validate(data)
     local state = Presets.Defaults()
@@ -195,7 +190,7 @@ function Presets.Validate(data)
             state[key] = value
         elseif type(state[key]) == "boolean" and type(value) == "boolean" then
             state[key] = value
-        else
+        elseif not retired[key] then
             return nil, "Unexpected preset field"
         end
     end

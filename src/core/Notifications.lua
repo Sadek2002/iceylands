@@ -10,6 +10,7 @@ function Notifications.new(root)
 
     local holder = Instance.new("Frame")
     holder.Name = "Toasts"
+    holder.ZIndex = 10
     holder.AnchorPoint = Vector2.new(1, 1)
     holder.Position = UDim2.new(1, -18, 1, -18)
     holder.Size = UDim2.fromOffset(280, 240)
