@@ -10,6 +10,9 @@ Insert the generated `Iceylands/IceylandsPreview.rbxm` under
 `StarterPlayer > StarterPlayerScripts` in a private Studio place and press Play.
 The model is Studio-only and includes the modules locally.
 
+The intro shows the active preset and item count over falling pixel snow.
+The progress bar tracks the intro animation. Reduced motion skips the intro.
+
 Press Right Shift or the minimize button to collapse the window into a floating
 snowflake. Drag the circle with a mouse or finger and tap it to restore the
 window. The window and icon remember their separate positions during the session.

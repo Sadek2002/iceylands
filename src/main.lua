@@ -169,17 +169,6 @@ function Main.Start()
     local config = Config.new()
     local toasts = Notifications.new(root)
 
-    local loading = LoadingScreen.new(root)
-    loading:Play({
-        { label = "Loading Interface", duration = 0.55 },
-        { label = "Preparing Config", duration = 0.45 },
-        { label = "Mounting Iceylands", duration = 0.35 },
-        { label = "Done", duration = 0.25 },
-    })
-
-    task.wait(1.75)
-    loading:Destroy()
-
     local services = {
         Config = config,
         Toasts = toasts,
@@ -201,6 +190,8 @@ function Main.Start()
     app:AddTab("Sniping settings", 154, Sniping.Mount)
     app:AddTab("Presets", 90, PresetTab.Mount)
     app:SelectTab("Items")
+    LoadingScreen.play(root, config.Active, #services.State.Items)
+    if not root.Parent then return end
     app:SetHotkey(services.State.ToggleKey)
     if config.Warning then
         toasts:Push(config.Warning)

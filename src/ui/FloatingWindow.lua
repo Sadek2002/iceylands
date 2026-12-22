@@ -2,54 +2,18 @@ local Input = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
 local TweenService = game:GetService("TweenService")
 local Runtime = _G.IceylandsLoader
-local Layout = Runtime.LoadModule("src/ui/Layout.lua")
-local colors = Runtime.LoadModule("src/shared/Theme.lua").Colors
+local Snowflake = Runtime.LoadModule("src/ui/Snowflake.lua")
 
 local FloatingWindow = {}
-local diameter = 64
-local center = Vector2.new(0.5, 0.5)
+local diameter = Snowflake.Diameter
 
 local function makeIcon(root)
     local button = Instance.new("ImageButton")
     button.Name = "MinimizedIcon"
-    button.AnchorPoint = center
-    button.Size = UDim2.fromOffset(diameter, diameter)
     button.AutoButtonColor = false
-    button.BackgroundColor3 = colors.Background
-    button.BackgroundTransparency = 0.46
-    button.ZIndex = 3
     button.Visible = false
+    local ring, snow = Snowflake.decorate(button)
     button.Parent = root
-    Layout.Round(button, diameter)
-
-    local ring = Instance.new("UIStroke", button)
-    ring.Color = colors.Text
-    ring.Transparency = 0.48
-    ring.Thickness = 1.5
-
-    -- Six rounded arms drawn in the UI so the icon also works offline.
-    local snow = Layout.Row(button, diameter)
-    snow.Name = "Snowflake"
-    local function line(parent, x, y, length, angle)
-        local bar = Instance.new("Frame")
-        bar.AnchorPoint = center
-        bar.Position = UDim2.new(0.5, x, 0.5, y)
-        bar.Size = UDim2.fromOffset(4, length)
-        bar.Rotation = angle
-        bar.BackgroundColor3 = Color3.new(1, 1, 1)
-        bar.BorderSizePixel = 0
-        bar.Parent = parent
-        Layout.Round(bar, 2)
-    end
-    for angle = 0, 120, 60 do
-        local axis = Layout.Row(snow, diameter)
-        axis.Rotation = angle
-        line(axis, 0, 0, 42, 0)
-        for _, side in ipairs({ -1, 1 }) do
-            line(axis, 3, side * 14, 10, -side * 45)
-            line(axis, -3, side * 14, 10, side * 45)
-        end
-    end
     return button, ring, snow
 end
 
@@ -66,15 +30,8 @@ local function snowTrail(root, drag, position)
         local size = math.random(2, 4)
         local x = math.round(origin.X) + math.random(-10, 10)
         local y = math.round(origin.Y) + math.random(-10, 10)
-        local pixel = Instance.new("Frame")
-        pixel.Name = "SnowPixel"
-        pixel.BackgroundColor3 = Color3.new(1, 1, 1)
-        pixel.BackgroundTransparency = 0.1
-        pixel.BorderSizePixel = 0
+        local pixel = Snowflake.pixel(root, size)
         pixel.Position = UDim2.fromOffset(x, y)
-        pixel.Size = UDim2.fromOffset(size, size)
-        pixel.ZIndex = 2
-        pixel.Parent = root
         local fall = TweenService:Create(pixel, TweenInfo.new(math.random(32, 54) / 100, Enum.EasingStyle.Linear), {
             Position = UDim2.fromOffset(x + math.random(-14, 14), y + math.random(16, 38)),
             BackgroundTransparency = 1,

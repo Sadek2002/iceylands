@@ -1,141 +1,128 @@
-local TweenService = game:GetService("TweenService")
-local Lighting = game:GetService("Lighting")
+local GuiService = game:GetService("GuiService")
+local RunService = game:GetService("RunService")
 local Runtime = _G.IceylandsLoader
-local Theme = Runtime.LoadModule("src/shared/Theme.lua")
-local Assets = Runtime.LoadModule("src/shared/Assets.lua")
 local Constants = Runtime.LoadModule("src/shared/Constants.lua")
+local Layout = Runtime.LoadModule("src/ui/Layout.lua")
+local Snowflake = Runtime.LoadModule("src/ui/Snowflake.lua")
+local colors = Runtime.LoadModule("src/shared/Theme.lua").Colors
 
 local LoadingScreen = {}
-LoadingScreen.__index = LoadingScreen
+local duration = 1.65
 
-function LoadingScreen.new(root)
-    local self = setmetatable({}, LoadingScreen)
+local function smooth(t)
+    t = math.clamp(t, 0, 1)
+    return t * t * (3 - 2 * t)
+end
 
-    local blur = Instance.new("BlurEffect")
-    blur.Name = "IceylandsBlur"
-    blur.Size = 8
-    blur.Parent = Lighting
+local function snowfall(overlay)
+    -- Reuse a fixed set of white pixels throughout the intro.
+    local flakes = {}
+    local count = math.clamp(math.floor(overlay.Parent.AbsoluteSize.X / 16), 32, 96)
+    for i = 1, count do
+        local size = math.random(2, 4)
+        flakes[i] = {
+            pixel = Snowflake.pixel(overlay, size),
+            x = (i - math.random()) / count,
+            y = math.random(),
+            speed = 16 * size + math.random(0, 24),
+            opacity = math.random(25, 75) / 100,
+        }
+    end
+    return function(time, visibility, viewport, scale)
+        local width, height = viewport.X, math.max(1, viewport.Y)
+        for _, flake in ipairs(flakes) do
+            local x = flake.x * width + 10 * math.sin(time * 2 + flake.y * 12)
+            local y = (flake.y * height + time * flake.speed) % height
+            -- Leave a quiet area around the title, preset and progress bar.
+            local edge = math.max(math.abs(x - width / 2) - 155 * scale, math.abs(y - height / 2) - 113 * scale)
+            flake.pixel.Position = UDim2.fromOffset(math.round(x), math.round(y))
+            flake.pixel.BackgroundTransparency = 1 - visibility * flake.opacity * smooth(edge / 36)
+        end
+    end
+end
+
+function LoadingScreen.play(root, preset, count)
+    if GuiService.ReducedMotionEnabled then return end
 
     local overlay = Instance.new("Frame")
     overlay.Name = "LoadingOverlay"
+    overlay.Active = true
+    overlay.ZIndex = 20
     overlay.Size = UDim2.fromScale(1, 1)
-    overlay.BackgroundColor3 = Color3.fromRGB(11, 25, 42)
-    overlay.BackgroundTransparency = 0.32
+    overlay.BackgroundColor3 = Color3.new(1, 1, 1)
+    overlay.BorderSizePixel = 0
     overlay.Parent = root
+    local sky = Instance.new("UIGradient", overlay)
+    sky.Color = ColorSequence.new(colors.Background, colors.PanelLight)
+    sky.Rotation = 90
+    local drift = snowfall(overlay)
 
-    local panel = Instance.new("Frame")
+    local panel = Instance.new("CanvasGroup")
+    panel.Name = "Intro"
+    panel.ZIndex = 3
     panel.AnchorPoint = Vector2.new(0.5, 0.5)
-    panel.Position = UDim2.fromScale(0.5, 0.5)
-    panel.Size = UDim2.fromOffset(420, 330)
-    panel.BackgroundColor3 = Theme.Colors.Panel
-    panel.BackgroundTransparency = 0.2
+    panel.BackgroundTransparency = 1
+    panel.Size = UDim2.fromOffset(360, 240)
     panel.Parent = overlay
-    Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 10)
+    local scale = Instance.new("UIScale", panel)
 
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = Theme.Colors.Stroke
-    stroke.Transparency = 0.45
-    stroke.Parent = panel
+    local circle = Instance.new("Frame", panel)
+    circle.Name = "Emblem"
+    local ring, snow = Snowflake.decorate(circle)
+    circle.Position = UDim2.new(0.5, 0, 0, 59)
+    local zoom = Instance.new("UIScale", circle)
 
-    local icon = Instance.new("TextLabel")
-    icon.BackgroundTransparency = 1
-    icon.Font = Theme.FontBold
-    icon.Text = "❄"
-    icon.TextColor3 = Theme.Colors.AccentSoft
-    icon.TextSize = 72
-    icon.TextScaled = false
-    icon.TextXAlignment = Enum.TextXAlignment.Center
-    icon.TextYAlignment = Enum.TextYAlignment.Center
-    icon.Size = UDim2.fromOffset(88, 88)
-    icon.AnchorPoint = Vector2.new(0.5, 0)
-    icon.Position = UDim2.new(0.5, 0, 0, 36)
-    icon.Parent = panel
+    local title = Layout.Text(panel, Constants.Name, 32, colors.Text, true)
+    title.Position = UDim2.fromOffset(0, 121)
+    title.Size = UDim2.fromOffset(360, 42)
+    title.TextXAlignment = Enum.TextXAlignment.Center
 
-    local title = Instance.new("TextLabel")
-    title.BackgroundTransparency = 1
-    title.Position = UDim2.fromOffset(0, 135)
-    title.Size = UDim2.new(1, 0, 0, 34)
-    title.Font = Theme.FontBold
-    title.TextSize = 28
-    title.TextColor3 = Theme.Colors.Text
-    title.Text = Constants.Name
-    title.Parent = panel
+    local summary = ("%s  •  %d item%s"):format(preset, count, count == 1 and "" or "s")
+    local caption = Layout.Text(panel, summary, 14, colors.Muted)
+    caption.Position = UDim2.fromOffset(20, 183)
+    caption.Size = UDim2.fromOffset(250, 22)
+    local percent = Layout.Text(panel, "0%", 14, colors.AccentSoft, true)
+    percent.Name = "Percent"
+    percent.Position = UDim2.fromOffset(280, 183)
+    percent.Size = UDim2.fromOffset(60, 22)
+    percent.TextXAlignment = Enum.TextXAlignment.Right
 
-    local status = Instance.new("TextLabel")
-    status.BackgroundTransparency = 1
-    status.Position = UDim2.fromOffset(0, 184)
-    status.Size = UDim2.new(1, 0, 0, 22)
-    status.Font = Theme.Font
-    status.TextSize = 15
-    status.TextColor3 = Theme.Colors.Text
-    status.Text = "Loading..."
-    status.Parent = panel
+    local track = Layout.Round(Instance.new("Frame", panel), 4)
+    track.Name = "Track"
+    track.Position = UDim2.fromOffset(20, 214)
+    track.Size = UDim2.fromOffset(320, 6)
+    track.BackgroundColor3 = colors.Stroke
+    track.BackgroundTransparency = 0.45
+    local fill = Layout.Round(Instance.new("Frame", track), 4)
+    fill.Name = "Progress"
+    fill.BackgroundColor3 = Color3.new(1, 1, 1)
+    Instance.new("UIGradient", fill).Color = ColorSequence.new(colors.Accent, colors.AccentSoft)
 
-    local bar = Instance.new("Frame")
-    bar.Position = UDim2.fromOffset(70, 226)
-    bar.Size = UDim2.new(1, -140, 0, 16)
-    bar.BackgroundColor3 = Theme.Colors.Black
-    bar.BackgroundTransparency = 0.35
-    bar.Parent = panel
-    Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
+    -- One clock drives the entire intro. Items is mounted underneath before the reveal.
+    local time = 0
+    while time < duration and root.Parent and overlay.Parent and not GuiService.ReducedMotionEnabled do
+        local viewport = root.AbsoluteSize
+        local fit = math.clamp(math.min((viewport.X - 20) / 360, (viewport.Y - 20) / 240), 0.1, 1)
+        local enter = 1 - (1 - math.min(1, time / 0.36)) ^ 3
+        -- Fade the lettering before revealing the list to keep both sets of text legible.
+        local exit = smooth((time - 1.30) / 0.16)
+        local reveal = smooth((time - 1.45) / (duration - 1.45))
+        local progress = smooth(time / 1.22)
+        local visibility = enter * (1 - exit)
 
-    local fill = Instance.new("Frame")
-    fill.Size = UDim2.fromScale(0, 1)
-    fill.BackgroundColor3 = Theme.Colors.Accent
-    fill.Parent = bar
-    Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
-
-    local percent = Instance.new("TextLabel")
-    percent.BackgroundTransparency = 1
-    percent.Position = UDim2.fromOffset(0, 255)
-    percent.Size = UDim2.new(1, 0, 0, 22)
-    percent.Font = Theme.FontBold
-    percent.TextSize = 14
-    percent.TextColor3 = Theme.Colors.Text
-    percent.Text = "0%"
-    percent.Parent = panel
-
-    self.Blur = blur
-    self.Overlay = overlay
-    self.Icon = icon
-    self.Fill = fill
-    self.Status = status
-    self.Percent = percent
-    self.Running = true
-
-    task.spawn(function()
-        while self.Running and icon.Parent do
-            TweenService:Create(icon, TweenInfo.new(1.1, Enum.EasingStyle.Linear), { Rotation = icon.Rotation + 180 }):Play()
-            task.wait(1.1)
-        end
-    end)
-
-    return self
-end
-
-function LoadingScreen:Play(steps)
-    task.spawn(function()
-        local total = #steps
-        for index, step in ipairs(steps) do
-            local alpha = index / total
-            self.Status.Text = step.label .. "..."
-            self.Percent.Text = tostring(math.floor(alpha * 100)) .. "%"
-            TweenService:Create(self.Fill, TweenInfo.new(step.duration), {
-                Size = UDim2.fromScale(alpha, 1),
-            }):Play()
-            task.wait(step.duration)
-        end
-    end)
-end
-
-function LoadingScreen:Destroy()
-    self.Running = false
-    if self.Blur then
-        self.Blur:Destroy()
+        overlay.BackgroundTransparency = reveal
+        panel.GroupTransparency = 1 - visibility
+        panel.Position = UDim2.new(0.5, 0, 0.5, math.round(16 * (1 - enter) - 12 * exit))
+        scale.Scale = fit
+        zoom.Scale = 1.4 * (0.8 + 0.2 * enter + 0.055 * math.sin(progress * math.pi))
+        snow.Rotation = -22 + 60 * progress
+        ring.Transparency = 0.48 - 0.25 * math.sin(progress * math.pi)
+        fill.Size = UDim2.fromScale(progress, 1)
+        percent.Text = ("%d%%"):format(math.floor(progress * 100))
+        drift(time, enter * (1 - reveal), viewport, fit)
+        time += RunService.PreRender:Wait()
     end
-    if self.Overlay then
-        self.Overlay:Destroy()
-    end
+    overlay:Destroy()
 end
 
 return LoadingScreen
