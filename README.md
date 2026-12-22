@@ -8,8 +8,13 @@ The UI does not scan a game, send purchases, teleport, move a character or chang
 Run `lune run tools/studio.luau` from the repository root with Lune 0.11.
 Insert the generated `Iceylands/IceylandsPreview.rbxm` under
 `StarterPlayer > StarterPlayerScripts` in a private Studio place and press Play.
-The model is Studio-only and includes the modules locally. It uses a snowflake
-fallback without a network request. Right Shift minimizes or restores the window.
+The model is Studio-only and includes the modules locally.
+
+Press Right Shift or the minimize button to collapse the window into a floating
+snowflake. Drag the circle with a mouse or finger and tap it to restore the
+window. The window and icon remember their separate positions during the session.
+The icon is drawn locally. The small white snow trail only appears during a drag.
+Reduced motion disables the trail and skips the window and tab transitions.
 Use Presets to rebind the key or remove the UI.
 
 ## Items

@@ -3,102 +3,14 @@ local Runtime = _G.IceylandsLoader
 local Theme = Runtime.LoadModule("src/shared/Theme.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local colors = Theme.Colors
-local Assets = Runtime.LoadModule("src/shared/Assets.lua")
+local FloatingWindow = Runtime.LoadModule("src/ui/FloatingWindow.lua")
+local TweenService = game:GetService("TweenService")
+local GuiService = game:GetService("GuiService")
 local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 local SnowflakeSymbol = utf8.char(0x2744)
 
 local Window = {}
 Window.__index = Window
-
-local function track(handle, signal, callback)
-    local connection = signal:Connect(callback)
-    handle.Destroying:Once(function()
-        connection:Disconnect()
-    end)
-end
-
-local function makeDraggable(handle, target)
-    local dragging = false
-    local dragStart
-    local startPos
-
-    handle.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            dragStart = input.Position
-            startPos = target.Position
-        end
-    end)
-
-    track(handle, UserInputService.InputEnded, function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-        end
-    end)
-
-    track(handle, UserInputService.InputChanged, function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            local delta = input.Position - dragStart
-            target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-        end
-    end)
-end
-
-local function makeDraggableClick(handle, target, onClick, options)
-    options = options or {}
-    local dragging = false
-    local dragStart
-    local startPos
-    local moved = 0
-
-    local function isInsideHitArea(position)
-        if not options.CircleHitbox then
-            return true
-        end
-
-        local absolutePosition = handle.AbsolutePosition
-        local absoluteSize = handle.AbsoluteSize
-        local center = absolutePosition + (absoluteSize / 2)
-        local radius = math.min(absoluteSize.X, absoluteSize.Y) * (options.CircleRadiusScale or 0.48)
-
-        return (Vector2.new(position.X, position.Y) - center).Magnitude <= radius
-    end
-
-    handle.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            if not isInsideHitArea(input.Position) then
-                return
-            end
-
-            dragging = true
-            dragStart = input.Position
-            startPos = target.Position
-            moved = 0
-        end
-    end)
-
-    track(handle, UserInputService.InputChanged, function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            local delta = input.Position - dragStart
-            moved = math.max(moved, delta.Magnitude)
-            target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-        end
-    end)
-
-    track(handle, UserInputService.InputEnded, function(input)
-        if not dragging then
-            return
-        end
-
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-
-            if moved <= 6 then
-                onClick()
-            end
-        end
-    end)
-end
 
 function Window.new(root, services)
     local self = setmetatable({}, Window)
@@ -116,18 +28,8 @@ function Window.new(root, services)
     stroke.Color = colors.Stroke
     stroke.Transparency = 0.3
 
-    local scale = Instance.new("UIScale", frame)
-    local function fit()
-        local size = root.AbsoluteSize
-        local width = math.clamp(size.X - 20, 560, 650)
-        frame.Size = UDim2.fromOffset(width, 526)
-        scale.Scale = math.clamp(math.min((size.X - 16) / width, (size.Y - 16) / 526), 0.1, 1)
-    end
-    root:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
-    fit()
-
     local header = Layout.Row(frame, 58)
-    makeDraggable(header, frame)
+    header.Name = "WindowHeader"
     local logo = Layout.Text(header, SnowflakeSymbol, 25, colors.Accent, true)
     logo.Position = UDim2.fromOffset(18, 0)
     logo.Size = UDim2.new(0, 30, 1, 0)
@@ -171,69 +73,17 @@ function Window.new(root, services)
     content.Position = UDim2.fromOffset(20, 116)
     content.Size = UDim2.new(1, -40, 1, -132)
 
-    local iconButton = Instance.new("ImageButton")
-    iconButton.Name = "MinimizedIcon"
-    iconButton.AnchorPoint = Vector2.new(0.5, 0.5)
-    iconButton.Position = UDim2.fromScale(0.5, 0.5)
-    iconButton.Size = UDim2.fromOffset(72, 72)
-    iconButton.BackgroundColor3 = Theme.Colors.Black
-    iconButton.BackgroundTransparency = 1
-    iconButton.Visible = false
-    iconButton.ScaleType = Enum.ScaleType.Crop
-    iconButton.Parent = root
-
-    local iconAsset = Assets.Get("MinimizedIcon")
-    if iconAsset then
-        iconButton.Image = iconAsset
-    else
-        iconButton.BackgroundTransparency = 0.08
-        iconButton.ImageTransparency = 1
-        Instance.new("UICorner", iconButton).CornerRadius = UDim.new(1, 0)
-
-        local fallback = Instance.new("TextLabel")
-        fallback.BackgroundTransparency = 1
-        fallback.Size = UDim2.fromScale(1, 1)
-        fallback.Font = Theme.FontBold
-        fallback.Text = SnowflakeSymbol
-        fallback.TextSize = 34
-        fallback.TextColor3 = Theme.Colors.AccentSoft
-        fallback.Parent = iconButton
-    end
-
-    local function minimize()
-        frame.Visible = false
-        iconButton.Visible = true
-    end
-
-    local function restore()
-        frame.Visible = true
-        iconButton.Visible = false
-    end
-
-    local minimizeButton = Layout.Action(header, "—", 34, 20, minimize)
+    self.Toggle = FloatingWindow.attach(root, frame, header)
+    local minimizeButton = Layout.Action(header, "—", 34, 20, self.Toggle)
     minimizeButton.TextSize = 17
-    makeDraggableClick(iconButton, iconButton, restore, {
-        CircleHitbox = true,
-        CircleRadiusScale = 0.47,
-    })
 
     self.Root = root
     self.Frame = frame
     self.TabArea = tabArea
     self.Content = content
-    self.Minimize = minimize
-    self.Restore = restore
     self.HotkeyConnection = nil
     self.HotkeyCapture = false
     return self
-end
-
-function Window:Toggle()
-    if self.Frame.Visible then
-        self.Minimize()
-    else
-        self.Restore()
-    end
 end
 
 function Window:SetHotkey(keyName)
@@ -325,6 +175,7 @@ end
 
 function Window:SelectTab(name)
     local tab = assert(self.Tabs[name], name)
+    local switching = self.Selected and self.Selected ~= name
     self.Selected = name
     self.Save.Visible = name ~= "Presets" and not (name == "Items" and self.Services.ItemDraft)
     self.Profile.Size = UDim2.new(1, self.Save.Visible and -412 or -304, 1, 0)
@@ -334,6 +185,13 @@ function Window:SelectTab(name)
     end
     self.Content:ClearAllChildren()
     tab.Mount(self.Content, self.Services)
+    if switching and not GuiService.ReducedMotionEnabled then
+        local info = TweenInfo.new(0.18, Enum.EasingStyle.Quart)
+        self.Content.Position = UDim2.fromOffset(20, 125)
+        TweenService:Create(self.Content, info, { Position = UDim2.fromOffset(20, 116) }):Play()
+        tab.Line.Size = UDim2.new(0.25, 0, 0, 3)
+        TweenService:Create(tab.Line, info, { Size = UDim2.new(1, 0, 0, 3) }):Play()
+    end
 end
 
 return Window

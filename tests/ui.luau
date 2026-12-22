@@ -6,21 +6,36 @@ local signals = {}
 local function signal(object, event)
     local key = object:GetDebugId() .. event
     if not signals[key] then
-        local connection = {}
-        function connection:Connect(callback)
-            self.fire = callback
-            return self
+        local eventSignal = {}
+        local listeners = {}
+        function eventSignal:Connect(callback)
+            local connection = {}
+            listeners[connection] = callback
+            function connection:Disconnect()
+                listeners[self] = nil
+            end
+            return connection
         end
-        connection.Once = connection.Connect
-        function connection:Disconnect()
-            self.fire = nil
+        function eventSignal:Once(callback)
+            local connection
+            connection = self:Connect(function(...)
+                connection:Disconnect()
+                callback(...)
+            end)
+            return connection
         end
-        signals[key] = connection
+        function eventSignal.fire(...)
+            for _, callback in pairs(table.clone(listeners)) do
+                callback(...)
+            end
+        end
+        signals[key] = eventSignal
     end
     return signals[key]
 end
 
 for event, class in pairs({
+    MouseEnter = "GuiObject", MouseLeave = "GuiObject",
     Activated = "GuiButton", InputBegan = "GuiObject", MouseButton1Down = "GuiButton", Destroying = "Instance",
 }) do
     roblox.implementProperty(class, event, function(object) return signal(object, event) end)
@@ -28,11 +43,41 @@ end
 roblox.implementMethod("Instance", "GetPropertyChangedSignal", signal)
 
 local input = roblox.Instance.new("Folder")
+local pending
+local pauseMotion = false
+local clock, pixels = 0, 0
+local function tween(_, object, info, goal)
+    local completed = signal(roblox.Instance.new("Folder"), "completed")
+    local function finish()
+        for key, value in pairs(goal) do
+            object[key] = value
+            object:GetPropertyChangedSignal(key).fire()
+        end
+        completed.fire(roblox.Enum.PlaybackState.Completed)
+    end
+    return {
+        Completed = completed,
+        Cancel = function() completed.fire(roblox.Enum.PlaybackState.Cancelled) end,
+        Play = function()
+            if object.Name == "SnowPixel" then
+                pixels += 1
+                assert(goal.BackgroundTransparency == 1 and goal.Position.Y.Offset > object.Position.Y.Offset)
+            end
+            if pauseMotion and object:IsA("NumberValue") and info.duration > 0 then
+                pending = { value = object, finish = finish }
+            else
+                finish()
+            end
+        end,
+    }
+end
 local services = {
+    GuiService = { ReducedMotionEnabled = false },
     UserInputService = {
+        WindowFocusReleased = signal(input, "blur"),
         InputBegan = signal(input, "began"), InputChanged = signal(input, "changed"), InputEnded = signal(input, "ended"),
     },
-    TweenService = { Create = function() return { Play = function() end } end },
+    TweenService = { Create = tween },
     HttpService = {},
 }
 local gui = roblox.Instance.new("ScreenGui")
@@ -40,6 +85,7 @@ gui.AbsoluteSize = roblox.Vector2.new(1280, 720)
 local cache = {}
 local delayed = {}
 local environment = {
+    os = { clock = function() return clock end },
     task = { delay = function(seconds, callback)
         table.insert(delayed, { seconds = seconds, run = callback })
     end },
@@ -53,7 +99,7 @@ local environment = {
         object.Parent = parent
         return object
     end },
-    TweenInfo = { new = function() return {} end },
+    TweenInfo = { new = function(duration) return { duration = duration } end },
 }
 for _, key in ipairs({ "Vector2", "UDim", "UDim2", "Color3", "Enum" }) do
     environment[key] = roblox[key]
@@ -201,3 +247,86 @@ assert(not window.Frame.Visible and notifications.Holder.Visible)
 window:Toggle()
 assert(window.Frame.Visible)
 print("Item list, search, editor, navigation, alerts, plaza preferences and preset save passed")
+
+-- Drag tests supply screen geometry explicitly because Lune has no UI renderer.
+local mouse = roblox.Enum.UserInputType.MouseButton1
+local movement = roblox.Enum.UserInputType.MouseMovement
+local touch = roblox.Enum.UserInputType.Touch
+local controls = services.UserInputService
+local icon = gui:FindFirstChild("MinimizedIcon")
+local function pointer(kind, x, y)
+    return { UserInputType = kind, Position = roblox.Vector2.new(x, y) }
+end
+local function press(kind)
+    local x, y = icon.Position.X.Offset, icon.Position.Y.Offset
+    icon.AbsoluteSize = roblox.Vector2.new(64, 64)
+    icon.AbsolutePosition = roblox.Vector2.new(x - 32, y - 32)
+    local contact = pointer(kind, x, y)
+    icon.InputBegan.fire(contact)
+    return contact
+end
+local function release(contact)
+    controls.InputEnded.fire(contact)
+end
+
+local header = window.Frame:FindFirstChild("WindowHeader")
+header.InputBegan.fire(pointer(mouse, 500, 140))
+controls.InputChanged.fire(pointer(movement, 600, 160))
+release(pointer(mouse, 600, 160))
+local resting = window.Frame.Position
+assert(resting == roblox.UDim2.fromOffset(740, 380))
+
+click("—")
+assert(icon.Visible and not window.Frame.Visible)
+local oldPosition = icon.Position
+local finger = press(touch)
+local other = pointer(touch, 950, 300)
+controls.InputChanged.fire(other)
+release(other)
+assert(icon.Position == oldPosition and icon.Visible and pixels == 0)
+finger.Position = roblox.Vector2.new(1500, -50)
+controls.InputChanged.fire(finger)
+release(finger)
+assert(pixels == 2 and not gui:FindFirstChild("SnowPixel"))
+assert(icon.Visible and icon.Position == roblox.UDim2.fromOffset(1238, 42))
+local moved = icon.Position
+press(mouse)
+controls.InputChanged.fire(pointer(movement, 700, 200))
+controls.InputChanged.fire(pointer(movement, 1238, 42))
+release(pointer(mouse, 1238, 42))
+assert(icon.Visible and icon.Position == moved and pixels == 4)
+clock = 1
+press(mouse)
+controls.WindowFocusReleased.fire()
+release(pointer(mouse, 1238, 42))
+assert(icon.Visible)
+
+local tap = press(touch)
+tap.Position += roblox.Vector2.new(3, 1)
+release(tap)
+assert(window.Frame.Visible and not icon.Visible and window.Frame.Position == resting)
+window:Toggle()
+assert(icon.Position == moved)
+gui.AbsoluteSize = roblox.Vector2.new(480, 320)
+gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+assert(icon.Position == roblox.UDim2.fromOffset(438, 42))
+release(press(mouse))
+assert(window.Frame.Visible and not icon.Visible)
+assert(window.Frame.Position.Y.Offset == 160)
+
+pauseMotion = true
+window:Toggle()
+pending.value.Value = 0.5
+pending.value:GetPropertyChangedSignal("Value").fire()
+assert(window.Frame.Visible and window.Frame.Position.X.Offset > 300)
+window:Toggle()
+pending.finish()
+assert(window.Frame.Visible and not icon.Visible)
+services.GuiService.ReducedMotionEnabled = true
+window:Toggle()
+assert(icon.Visible and not window.Frame.Visible)
+press(mouse)
+controls.InputChanged.fire(pointer(movement, 250, 160))
+release(pointer(mouse, 250, 160))
+assert(icon.Visible and pixels == 4)
+print("Dragging, snow cleanup, bounds, tap, focus loss, reversal and reduced motion passed")
