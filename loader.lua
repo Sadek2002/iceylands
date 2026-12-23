@@ -41,5 +41,18 @@ local Runtime = {
 
 _G.IceylandsLoader = Runtime
 
+-- Executors wipe _G and the injected UI on teleport, so queue this loader to
+-- run again in the fresh client. Terminal-targeted hops (TeleportToPlaceInstance)
+-- stay inside the same place, which is exactly what queue_on_teleport covers;
+-- the re-injected loader queues again, so chained hops keep the sniper alive.
+if typeof(queue_on_teleport) == "function" then
+    local ok, err = pcall(function()
+        queue_on_teleport(('loadstring(game:HttpGet("%sloader.lua"))()'):format(baseUrl))
+    end)
+    if not ok then
+        warn("Iceylands: could not queue teleport re-injection: " .. tostring(err))
+    end
+end
+
 local Main = Runtime.LoadModule("src/main.lua")
 Main.Start()

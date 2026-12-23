@@ -11,6 +11,7 @@
 --       require(RS.Library.Modules.LuaScanner).Create(-1),
 --       require(RS.Library.Util.BoothBuyFingerprint).Of(listing, qty))
 local Runtime = _G.IceylandsLoader
+local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 local Wallet = Runtime.LoadModule("src/core/Wallet.lua")
 local Booths = Runtime.LoadModule("src/core/Booths.lua")
 local Purchase = Runtime.LoadModule("src/core/Purchase.lua")
@@ -21,18 +22,52 @@ Scanner.__index = Scanner
 local ATTEMPT_COOLDOWN = 8 -- seconds between purchase attempts
 local TERMINAL_CLASSES = { "Pet", "Egg" } -- classes the trading terminal indexes
 
+local function fileStoreAvailable()
+    return typeof(isfile) == "function" and typeof(readfile) == "function"
+        and typeof(writefile) == "function" and typeof(isfolder) == "function"
+        and typeof(makefolder) == "function"
+end
+
+-- Session spend survives teleports: the loader re-injects into the fresh
+-- client via queue_on_teleport, and this restores the running total so the
+-- session cap accounting carries across hops.
+local function loadSessionSpend()
+    if not fileStoreAvailable() or not isfile(Constants.SessionFile) then
+        return 0
+    end
+    local ok, value = pcall(function()
+        return tonumber(readfile(Constants.SessionFile))
+    end)
+    if ok and type(value) == "number" and value >= 0 then
+        return value
+    end
+    return 0
+end
+
 function Scanner.new(notifier)
     return setmetatable({
         notifier = notifier,
         state = nil,
         running = false,
-        sessionSpend = 0, -- carried across server hops by design
+        sessionSpend = loadSessionSpend(), -- carried across server hops by design
         attempts = {}, -- listingUID -> tries, cleared after a purchase or hop
         nextAttempt = 0,
         nextHop = 0,
         lastErrorLog = 0,
         stackCache = {}, -- target name|class -> candidate stack keys
     }, Scanner)
+end
+
+function Scanner:persistSessionSpend()
+    if not fileStoreAvailable() then
+        return
+    end
+    pcall(function()
+        if not isfolder(Constants.Folder) then
+            makefolder(Constants.Folder)
+        end
+        writefile(Constants.SessionFile, tostring(math.floor(self.sessionSpend)))
+    end)
 end
 
 -- Candidate {className, stackKey} pairs for a target name. The trading terminal
@@ -189,6 +224,7 @@ function Scanner:cycle()
                     if ok then
                         purchases += 1
                         self.sessionSpend += cost
+                        self:persistSessionSpend()
                         if self.notifier then
                             local name = offer.name or offer.id or "item"
                             self.notifier:Push(
@@ -211,6 +247,7 @@ function Scanner:cycle()
     if state.HopEnabled and eligible == 0 and purchases == 0 then
         local plazaFree = state.Mode ~= "List" or Booths.plazaCount() == 0
         if plazaFree and os.clock() >= self.nextHop then
+            self:persistSessionSpend()
             local moved, err = self:hop(state)
             self.nextHop = os.clock() + (state.HopCooldown or 10)
             self.attempts = {}
