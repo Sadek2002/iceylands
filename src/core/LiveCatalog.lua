@@ -7,10 +7,28 @@ local LiveCatalog = {}
 local CLASS_NAMES = { "Pet", "Egg", "Currency" }
 local cache
 
+local function fetch(root, ...)
+    local node = root
+    for _, key in ipairs({ ... }) do
+        node = node[key]
+        if node == nil then
+            return nil
+        end
+        if typeof(node) == "Instance" then
+            node = require(node)
+        end
+    end
+    return node
+end
+
 local function build()
     local ok, types = pcall(function()
         local RS = game:GetService("ReplicatedStorage")
-        return require(RS.Library.Items.Types.Types)
+        local module = fetch(RS, "Library", "Items", "Types")
+        if type(module) ~= "table" then
+            return nil
+        end
+        return module.Types or module
     end)
     if not ok or type(types) ~= "table" then
         return nil
@@ -36,6 +54,8 @@ local function build()
                     map[id] = {
                         name = record.Name or record.name or record.Title or record.title,
                         class = className,
+                        -- Pets carry "thumbnail", eggs "icon"; currency has none.
+                        icon = record.icon or record.thumbnail,
                     }
                 end
             end
@@ -55,6 +75,41 @@ function LiveCatalog.name(id)
     local map = LiveCatalog.names()
     local entry = map and map[id]
     return entry and entry.name or nil
+end
+
+function LiveCatalog.icon(id)
+    local map = LiveCatalog.names()
+    local entry = map and map[id]
+    return entry and entry.icon or nil
+end
+
+-- Case-insensitive substring search over directory ids and display names.
+-- Returns {id, name, class, icon} records sorted by id, at most `limit`.
+function LiveCatalog.search(query, limit)
+    query = (query or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
+    if query == "" then
+        return {}
+    end
+    local map = LiveCatalog.names()
+    if not map then
+        return {}
+    end
+    local hits = {}
+    for id, entry in pairs(map) do
+        if id:lower():find(query, 1, true)
+            or (type(entry.name) == "string" and entry.name:lower():find(query, 1, true)) then
+            hits[#hits + 1] = { id = id, name = entry.name, class = entry.class, icon = entry.icon }
+        end
+    end
+    table.sort(hits, function(a, b) return a.id < b.id end)
+    if limit and #hits > limit then
+        local trimmed = {}
+        for i = 1, limit do
+            trimmed[i] = hits[i]
+        end
+        return trimmed
+    end
+    return hits
 end
 
 return LiveCatalog

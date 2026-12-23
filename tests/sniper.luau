@@ -59,8 +59,8 @@ assert(broadcastOffer.uid == "bbb" and broadcastOffer.className == "Egg"
     and broadcastOffer.amount == 1 and broadcastOffer.tier == 0)
 assert(Booths.normalizeItem("nope") == nil and Booths.normalizeItem({}) == nil)
 
-local function offer(uid, name, className, cost)
-    return { uid = uid, name = name, className = className, diamondCost = cost, amount = 1 }
+local function offer(uid, name, className, cost, id)
+    return { uid = uid, name = name, className = className, diamondCost = cost, amount = 1, id = id }
 end
 
 -- UID rules match only their UID, even when the name differs.
@@ -73,6 +73,12 @@ assert(not Booths.itemMatch({ name = "inkwell" }, offer("x", "Inkwell Wisp", "Pe
 -- Partial = case-insensitive substring.
 assert(Booths.itemMatch({ name = "wisp", partial = true }, offer("x", "Inkwell Wisp", "Pet", 5)))
 assert(not Booths.itemMatch({ name = "wisp x" }, offer("x", "Inkwell Wisp", "Pet", 5)))
+-- Watchlist names hold the directory id, so offer.id is matched too.
+assert(Booths.itemMatch({ name = "exclusive egg 75", class = "Egg" },
+    offer("x", "Exclusive Egg 75", "Egg", 160000000, "Exclusive Egg 75")))
+assert(Booths.itemMatch({ name = "gourd piggy" }, offer("x", "Gourdy", "Pet", 5, "Gourd Piggy")))
+assert(Booths.itemMatch({ name = "gourd", partial = true }, offer("x", "Piggy Bank", "Pet", 5, "Gourd Piggy")))
+assert(not Booths.itemMatch({ name = "gourd piggy" }, offer("x", "Gourd Pig", "Pet", 5, "Gourdy")))
 assert(not Booths.itemMatch({ name = "x", class = "Pet" }, offer("x", nil, "Pet", 5))) -- unnamed offers
 assert(not Booths.itemMatch(nil, offer("x", "a", "Pet", 5)))
 

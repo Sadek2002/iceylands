@@ -158,15 +158,33 @@ function Booths.itemMatch(target, offer)
             return false
         end
     end
-    if not offer.name then
+    -- Watchlist names usually hold the directory id (offer.id); offer.name is
+    -- the display name resolved through LiveCatalog. Accept either.
+    local candidates = {}
+    if type(offer.name) == "string" then
+        candidates[#candidates + 1] = offer.name:lower()
+    end
+    if type(offer.id) == "string" then
+        candidates[#candidates + 1] = offer.id:lower()
+    end
+    if #candidates == 0 then
         return false
     end
-    local name = offer.name:lower()
     local term = target.name:lower()
     if target.partial then
-        return name:find(term, 1, true) ~= nil
+        for _, name in ipairs(candidates) do
+            if name:find(term, 1, true) then
+                return true
+            end
+        end
+        return false
     end
-    return name == term
+    for _, name in ipairs(candidates) do
+        if name == term then
+            return true
+        end
+    end
+    return false
 end
 
 -- First enabled watchlist rule that matches, or nil.

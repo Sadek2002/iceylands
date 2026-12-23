@@ -4,6 +4,7 @@ local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local Theme = Runtime.LoadModule("src/shared/Theme.lua")
 local Presets = Runtime.LoadModule("src/core/Presets.lua")
 local Catalog = Runtime.LoadModule("src/shared/Catalog.lua")
+local LiveCatalog = Runtime.LoadModule("src/core/LiveCatalog.lua")
 local colors = Theme.Colors
 local Items = {}
 
@@ -15,24 +16,6 @@ local function gems(amount)
         end
     end
     return string.format("%.0f", amount)
-end
-
-local function samplePrice(item)
-    if item.uid then
-        return nil
-    end
-    local lowest, match
-    local term = item.name:lower()
-    for _, sample in ipairs(Catalog) do
-        local name = sample.name:lower()
-        if (name == term or (item.partial and name:find(term, 1, true)))
-            and (not item.class or sample.class:lower() == item.class:lower()) then
-            if not lowest or sample.gems < lowest then
-                lowest, match = sample.gems, sample.name
-            end
-        end
-    end
-    return lowest, match
 end
 
 local function header(page, title)
@@ -66,10 +49,109 @@ local function editor(page, services)
         end)
         return box
     end
-    local name = field("name", "Item name", "Enter a name or use a UID below")
+    local name = field("name", "Item name", "Search below or type an id")
     local price = field("maxGems", "Max gems", "e.g. 20.3M or 20300000")
     local class = field("class", "Class", "Any class")
     local uid = field("uid", "Item UID", "Optional • overrides the name")
+
+    -- Live catalog picker: search the game's item directories and click a
+    -- result to adopt its id, class and image.
+    local picker = Components.Card(list, 44)
+    local hint = Layout.Text(picker, "Catalog search", 13, colors.Text, true)
+    hint.Position = UDim2.fromOffset(14, 0)
+    hint.Size = UDim2.new(0, 110, 1, 0)
+    local liveSearch = Instance.new("TextBox")
+    liveSearch.BackgroundTransparency = 1
+    liveSearch.Position = UDim2.fromOffset(126, 0)
+    liveSearch.Size = UDim2.new(1, -140, 1, 0)
+    liveSearch.ClearTextOnFocus = false
+    liveSearch.Font = Theme.Font
+    liveSearch.TextSize = 13
+    liveSearch.TextColor3 = colors.Text
+    liveSearch.PlaceholderColor3 = colors.Muted
+    liveSearch.PlaceholderText = "Search items, e.g. egg or angel"
+    liveSearch.TextXAlignment = Enum.TextXAlignment.Left
+    liveSearch.Parent = picker
+
+    local results = Instance.new("ScrollingFrame")
+    results.BackgroundTransparency = 1
+    results.BorderSizePixel = 0
+    results.Size = UDim2.new(1, 0, 0, 0)
+    results.Visible = false
+    results.ScrollBarThickness = 4
+    results.ScrollBarImageColor3 = colors.Stroke
+    results.Parent = list
+    Instance.new("UIListLayout", results).Padding = UDim.new(0, 6)
+
+    local previewRow = Layout.Row(list, 64)
+    local preview = Instance.new("ImageLabel")
+    preview.Size = UDim2.fromOffset(48, 48)
+    preview.Position = UDim2.fromOffset(8, 8)
+    preview.BackgroundColor3 = colors.PanelLight
+    preview.BackgroundTransparency = 0
+    preview.Visible = false
+    preview.Parent = previewRow
+    Layout.Round(preview, 8)
+    local previewText = Layout.Text(previewRow, "", 12, colors.Muted)
+    previewText.Position = UDim2.fromOffset(64, 0)
+    previewText.Size = UDim2.new(1, -72, 1, 0)
+
+    local function refreshPreview()
+        local icon = draft.name and LiveCatalog.icon(draft.name) or nil
+        preview.Image = icon or ""
+        preview.Visible = icon ~= nil
+        local entry = draft.name and LiveCatalog.names() and LiveCatalog.names()[draft.name]
+        previewText.Text = entry and entry.name or draft.name or "Pick an item from the search above."
+    end
+
+    local function select(hit)
+        draft.name = hit.id
+        draft.class = hit.class
+        name.Text = hit.id
+        class.Text = hit.class or ""
+        refreshPreview()
+    end
+
+    local function refreshResults()
+        for _, child in ipairs(results:GetChildren()) do
+            if child:IsA("GuiObject") then
+                child:Destroy()
+            end
+        end
+        local hits = LiveCatalog.search(liveSearch.Text, 6)
+        for _, hit in ipairs(hits) do
+            local row = Instance.new("TextButton")
+            row.BackgroundColor3 = colors.Panel
+            row.Size = UDim2.new(1, -8, 0, 40)
+            row.Text = ""
+            row.Parent = results
+            Layout.Round(row, 8)
+            local icon
+            if hit.icon then
+                icon = Instance.new("ImageLabel")
+                icon.Size = UDim2.fromOffset(30, 30)
+                icon.Position = UDim2.fromOffset(6, 5)
+                icon.Image = hit.icon
+                icon.BackgroundTransparency = 1
+                icon.Parent = row
+            end
+            local label = Layout.Text(row, hit.name and hit.name ~= hit.id and (hit.name .. "  •  " .. hit.id) or hit.id, 13, colors.Text, true)
+            label.Position = UDim2.fromOffset(icon and 44 or 12, 0)
+            label.Size = UDim2.new(1, -140, 1, 0)
+            local klass = Layout.Text(row, hit.class or "", 12, colors.Muted)
+            klass.Position = UDim2.new(1, -90, 0, 0)
+            klass.Size = UDim2.new(0, 78, 1, 0)
+            klass.TextXAlignment = Enum.TextXAlignment.Right
+            row.Activated:Connect(function()
+                select(hit)
+            end)
+        end
+        results.Size = UDim2.new(1, 0, 0, #hits > 0 and (#hits * 46 + 6) or 0)
+        results.Visible = #hits > 0
+    end
+
+    liveSearch:GetPropertyChangedSignal("Text"):Connect(refreshResults)
+    refreshPreview()
     Components.Toggle(list, "Partial name", "Match text anywhere in the item name.", draft.partial, function(on)
         draft.partial = on
     end)
@@ -130,11 +212,22 @@ local function entry(list, item, price, catalog, index, open)
     local row = Components.Card(list, 60)
     local initial = item.uid and "#" or (item.class or item.name):match("^%a")
     local tint = item.class == "Egg" and colors.Warning or item.class == "Pet" and colors.AccentSoft or colors.Success
-    local tile = cell(row, initial and initial:upper() or "•", 12, 12, 36, tint, 16, true)
+    -- Show the live icon when the game's directory has one; fall back to a letter tile.
+    local icon = not catalog and item.name and LiveCatalog.icon(item.name) or nil
+    local tile
+    if icon then
+        tile = Instance.new("ImageLabel")
+        tile.Image = icon
+        tile.ScaleType = Enum.ScaleType.Fit
+        tile.Parent = row
+    else
+        tile = cell(row, initial and initial:upper() or "•", 12, 12, 36, tint, 16, true)
+        tile.TextXAlignment = Enum.TextXAlignment.Center
+    end
     tile.Size = UDim2.fromOffset(36, 36)
+    tile.Position = UDim2.fromOffset(12, 12)
     tile.BackgroundColor3 = colors.Panel:Lerp(tint, 0.13)
     tile.BackgroundTransparency = 0
-    tile.TextXAlignment = Enum.TextXAlignment.Center
     Layout.Round(tile, 10)
     local meta = item.uid and ("UID • " .. item.uid:sub(1, 8)) or item.class or "Any class"
     if item.partial and not item.uid then
@@ -143,7 +236,9 @@ local function entry(list, item, price, catalog, index, open)
     if item.enabled == false then
         meta ..= "  •  Paused"
     end
-    local name = cell(row, item.name or item.uid, 60, 10, -348, colors.Text, 14, true)
+    -- Prefer the live display name; watchlist names may hold directory ids.
+    local display = not catalog and item.name and LiveCatalog.name(item.name) or nil
+    local name = cell(row, display or item.name or item.uid, 60, 10, -348, colors.Text, 14, true)
     local detail = cell(row, meta, 60, 30, -348, colors.Muted, 12)
     local function fit()
         local compact = not catalog and row.AbsoluteSize.X < 565
@@ -159,6 +254,8 @@ local function entry(list, item, price, catalog, index, open)
     if not catalog then
         cell(row, gems(item.maxGems), -278, 20, 86, colors.AccentSoft, 14, true)
     end
+    -- RAP is pushed by the game (RAP_Update2); until one arrives there is no
+    -- value to show, so live rows keep the "—" placeholder.
     local compare = not catalog and price
     cell(row, price and gems(price) or "—", -184, compare and 10 or 20, 90, colors.Text, 14, true)
     if compare then
@@ -217,7 +314,7 @@ function Items.Mount(page, services)
     if not catalog then
         cell(columns, "MAX GEMS", -278, 0, 86, colors.Muted, 11, true)
     end
-    cell(columns, "SAMPLE PRICE", -184, 0, 100, colors.Muted, 11, true)
+    cell(columns, "RAP", -184, 0, 100, colors.Muted, 11, true)
 
     local list = Layout.List(page, 156)
     local rows = {}
@@ -233,7 +330,9 @@ function Items.Mount(page, services)
                 end
             end
         else
-            index, price = i, samplePrice(item)
+            -- RAP values arrive via the game's RAP_Update2 push; there is no
+            -- offline source, so live rows show the "—" placeholder.
+            index = i
         end
         local row = entry(list, item, price, catalog, index, function()
             edit(index and items[index] or { name = item.name, class = item.class, maxGems = price }, index)
