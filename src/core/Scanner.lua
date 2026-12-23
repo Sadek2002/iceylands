@@ -1,6 +1,8 @@
 -- Live coordinator: scans the Trading Plaza booths, buys offers matching the
--- active mode and budget, and hops to the Trading Plaza when the plaza holds
--- nothing eligible in Item List mode.
+-- active mode and budget, and hops to a server holding the target when the
+-- current one has nothing eligible. Hops first search the trading terminal for
+-- a server selling the target (TradingTerminal_Search + TeleportToPlaceInstance,
+-- verified live) and fall back to the generic Travel to Trading Plaza move.
 --
 -- Purchase recipe (verified live against PlaceId 15502339080):
 --   RS.Network.Booths_RequestPurchase:InvokeServer(
@@ -17,6 +19,7 @@ local Scanner = {}
 Scanner.__index = Scanner
 
 local ATTEMPT_COOLDOWN = 8 -- seconds between purchase attempts
+local TERMINAL_CLASSES = { "Pet", "Egg" } -- classes the trading terminal indexes
 
 function Scanner.new(notifier)
     return setmetatable({
@@ -28,7 +31,110 @@ function Scanner.new(notifier)
         nextAttempt = 0,
         nextHop = 0,
         lastErrorLog = 0,
+        stackCache = {}, -- target name|class -> candidate stack keys
     }, Scanner)
+end
+
+-- Candidate {className, stackKey} pairs for a target name. The trading terminal
+-- util (RS.Library.Util.TradingTerminalUtil) maps stack identities to item
+-- instances, so matching identities by name yields the exact stack keys the
+-- search indexes (e.g. {"id":"Angel Lamb","pt":1}). A bare {id = name} stack is
+-- included as well because eggs are indexed that way. Cached per target.
+function Scanner:stackCandidates(target)
+    local cacheKey = ("%s|%s"):format(tostring(target.name), tostring(target.class or ""))
+    local cached = self.stackCache[cacheKey]
+    if cached then
+        return cached
+    end
+    local candidates, seen = {}, {}
+    local function add(className, data, item)
+        local stackKey
+        if item then
+            local ok, key = pcall(function()
+                return item:StackKey()
+            end)
+            if ok and type(key) == "string" then
+                stackKey = key
+            end
+        end
+        stackKey = stackKey or Purchase.stackKey(data)
+        if stackKey and not seen[className .. stackKey] then
+            seen[className .. stackKey] = true
+            table.insert(candidates, { className = className, stackKey = stackKey })
+        end
+    end
+    local classes = {}
+    if type(target.class) == "string" and target.class ~= "" then
+        table.insert(classes, target.class)
+    end
+    for _, className in ipairs(TERMINAL_CLASSES) do
+        table.insert(classes, className)
+    end
+    for _, className in ipairs(classes) do
+        -- Direct stack from the name alone (how eggs are indexed).
+        add(className, { id = target.name })
+        -- Exact stacks from the terminal util, capped to keep hops fast.
+        local ok, util = pcall(function()
+            return require(game:GetService("ReplicatedStorage").Library.Util.TradingTerminalUtil)
+        end)
+        if ok and util and util.ByClasses then
+            local okClass, byClass = pcall(function()
+                return util.ByClasses({ className })
+            end)
+            if okClass and type(byClass) == "table" then
+                local found = 0
+                for identity, item in pairs(byClass) do
+                    if type(identity) == "table" and identity.id == target.name then
+                        add(className, identity, item)
+                        found += 1
+                        if found >= 8 then
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+    self.stackCache[cacheKey] = candidates
+    return candidates
+end
+
+-- Hop: first try the targeted terminal route (search the trading terminal for a
+-- server selling the target's stack, then join that instance), then fall back to
+-- the generic random Trading Plaza move. Returns moved, err.
+function Scanner:hop(state)
+    local target
+    if state.Mode == "Single" then
+        target = state.Single
+    else
+        for _, rule in ipairs(state.Items or {}) do
+            if rule.enabled ~= false then
+                target = rule
+                break
+            end
+        end
+    end
+    if target and target.name then
+        for _, candidate in ipairs(self:stackCandidates(target)) do
+            local searched, result = Purchase.terminalSearch(candidate.className, candidate.stackKey, 1)
+            if not searched then
+                return false, result
+            end
+            if result then
+                if type(result.place_id) == "number" and type(result.job_id) == "string" then
+                    local joined, err = Purchase.joinInstance(
+                        result.place_id, result.job_id, result.booth, candidate.stackKey, candidate.className)
+                    if joined then
+                        return true
+                    end
+                    return false, err
+                end
+                return false, "terminal search returned an unexpected result"
+            end
+            -- Miss: try the next candidate stack key.
+        end
+    end
+    return Purchase.hop()
 end
 
 local function targetFor(state, offer)
@@ -98,11 +204,14 @@ function Scanner:cycle()
         end
     end
 
-    -- Item List mode with Auto hop: move to the Trading Plaza when it holds no
-    -- claimed booths and nothing eligible remains there. Respects HopCooldown.
-    if state.HopEnabled and state.Mode == "List" and eligible == 0 and purchases == 0 then
-        if os.clock() >= self.nextHop and Booths.plazaCount() == 0 then
-            local moved, err = Purchase.hop()
+    -- Auto hop with nothing eligible and nothing bought: Single mode hops via
+    -- the trading terminal whenever the current server lacks the target (no
+    -- plaza gate); List mode additionally waits until the plaza holds no
+    -- claimed booths. Both respect HopCooldown and fall back to a random move.
+    if state.HopEnabled and eligible == 0 and purchases == 0 then
+        local plazaFree = state.Mode ~= "List" or Booths.plazaCount() == 0
+        if plazaFree and os.clock() >= self.nextHop then
+            local moved, err = self:hop(state)
             self.nextHop = os.clock() + (state.HopCooldown or 10)
             self.attempts = {}
             if not moved and self.notifier then

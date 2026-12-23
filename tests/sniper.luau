@@ -189,18 +189,30 @@ single:setState(Presets.Validate({ Items = { { name = "Cheap Egg", maxGems = 100
 assert(single:cycle().purchases == 0)
 print("Scanner single item mode passed")
 
--- Auto hop: List mode, no eligible offers, empty plaza, cooldown respected.
+-- Auto hop: terminal search first, random Trading Plaza move as the fallback.
 bought = {}
 hops = {}
+local searches, joins = {}, {}
+Purchase.terminalSearch = function(className, stackKey, minAmount)
+    searches[#searches + 1] = { className = className, stackKey = stackKey, minAmount = minAmount }
+    return true, nil -- a miss: no seller for this stack
+end
+Purchase.joinInstance = function(placeId, jobId, boothId, stackKey, className)
+    joins[#joins + 1] = { placeId = placeId, jobId = jobId, boothId = boothId, stackKey = stackKey, className = className }
+    return true
+end
 Booths.readyListings = function() return { offer("cheap", "Cheap Egg", "Egg", 10) } end
 Booths.plazaCount = function() return 0 end
 local hopper = Scanner.new(notifier)
 hopper:setState(Presets.Validate({ Items = { { name = "wisp", maxGems = 5000, partial = true } },
     HopEnabled = true, HopCooldown = 60 }))
-assert(hopper:cycle().purchases == 0 and #hops == 1)
+assert(hopper:cycle().purchases == 0 and #hops == 1) -- terminal miss falls back to the random move
+assert(#searches == 2) -- Pet then Egg candidates, minAmount clamped to 1
+assert(searches[1].className == "Pet" and searches[1].stackKey == '{"id":"wisp"}' and searches[1].minAmount == 1)
+assert(searches[2].className == "Egg" and searches[2].stackKey == '{"id":"wisp"}')
 assert(hopper:cycle().purchases == 0 and #hops == 1) -- cooldown blocks the next hop
--- No hop while the plaza still holds claimed booths.
-hops = {}
+-- No hop while the plaza still holds claimed booths (List mode).
+hops, searches = {}, {}
 local occupied = Scanner.new(notifier)
 occupied:setState(Presets.Validate({ Items = {
     { name = "wisp", maxGems = 5000, partial = true },
@@ -208,14 +220,39 @@ occupied:setState(Presets.Validate({ Items = {
 }, HopEnabled = true }))
 Booths.readyListings = function() return listings end
 Booths.plazaCount = function() return 3 end
-assert(occupied:cycle().purchases == 2 and #hops == 0)
--- Single mode never auto hops.
-hops = {}
+assert(occupied:cycle().purchases == 2 and #hops == 0 and #searches == 0)
+-- Single mode hops via the terminal without waiting for an empty plaza.
+hops, searches, joins = {}, {}, {}
+Booths.plazaCount = function() return 3 end -- booths here, but none match the target
 local solo = Scanner.new(notifier)
 solo:setState(Presets.Validate({ Items = {}, Mode = "Single", Single = { name = "nope", maxGems = 5 },
     HopEnabled = true }))
 Booths.readyListings = function() return {} end
-assert(solo:cycle().purchases == 0 and #hops == 0)
-print("Scanner auto hop, cooldown and mode gating passed")
+assert(solo:cycle().purchases == 0 and #hops == 1) -- terminal miss, random fallback
+assert(#searches == 2)
+-- A terminal hit joins the found instance directly, carrying the stack key.
+hops, searches, joins = {}, {}, {}
+Purchase.terminalSearch = function(className, stackKey, minAmount)
+    searches[#searches + 1] = { className = className, stackKey = stackKey, minAmount = minAmount }
+    if className == "Egg" then
+        return true, { booth = 13, job_id = "job-1", place_id = 15502339080, user_id = 440875422 }
+    end
+    return true, nil
+end
+local targeted = Scanner.new(notifier)
+targeted:setState(Presets.Validate({ Items = {}, Mode = "Single", Single = { name = "Exclusive Egg 75", maxGems = 5 },
+    HopEnabled = true }))
+assert(targeted:cycle().purchases == 0 and #hops == 0 and #joins == 1)
+assert(joins[1].placeId == 15502339080 and joins[1].jobId == "job-1" and joins[1].boothId == 13)
+assert(joins[1].className == "Egg" and joins[1].stackKey == '{"id":"Exclusive Egg 75"}')
+-- An explicit target class is searched before the default Pet/Egg candidates.
+hops, searches, joins = {}, {}, {}
+local classed = Scanner.new(notifier)
+classed:setState(Presets.Validate({ Items = {}, Mode = "Single",
+    Single = { name = "Inkwell Wisp", class = "Currency", maxGems = 5 }, HopEnabled = true }))
+assert(classed:cycle().purchases == 0 and #joins == 1)
+assert(searches[1].className == "Currency") -- declared class first, then Pet, then Egg (hit)
+assert(searches[2].className == "Pet" and searches[3].className == "Egg")
+print("Scanner auto hop, terminal targeting and cooldown passed")
 
 print("All sniper tests passed")

@@ -12,11 +12,11 @@ Pin the exact `Booths_RequestPurchase` payload so the sniper tool can buy listin
 - Network remotes: `ReplicatedStorage.Network` (~859 children). Key ones:
   - `Booths_Broadcast` (RemoteEvent): `(playerUserdata, boothStateOrNil)`. boothState = `{BoothID=<STRING e.g. '13'>, BoothDirID=<STRING, can be 'Hacker'>, LifetimeSales, PlayerID, Sitting, Listings={[uidGUID]={DiamondCost, Timestamp, ReadyTimestamp, ItemData}}}`. Sometimes `a2 = nil`.
   - `Booths_RequestPurchase` (RemoteFunction): server handler in `ServerScriptService.Library.Booths`, asserts at lines 637–639.
-  - `TradingTerminal_Search(class, stackKeyJSONString, minAmount, voiceEnabled)` at `ReplicatedStorage.Network.TradingTerminal_Search` — works; hit = `{user_id, place_id, job_id, booth}`, miss = nil. No price (price comes from broadcast).
+  - `TradingTerminal_Search(class, stackKeyJSONString, minAmount, voiceEnabled)` at `ReplicatedStorage.Network.TradingTerminal_Search` — works; hit = `{user_id, place_id, job_id, booth}`, miss = nil + optional reason. No price (price comes from broadcast).
   - Others unprobed: `Auction:*`, `LD_Read`, `SM_Query`, `Map_GetReplicatedState`, `CustomEggs_Get`, `TradingScreens_Get`.
 - Catalog sources (all client-readable):
-  - `require(RS.Library.Util.TradingTerminalUtil).ByClasses({"Pet"})` — 20 classes for Pet query (canonical terminal catalog).
-  - `RS.Library.Items.Types.Types.Pet.Directory` — 3,958 pets; `Types.Egg.Directory` — 619; `Types.Currency.Directory` — 64.
+  - `require(RS.Library.Util.TradingTerminalUtil).ByClasses({"Pet"})` — 20,906 stack-identity→item-instance entries (canonical terminal catalog; identities like `{"id":"Angel Lamb","pt":1}`, `item:StackKey()` on the instances returns the FastJSON string).
+  - `require(RS.Library.Items.Types).Types.Pet.Directory` — 3,958 pets keyed by item name; `Types.Egg.Directory` — 619; `Types.Currency.Directory` — 64. (Path is `.Types.<Class>.Directory`; `.Types.Types` errors.)
 - `require(RS.Library.Client.Network)` errors; `require(RS.Library.Client.BoothCmds)` returns empty table (side-effect registration only).
 - `getscriptbytecode(RS.Library.Client.BoothCmds)` = 54,014 bytes, works.
 - `require(RS.Library.Library.Util.BoothBuyFingerprint).Of({Item=ItemData, DiamondCost=cost}, cost)` works → `{c=nil, id, pt, sh, tn, am, p}` where `am`/`p` = DiamondCost (NOT item `_am`). Verified `Matches`/`SeenFor` true.
@@ -128,6 +128,35 @@ For the purchased Enchant "Treasure Hunter" (tn=4, _am=39150), qty=1: `{p=10, c=
 - Re-invoke same listing after purchase → `false`, balance unchanged (listing consumed server-side).
 - Client PetScroll frames go stale after purchase (frame persists until scroll rebuild) — don't trust frame presence as listing state.
 - Inventory store (`InventoryCmds.State().container._store`) updates via broadcasts; `_byType.<Class>._byStack.<stackKeyJSON>` / `_byUID.<uid>`.
+
+## CONFIRMED terminal search + targeted server hop (2026-12-23, live ✅)
+
+From the cached `Trading Terminal` client script + `MigrationCmds.TerminalTeleport` source, live-probed on PID 28488:
+
+```lua
+-- Search (hit verified: booth=13, job_id=0f30a555-4129-4f3a-aebb-816eec83d481,
+-- place_id=15502339080, user_id=440875422 for Egg / {"id":"Exclusive Egg 75"} / min=1):
+local result, reason = RS.Network.TradingTerminal_Search:InvokeServer(className, stackKeyJSON, minAmount, voiceEnabled)
+-- hit: {booth, job_id, place_id, user_id}; miss: nil + optional reason string.
+
+-- Join the found server (field names from TerminalTeleport source):
+game:GetService("TeleportService"):TeleportToPlaceInstance(
+    result.place_id, result.job_id, game.Players.LocalPlayer, nil, {
+        IsTerminalTeleport = true,
+        TargetBoothId = result.booth,        -- number
+        TerminalStackKey = stackKeyJSON,
+        TerminalClassName = className,
+    })
+```
+
+Semantics verified live:
+
+- **Class matters**: an item indexed under `Egg` misses under `Pet` ("That item isn't available to search." when the class/stack combo isn't indexed at all; nil reason = searchable but no seller found).
+- **minAmount must be ≥ 1** — `minAmount = 0` triggers a server assertion (`ServerScriptService.Library.TradingTerminal:132`).
+- **StackKey** (`AbstractItem.StackKey` source + live check): copy the item's `_data`, keep only string keys, strip `_am`, `_lk`, `_to`, `_uq`, then `FastJSON.Encode` (`RS.Library.Universal.FastJSON`); result cached in `_stackKey`. Examples: `{"id":"Exclusive Egg 75"}` (Egg), `{"id":"Angel Lamb","pt":1}` (Pet). `ExactStackKey` strips only `_am`, `_lk`.
+- Item resolution for a name-only target: `Types.<Class>.Directory[name]` for definitions; `TTU.ByClasses({class})` identities matched by `.id` give exact per-variant stack keys.
+
+`Travel to Trading Plaza` RF remains the generic random-plaza hop fallback; the terminal + `TeleportToPlaceInstance` path is the primary targeted route in `Scanner:hop`.
 
 ## Next steps
 
