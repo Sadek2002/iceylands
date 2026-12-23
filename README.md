@@ -1,7 +1,10 @@
 # Iceylands
 
-Iceylands is a modular Roblox UI preview. The snipe list uses a static sample catalog.
-The UI does not scan a game, send purchases, teleport, move a character or change performance settings.
+Iceylands is a modular Roblox booth sniper for Iceylands (the PS99-style UGC
+booth game). It scans Trading Plaza booths against your watchlist, buys matching
+listings with diamonds and hops servers to find them. A 12-item sample catalog
+stays available offline for testing. The UI is scoped to the Iceylands universe
+and its Normal and Pro places; other games are ignored.
 
 ## Studio preview
 
@@ -24,8 +27,15 @@ Use Presets to rebind the key or remove the UI.
 
 - Search by name, class or UID. Use **New item** to create a rule or open
   **Catalog** to start with one of 12 sample items. The list supports 100 rules.
+- The new-item editor has a **Catalog search** box that queries the game's live
+  item directories (pets, eggs, currency). Click a result to adopt its id, class
+  and icon; the editor previews the display name and image. List rows show the
+  directory icon when the game provides one.
 - Each rule has its own gem cap. Enter whole gems or a shorthand like `20.3M`.
-  Sample prices show the lowest matching example. UID rules have no sample price.
+  The **RAP** column shows the game's pushed RAP value for the listing; it stays
+  `—` until the game sends one. Catalog rows show the sample gems price instead.
+- Watchlist names usually hold the directory id, so matching accepts the id or
+  the resolved display name, exactly or as a substring for partial rules.
 - **Edit** opens a draft. You can switch tabs without losing the draft.
   Apply or cancel your changes, or confirm removal to delete an item.
 - **Save preset** in the header saves the current list and settings to the active
@@ -33,15 +43,23 @@ Use Presets to rebind the key or remove the UI.
 
 ## Sniping settings
 
-Use **Preview alert** to see a sample item notification in the bottom right.
-Adding or applying an item with a matching sample at or below your cap also
-shows the alert. It closes after six seconds or when you select **×**.
-Alerts use the offline catalog and never indicate a purchase.
+Notifications pop up in the bottom right for matches, purchases and hop events.
+They close after the configured duration or when you select **×**.
 
-Set the scan interval and attempt limit. Auto hop reveals a single Normal or
-Pro plaza choice, idle time and cooldown. Turning it off keeps the selection.
-Imported custom place IDs remain until you choose a plaza. These are preview
-preferences only and do not change which places are allowed.
+**Scan now** runs one scan pass and **Hop now** hops immediately. Auto hop waits
+the hop delay (cancelable with a toast) before hopping when a target is found.
+Choose the hop route:
+
+- **Item hop (terminal)** searches the Trading Terminal for a server holding the
+  target item and teleports straight to that booth's server, falling back to a
+  random plaza hop. Other watchlist items are still checked at the price there.
+- **Regular hop (plaza)** joins any random Trading Plaza server.
+
+Auto hop reveals a single Normal or Pro plaza choice, idle time and cooldown.
+Turning it off keeps the selection. Single Item mode targets one item with its
+own max price, independent of the watchlist; Item List mode uses the enabled
+rules. The gem reserve and the session spending cap are separate limits and
+carry across hops and preset loads.
 
 ## Presets
 
@@ -74,4 +92,6 @@ Import edits the working copy. Save to update a named preset.
 
 Run `lune run tests/presets.luau` for JSON, persistence and validation tests.
 Run `lune run tests/ui.luau` to exercise the UI with simulated input and local
-Roblox instances. Neither suite requires a running game.
+Roblox instances. Run `lune run tests/sniper.luau` for wallet budget math,
+booth matching, scanner modes, hop routes and session spend. None of the
+suites require a running game.

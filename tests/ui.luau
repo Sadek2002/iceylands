@@ -80,6 +80,29 @@ local services = {
     },
     TweenService = { Create = tween },
     HttpService = {},
+    -- Live directory shapes for the Items editor's catalog picker: pets carry
+    -- "thumbnail", eggs "icon"; currency (absent here) has neither.
+    ReplicatedStorage = {
+        Library = {
+            Items = {
+                Types = {
+                    Types = {
+                        Pet = {
+                            Directory = {
+                                ["Gourd Piggy"] = { name = "Gourd Piggy", thumbnail = "rbxassetid://100" },
+                            },
+                        },
+                        Egg = {
+                            Directory = {
+                                ["Exclusive Egg 75"] = { name = "Exclusive Egg 75", icon = "rbxassetid://75" },
+                                ["Test Egg Alpha"] = { name = "Luminous Test Egg", icon = "rbxassetid://900" },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    },
 }
 local gui = roblox.Instance.new("ScreenGui")
 gui.AbsoluteSize = roblox.Vector2.new(1280, 720)
@@ -104,7 +127,7 @@ local environment = {
     end },
     TweenInfo = { new = function(duration) return { duration = duration } end },
 }
-for _, key in ipairs({ "Vector2", "UDim", "UDim2", "Color3", "ColorSequence", "Enum" }) do
+for _, key in ipairs({ "Vector2", "UDim", "UDim2", "Color3", "ColorSequence", "Enum", "typeof" }) do
     environment[key] = roblox[key]
 end
 local function loadModule(path)
@@ -199,7 +222,10 @@ local function fill(title, value)
     typeText(find("TextBox", nil, label(title).Parent), value)
 end
 
-label("Above cap")
+-- Live rows no longer compare against sample prices; the RAP column shows a
+-- placeholder until the game pushes RAP_Update2 values.
+label("RAP")
+assert(find("TextLabel", "—"))
 click("Catalog")
 local search = find("TextBox")
 typeText(search, "robot")
@@ -212,12 +238,12 @@ click("Items")
 assert(not window.Save.Visible)
 find("TextBox", "21M")
 click("Add item")
--- Saving closes the editor directly; the list shows cap versus sample price.
+-- Saving closes the editor directly; the list shows the cap and a RAP placeholder.
 assert(#app.State.Items == 2 and app.State.Items[2].maxGems == 21000000)
 assert(window.Save.Visible)
 local robotRow = label("Huge Robot").Parent
 assert(find("TextLabel", "21M", robotRow))
-assert(find("TextLabel", "Within cap", robotRow))
+assert(find("TextLabel", "—", robotRow))
 assert(#notifications.Visible == 0)
 assert(notifications.Holder.AnchorPoint == roblox.Vector2.new(1, 1))
 click("Edit", label("Huge Robot").Parent)
@@ -340,10 +366,31 @@ assert(#notifications.Visible == 0)
 click("Edit", label("Robot").Parent)
 fill("Max gems", "20.3M")
 click("Apply changes")
--- No toast on save; the list row now shows the cap covering the sample price.
+-- No toast on save; the row shows the cap and the RAP placeholder.
 local robotRow = label("Robot").Parent
 find("TextLabel", "20.3M", robotRow)
-find("TextLabel", "Within cap", robotRow)
+assert(find("TextLabel", "—", robotRow))
+assert(#notifications.Visible == 0)
+-- The editor's catalog picker searches the game's live directories.
+click("+ New item")
+assert(label("Pick an item from the search above."))
+local liveSearch = find("TextBox", nil, label("Catalog search").Parent)
+typeText(liveSearch, "gourd")
+label("Gourd Piggy")
+typeText(liveSearch, "test")
+local hitRow = label("Luminous Test Egg  •  Test Egg Alpha").Parent
+hitRow.Activated.fire()
+-- Selecting adopts the directory id and class and previews the display name.
+assert(find("TextBox", "Test Egg Alpha"))
+assert(find("TextBox", "Egg"))
+assert(label("Luminous Test Egg"))
+fill("Max gems", "160M")
+click("Add item")
+local alphaRow = label("Luminous Test Egg").Parent
+find("TextLabel", "160M", alphaRow)
+assert(label("Egg", alphaRow))
+-- The row's icon comes from the directory entry.
+assert(find("ImageLabel", nil, alphaRow))
 assert(#notifications.Visible == 0)
 window:Toggle()
 assert(not window.Frame.Visible and notifications.Holder.Visible)

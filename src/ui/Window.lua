@@ -36,7 +36,7 @@ function Window.new(root, services)
     local title = Layout.Text(header, Constants.Name, 18, colors.Text, true)
     title.Position = UDim2.fromOffset(50, 0)
     title.Size = UDim2.new(0, 101, 1, 0)
-    local badge = Layout.Text(header, "PREVIEW", 10, colors.AccentSoft, true)
+    local badge = Layout.Text(header, "beta", 10, colors.AccentSoft, true)
     badge.Position = UDim2.fromOffset(151, 18)
     badge.Size = UDim2.fromOffset(70, 22)
     badge.BackgroundTransparency = 0
