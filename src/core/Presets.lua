@@ -49,8 +49,25 @@ local function clean(value, length)
     end
 end
 
+local NAME_BYTES = 32
+
 function Presets.Name(value)
-    return clean(value, 32)
+    return clean(value, NAME_BYTES)
+end
+
+function Presets.CopyName(base, profiles)
+    local count = 1
+    while true do
+        local suffix = count == 1 and " copy" or " copy " .. count
+        local room = NAME_BYTES - #suffix
+        local prefix = base
+        if #base > room then
+            prefix = base:sub(1, utf8.offset(base, 0, room + 1) - 1)
+        end
+        local name = prefix .. suffix
+        if not profiles[name] then return name end
+        count += 1
+    end
 end
 
 function Presets.PlaceId(value)
@@ -69,12 +86,18 @@ end
 
 function Presets.Gems(value)
     if type(value) == "string" then
-        local number, suffix = value:lower():match("^%s*(%d+%.?%d*)([kmb]?)%s*$")
-        if not number then
-            return nil
+        -- Shift decimal digits before converting so 1.001K is exactly 1001.
+        local number, suffix = value:lower():match("^%s*([%d%.]+)([kmb]?)%s*$")
+        if not number then return nil end
+        local whole, fraction = number:match("^(%d+)%.(%d*)$")
+        if not whole then
+            if not number:match("^%d+$") then return nil end
+            whole, fraction = number, ""
         end
-        local factor = ({ k = 1e3, m = 1e6, b = 1e9 })[suffix] or 1
-        value = tonumber(number) * factor
+        local places = ({ k = 3, m = 6, b = 9 })[suffix] or 0
+        if fraction:sub(places + 1):find("[1-9]") then return nil end
+        fraction = fraction:sub(1, places)
+        value = tonumber(whole .. fraction .. string.rep("0", places - #fraction))
     end
     if type(value) == "number" and value >= 1 and value <= 9007199254740991 and value % 1 == 0 then
         return value
@@ -100,10 +123,11 @@ local function uuid(value)
 end
 
 -- Finish and tier vocabularies shared with Booths.Finishes / Booths.Tiers.
-local FINISHES = {
-    Normal = true, Golden = true, Rainbow = true,
-    Shiny = true, ["Shiny Golden"] = true, ["Shiny Rainbow"] = true,
-}
+Presets.Finishes = table.freeze({ "Normal", "Golden", "Rainbow", "Shiny", "Shiny Golden", "Shiny Rainbow" })
+local FINISHES = {}
+for _, name in ipairs(Presets.Finishes) do
+    FINISHES[name] = true
+end
 local TIERS = { Titanic = true, Huge = true, Gargantuan = true }
 
 -- Validates optional variant fields; each returns value, ok.
@@ -114,12 +138,18 @@ local function variantsOf(row)
     if type(row.variants) ~= "table" or #row.variants == 0 then
         return nil, false
     end
-    local list = {}
-    for i, value in ipairs(row.variants) do
-        if type(value) ~= "string" or not FINISHES[value] then
+    local seen, count = {}, 0
+    for i, value in pairs(row.variants) do
+        if type(i) ~= "number" or i < 1 or i % 1 ~= 0 or i > #row.variants or not FINISHES[value] then
             return nil, false
         end
-        list[i] = value
+        seen[value] = true
+        count += 1
+    end
+    if count ~= #row.variants then return nil, false end
+    local list = {}
+    for _, name in ipairs(Presets.Finishes) do
+        if seen[name] then table.insert(list, name) end
     end
     return list, true
 end
@@ -168,6 +198,18 @@ function Presets.Target(row)
         variants = variants, maxGems = gems, partial = row.partial or nil }
 end
 
+function Presets.Draft(item)
+    local draft = table.clone(item)
+    if item.variants then draft.variants = table.clone(item.variants) end
+    return draft
+end
+
+local function itemKey(uid, tier, class, name, finish, variants)
+    if uid then return "uid:" .. uid end
+    local identity = tier and ("tier:" .. tier) or ("name:" .. (class or ""):lower() .. "\0" .. name:lower())
+    return identity .. "\0" .. (finish or table.concat(variants or {}, ","))
+end
+
 function Presets.Items(rows)
     if type(rows) ~= "table" or #rows > 100 then
         return nil, "Expected up to 100 items"
@@ -198,19 +240,21 @@ function Presets.Items(rows)
         then
             return nil, "Invalid item " .. i
         end
-        local key
-        if uid then
-            key = "uid:" .. uid
-        elseif tier then
-            key = "tier:" .. tier .. "\0" .. (finish or "") .. "\0" .. table.concat(variants or {}, ",")
-        else
-            key = (class or ""):lower() .. "\0" .. name:lower()
+        -- Both legacy constraints apply together, so only their intersection is valid.
+        if finish and variants then
+            if not table.find(variants, finish) then return nil, "Conflicting finishes for item " .. i end
+            variants = nil
         end
+        local key = itemKey(uid, tier, class, name, finish, variants)
         if seen[key] then
             return nil, "Duplicate item " .. i
         end
         seen[key] = true
-        result[i] = { name = name, uid = uid, class = class, tier = tier, finish = finish,
+        local rap = Presets.Gems(row.rap)
+        if row.rap ~= nil and not rap then
+            return nil, "Invalid RAP for item " .. i
+        end
+        result[i] = { name = name, uid = uid, class = class, tier = tier, finish = finish, rap = rap,
             variants = variants, maxGems = gems, partial = row.partial or nil,
             enabled = row.enabled ~= false }
     end

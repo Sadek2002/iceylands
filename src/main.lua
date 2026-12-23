@@ -1,4 +1,7 @@
 local Runtime = _G.IceylandsLoader
+if game:GetService("RunService"):IsStudio() then
+    return Runtime.LoadModule("src/studio/App.lua")
+end
 
 local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 local Guard = Runtime.LoadModule("src/core/Guard.lua")
@@ -14,9 +17,6 @@ local PresetTab = Runtime.LoadModule("src/tabs/Presets.lua")
 local Main = {}
 
 local function getParent()
-    if game:GetService("RunService"):IsStudio() then
-        return game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
-    end
     if typeof(gethui) == "function" then
         local ok, hui = pcall(gethui)
         if ok and hui then
@@ -142,7 +142,7 @@ local function confirmReinject(parent)
 end
 
 function Main.Start()
-    if not game:GetService("RunService"):IsStudio() and not Guard.IsAllowed() then
+    if not Guard.IsAllowed() then
         warn(Constants.Name .. " is not enabled for this experience.")
         return
     end

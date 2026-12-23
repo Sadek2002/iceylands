@@ -50,7 +50,7 @@ local function constrain(position, viewport, extent)
     return Vector2.new(axis(position.X, viewport.X, extent.X), axis(position.Y, viewport.Y, extent.Y))
 end
 
-function FloatingWindow.attach(root, frame, header)
+function FloatingWindow.attach(root, frame, header, options)
     local icon, ring, snow = makeIcon(root)
     local frameScale = Instance.new("UIScale", frame)
     local iconScale = Instance.new("UIScale", icon)
@@ -62,20 +62,24 @@ function FloatingWindow.attach(root, frame, header)
     local viewport, windowSize, windowPosition, iconPosition
     local iconSize = Vector2.new(diameter, diameter)
     local connections = {}
+    local scale = 1
+    local function reduced()
+        return GuiService.ReducedMotionEnabled or (options and options.LowDetail)
+    end
 
     local function feedback()
         local held = drag and drag.target == icon
-        local info = TweenInfo.new(GuiService.ReducedMotionEnabled and 0 or 0.14, Enum.EasingStyle.Quad)
+        local info = TweenInfo.new(reduced() and 0 or 0.14, Enum.EasingStyle.Quad)
         TweenService:Create(ring, info, {
             Transparency = (held or hovered) and 0.15 or 0.48,
             Thickness = held and 2 or 1.5,
         }):Play()
         TweenService:Create(snow, info, {
-            Rotation = held and not GuiService.ReducedMotionEnabled and -12 or 0,
+            Rotation = held and not reduced() and -12 or 0,
         }):Play()
         if not transition then
             local lift = held and 1.09 or hovered and 1.05 or 1
-            TweenService:Create(iconScale, info, { Scale = GuiService.ReducedMotionEnabled and 1 or lift }):Play()
+            TweenService:Create(iconScale, info, { Scale = reduced() and 1 or lift }):Play()
         end
     end
 
@@ -85,7 +89,7 @@ function FloatingWindow.attach(root, frame, header)
         local position = iconPosition:Lerp(windowPosition, amount)
         frame.Visible = amount > 0.055
         frame.Position = UDim2.fromOffset(math.round(position.X), math.round(position.Y))
-        frameScale.Scale = (0.075 + 0.925 * amount) * windowSize.Y / 526
+        frameScale.Scale = (0.075 + 0.925 * amount) * scale
         icon.Visible = amount < 0.23
         icon.Position = UDim2.fromOffset(math.round(iconPosition.X), math.round(iconPosition.Y))
         if transition then
@@ -97,9 +101,13 @@ function FloatingWindow.attach(root, frame, header)
     local function fit()
         local size = root.AbsoluteSize
         if size.X < 1 or size.Y < 1 then return end
-        local width = math.clamp(size.X - 20, 560, 650)
-        frame.Size = UDim2.fromOffset(width, 526)
-        windowSize = Vector2.new(width, 526) * math.clamp(math.min((size.X - 20) / width, (size.Y - 20) / 526), 0.1, 1)
+        local width, height = math.clamp(size.X - 20, 560, 650), 526
+        if options and options.Measure then
+            width, height = options.Measure(size)
+        end
+        frame.Size = UDim2.fromOffset(width, height)
+        scale = math.clamp(math.min((size.X - 20) / width, (size.Y - 20) / height), 0.1, 1)
+        windowSize = Vector2.new(width, height) * scale
         if viewport then
             windowPosition = windowPosition / viewport * size
             iconPosition = iconPosition / viewport * size
@@ -125,7 +133,7 @@ function FloatingWindow.attach(root, frame, header)
         end
         local target = compact and 0 or 1
         local duration = compact and 0.24 or 0.28
-        local info = TweenInfo.new(GuiService.ReducedMotionEnabled and 0 or duration, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut)
+        local info = TweenInfo.new(reduced() and 0 or duration, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut)
         local tween = TweenService:Create(progress, info, { Value = target })
         transition = tween
         tween.Completed:Once(function(state)
@@ -174,7 +182,7 @@ function FloatingWindow.attach(root, frame, header)
         drag.moved = true
         if drag.target == icon then
             iconPosition = constrain(drag.origin + delta, viewport, iconSize)
-            snowTrail(root, drag, iconPosition)
+            if not reduced() then snowTrail(root, drag, iconPosition) end
         else
             windowPosition = constrain(drag.origin + delta, viewport, windowSize)
         end

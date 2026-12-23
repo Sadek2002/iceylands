@@ -3,6 +3,7 @@ local Components = Runtime.LoadModule("src/ui/Components.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local Theme = Runtime.LoadModule("src/shared/Theme.lua")
 local Presets = Runtime.LoadModule("src/core/Presets.lua")
+local FinishPicker = Runtime.LoadModule("src/ui/FinishPicker.lua")
 local Catalog = Runtime.LoadModule("src/shared/Catalog.lua")
 local LiveCatalog = Runtime.LoadModule("src/core/LiveCatalog.lua")
 local colors = Theme.Colors
@@ -96,8 +97,9 @@ local function editor(page, services)
         preview.Image = icon or ""
         preview.Visible = icon ~= nil
         if not id then
-            displayName.Text = "No item selected"
-            identity.Text = "Search above and click a result to pick an item."
+            displayName.Text = draft.uid or (draft.tier and ("All " .. draft.tier .. " Pets")) or "No item selected"
+            identity.Text = (draft.uid or draft.tier) and (draft.class or "Any class")
+                or "Search above and click a result to pick an item."
             return
         end
         local entry = LiveCatalog.names() and LiveCatalog.names()[id]
@@ -114,6 +116,9 @@ local function editor(page, services)
     end
 
     local function select(hit)
+        if draft.name ~= hit.id or draft.class ~= hit.class or draft.uid then
+            draft.rap = nil
+        end
         draft.name = hit.id
         draft.class = hit.class
         draft.uid = nil
@@ -160,15 +165,9 @@ local function editor(page, services)
 
     liveSearch:GetPropertyChangedSignal("Text"):Connect(refreshResults)
 
-    -- Editing an existing rule prefills the search and re-adopts the catalog
-    -- entry when the id is known; UID rules keep their override.
     if draft.name then
         liveSearch.Text = draft.name
         refreshResults()
-        local entry = LiveCatalog.names() and LiveCatalog.names()[draft.name]
-        if entry or draft.uid then
-            draft.class = draft.class or (entry and entry.class) or nil
-        end
     end
     refreshSelected()
 
@@ -182,64 +181,14 @@ local function editor(page, services)
     Layout.Section(list, "Pet tier (category rules)")
     Components.Segments(list, { "None", "Titanic", "Huge", "Gargantuan" },
         draft.tier or "None", function(name)
-            draft.tier = name == "None" and nil or name
+            local tier = name ~= "None" and name or nil
+            if draft.tier ~= tier then draft.rap = nil end
+            draft.tier = tier
+            refreshSelected()
         end)
 
-    -- Finish variants: exact finishes the rule accepts (Golden Titanic cap
-    -- buys only golden titanics). Empty means any finish.
     Layout.Section(list, "Finish variants")
-    local FINISH_ORDER = { "Normal", "Golden", "Rainbow", "Shiny", "Shiny Golden", "Shiny Rainbow" }
-    local chipRow = Instance.new("Frame")
-    chipRow.BackgroundTransparency = 1
-    chipRow.Size = UDim2.new(1, 0, 0, 40)
-    chipRow.Parent = list
-    local chips = {}
-    local refreshChips
-    for i, finish in ipairs(FINISH_ORDER) do
-        local chip = Instance.new("TextButton")
-        chip.Size = UDim2.fromOffset(92, 32)
-        chip.Position = UDim2.fromOffset((i - 1) * 98, 4)
-        chip.Font = Theme.FontBold
-        chip.TextSize = 12
-        chip.Text = finish
-        chip.Parent = chipRow
-        Layout.Round(chip, 7)
-        chips[finish] = chip
-        chip.Activated:Connect(function()
-            draft.variants = draft.variants or {}
-            local at
-            for j, name in ipairs(draft.variants) do
-                if name == finish then
-                    at = j
-                end
-            end
-            if at then
-                table.remove(draft.variants, at)
-                if #draft.variants == 0 then
-                    draft.variants = nil
-                end
-            else
-                draft.variants[#draft.variants + 1] = finish
-            end
-            refreshChips()
-        end)
-    end
-    refreshChips = function()
-        local selected = draft.variants
-        for finish, chip in pairs(chips) do
-            local on = false
-            if selected then
-                for _, name in ipairs(selected) do
-                    if name == finish then
-                        on = true
-                    end
-                end
-            end
-            chip.BackgroundColor3 = on and colors.AccentSoft or colors.Panel
-            chip.TextColor3 = on and colors.Black or colors.Text
-        end
-    end
-    refreshChips()
+    FinishPicker(list, draft, 3, function() draft.rap = nil end)
     Layout.Text(list, "Leave empty to accept any finish. Pets only.", 12, colors.Muted)
 
     Components.Toggle(list, "Enabled", "Paused items are skipped while scanning.", draft.enabled ~= false, function(on)
@@ -248,20 +197,14 @@ local function editor(page, services)
 
     Layout.Action(bar, "Cancel", 86, 128, function() close(false) end)
     Layout.Action(bar, index and "Apply changes" or "Add item", 120, 0, function()
-        if not draft.name and not draft.tier then
+        if not draft.name and not draft.tier and not draft.uid then
             services.Toasts:Push("Pick an item from the search or choose a pet tier.")
             return
         end
         local updated = table.clone(items)
-        updated[index or #items + 1] = {
-            name = draft.name,
-            uid = draft.uid,
-            class = draft.class,
-            tier = draft.tier,
-            variants = draft.variants,
-            maxGems = price.Text,
-            enabled = draft.enabled ~= false,
-        }
+        local changed = Presets.Draft(draft)
+        changed.maxGems = price.Text
+        updated[index or #items + 1] = changed
         local valid, err = Presets.Items(updated)
         if not valid then
             if not Presets.Gems(price.Text) then
@@ -329,8 +272,9 @@ local function entry(list, item, price, catalog, index, open)
     else
         meta = item.class or "Any class"
     end
-    if item.variants then
-        meta ..= "  •  " .. table.concat(item.variants, ", ")
+    local finishes = item.variants and table.concat(item.variants, ", ") or item.finish
+    if finishes then
+        meta ..= "  •  " .. finishes
     end
     if item.enabled == false then
         meta ..= "  •  Paused"
@@ -376,7 +320,7 @@ function Items.Mount(page, services)
     local queryKey = catalog and "CatalogQuery" or "ItemQuery"
     local bar = header(page, catalog and "Sample catalog" or "Snipe list")
     local function edit(item, index)
-        services.ItemDraft = table.clone(item)
+        services.ItemDraft = Presets.Draft(item)
         services.ItemIndex = index
         if item.maxGems then
             services.ItemDraft.maxGems = string.format("%.0f", item.maxGems)
