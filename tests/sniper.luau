@@ -205,7 +205,9 @@ Booths.readyListings = function() return { offer("cheap", "Cheap Egg", "Egg", 10
 Booths.plazaCount = function() return 0 end
 local hopper = Scanner.new(notifier)
 hopper:setState(Presets.Validate({ Items = { { name = "wisp", maxGems = 5000, partial = true } },
-    HopEnabled = true, HopCooldown = 60 }))
+    HopEnabled = true, HopCooldown = 60, HopDelay = 0 }))
+assert(hopper:cycle().purchases == 0 and #hops == 0) -- first cycle only schedules the pending hop
+assert(hopper.pendingHop ~= 0)
 assert(hopper:cycle().purchases == 0 and #hops == 1) -- terminal miss falls back to the random move
 assert(#searches == 2) -- Pet then Egg candidates, minAmount clamped to 1
 assert(searches[1].className == "Pet" and searches[1].stackKey == '{"id":"wisp"}' and searches[1].minAmount == 1)
@@ -217,7 +219,7 @@ local occupied = Scanner.new(notifier)
 occupied:setState(Presets.Validate({ Items = {
     { name = "wisp", maxGems = 5000, partial = true },
     { name = "Huge Robot", maxGems = 25000000 },
-}, HopEnabled = true }))
+}, HopEnabled = true, HopDelay = 0 }))
 Booths.readyListings = function() return listings end
 Booths.plazaCount = function() return 3 end
 assert(occupied:cycle().purchases == 2 and #hops == 0 and #searches == 0)
@@ -226,8 +228,9 @@ hops, searches, joins = {}, {}, {}
 Booths.plazaCount = function() return 3 end -- booths here, but none match the target
 local solo = Scanner.new(notifier)
 solo:setState(Presets.Validate({ Items = {}, Mode = "Single", Single = { name = "nope", maxGems = 5 },
-    HopEnabled = true }))
+    HopEnabled = true, HopDelay = 0 }))
 Booths.readyListings = function() return {} end
+solo:cycle() -- schedules the pending hop
 assert(solo:cycle().purchases == 0 and #hops == 1) -- terminal miss, random fallback
 assert(#searches == 2)
 -- A terminal hit joins the found instance directly, carrying the stack key.
@@ -241,7 +244,8 @@ Purchase.terminalSearch = function(className, stackKey, minAmount)
 end
 local targeted = Scanner.new(notifier)
 targeted:setState(Presets.Validate({ Items = {}, Mode = "Single", Single = { name = "Exclusive Egg 75", maxGems = 5 },
-    HopEnabled = true }))
+    HopEnabled = true, HopDelay = 0 }))
+targeted:cycle()
 assert(targeted:cycle().purchases == 0 and #hops == 0 and #joins == 1)
 assert(joins[1].placeId == 15502339080 and joins[1].jobId == "job-1" and joins[1].boothId == 13)
 assert(joins[1].className == "Egg" and joins[1].stackKey == '{"id":"Exclusive Egg 75"}')
@@ -249,10 +253,70 @@ assert(joins[1].className == "Egg" and joins[1].stackKey == '{"id":"Exclusive Eg
 hops, searches, joins = {}, {}, {}
 local classed = Scanner.new(notifier)
 classed:setState(Presets.Validate({ Items = {}, Mode = "Single",
-    Single = { name = "Inkwell Wisp", class = "Currency", maxGems = 5 }, HopEnabled = true }))
+    Single = { name = "Inkwell Wisp", class = "Currency", maxGems = 5 }, HopEnabled = true, HopDelay = 0 }))
+classed:cycle()
 assert(classed:cycle().purchases == 0 and #joins == 1)
 assert(searches[1].className == "Currency") -- declared class first, then Pet, then Egg (hit)
 assert(searches[2].className == "Pet" and searches[3].className == "Egg")
 print("Scanner auto hop, terminal targeting and cooldown passed")
+
+-- Hop route "Plaza": the random move only, never a terminal search.
+hops, searches = {}, {}
+Booths.readyListings = function() return { offer("cheap", "Cheap Egg", "Egg", 10) } end
+Booths.plazaCount = function() return 0 end
+local plazaRoute = Scanner.new(notifier)
+plazaRoute:setState(Presets.Validate({ Items = {}, Mode = "Single", Single = { name = "wisp", maxGems = 5 },
+    HopEnabled = true, HopDelay = 0, HopRoute = "Plaza" }))
+plazaRoute:cycle()
+assert(plazaRoute:cycle().purchases == 0 and #hops == 1 and #searches == 0)
+print("Scanner plaza hop route passed")
+
+-- Hop delay: schedules a pending hop with a cancel toast; an eligible offer,
+-- a purchase, or turning Auto hop off cancels it before the teleport.
+toasts = {}
+hops, searches = {}, {}
+local delayed = Scanner.new(notifier)
+delayed:setState(Presets.Validate({ Items = { { name = "wisp", maxGems = 5000, partial = true } },
+    HopEnabled = true, HopDelay = 3, HopCooldown = 60 }))
+Booths.plazaCount = function() return 0 end
+delayed:cycle()
+assert(delayed.pendingHop ~= 0 and #hops == 0 and #searches == 0)
+assert(toasts[#toasts] == "Hopping in 3s - turn off Auto hop to cancel")
+-- An eligible offer shows up: the pending hop is canceled without moving.
+Booths.readyListings = function() return { offer("wisp", "Inkwell Wisp", "Pet", 1000) } end
+bought = {}
+assert(delayed:cycle().purchases == 1 and bought[1] == "wisp")
+assert(delayed.pendingHop == 0 and #hops == 0)
+-- Turning Auto hop off through setState cancels the pending hop too.
+Booths.readyListings = function() return { offer("cheap", "Cheap Egg", "Egg", 10) } end
+delayed:cycle()
+assert(delayed.pendingHop ~= 0)
+delayed:setState(Presets.Validate({ Items = { { name = "wisp", maxGems = 5000, partial = true } },
+    HopEnabled = false, HopDelay = 3 }))
+assert(delayed.pendingHop == 0)
+-- The pending hop fires once the delay elapses (HopDelay = 0 lands immediately).
+Purchase.terminalSearch = function() return true, nil end
+local fired = Scanner.new(notifier)
+fired:setState(Presets.Validate({ Items = { { name = "wisp", maxGems = 5000, partial = true } },
+    HopEnabled = true, HopDelay = 0 }))
+fired:cycle()
+assert(fired:cycle().purchases == 0 and #hops == 1) -- scheduled then fired
+print("Scanner hop delay scheduling and cancellation passed")
+
+-- hopNow: manual button hops immediately, skipping the delay and the plaza gate.
+hops, searches = {}, {}
+Purchase.terminalSearch = function(className, stackKey)
+    searches[#searches + 1] = { className = className, stackKey = stackKey }
+    return true, nil
+end
+local manual = Scanner.new(notifier)
+manual:setState(Presets.Validate({ Items = {}, Mode = "Single", Single = { name = "wisp", maxGems = 5 },
+    HopEnabled = true, HopDelay = 30 }))
+Booths.plazaCount = function() return 3 end
+Booths.readyListings = function() return {} end
+local moved, err = manual:hopNow()
+assert(moved and err == nil and #hops == 1 and #searches == 2 and manual.pendingHop == 0)
+assert(manual.nextHop > 0) -- cooldown applies to manual hops as well
+print("Scanner manual hop passed")
 
 print("All sniper tests passed")
