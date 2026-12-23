@@ -76,20 +76,68 @@ Purchase-flow relevant:
 - `DiamondSink_BoothTax_Mult`, `boothTaxTerms`, `BoothMaxSlots`, `boothAutoResolution`, `IsRAPVisible`, `ProductId`
 - Buy flow strings: `Purchase this item for %* diamonds?`, `This listing costs much more than usual. Are you sure you'd like to buy it?`
 
-## Next steps (tomorrow)
+## CONFIRMED purchase payload (2026-12-23, PID 28488, live purchase ✅)
 
-1. **Find the real UI interaction path**: `Booth` part children, server-side proximity trigger, or "Select a Booth!" screen. Teleport char to a booth (CFrame write works), then find what opens `BoothOtherPlayer` in PlayerGui. Drive it with `fireclickdetector`/`fireproximityprompt` if detectors exist deeper, or find the client function (BoothCmds registers via side effect — inspect `getconnections` on booth part events, or hook `Booths_Broadcast` handler to see what UI state changes).
-2. **Let the real UI fire `Booths_RequestPurchase`** once → rf hook captures the exact payload in `store.calls`. That's the ground truth shape.
-3. If UI path is painful: disassemble BoothCmds bytecode around the `Booths_RequestPurchase` call site (constants table → find call instruction; Luau bytecode manual scan).
-4. Test payload variations informed by strings: maybe `{ListingUID = uid, ...}`, `{[1] = listing}`, quantity field (`MaxQuantity`), or third arg.
-5. Verify purchase by: listing uid gone from next broadcast of that booth + balance drop (properties work on fresh join).
-6. Trace the unexplained −2,000,000💎 drop (7,157,691 → 5,157,691) via transaction/history remotes.
-7. Dump `RS.Library.Shared.Functions.PromptPurchase` bytecode.
-8. Sample larger listing set (multiple classes, `_uq`/`pt`/`sh` variants) to finalize ItemData schema. Current known: Pet `{uid, data={id, _uq={_oc, ch, _cu, _ct, xp, _ol}}, class='Pet'}`; Fruit `{uid, data={id='Apple', _am=50000}, class='Fruit'}`; Misc `{uid, data={id='Spinny Wheel Ticket', _am=13}, class='Misc'}`.
-9. Then repo work: providers in `src/` (catalog from Types Directories + ByClasses, listings from RF search + broadcast capture, wallet from leaderstats, stackKey builders), wire into `src/tabs/Sniping.lua`, lune tests per `tests/presets.luau` pattern, branch + draft PR per `.opencode/skills/iceylands/references/checks.md`.
+Full BoothCmds decompile (`decompile(RS.Library.Client.BoothCmds)`) revealed the flow: Buy button → `promptOtherPlayerBooth2(seller)` (gated by `VerifyPlayerMagnitude(LocalPlayer, boothPos, 100)`) → opens BOP GUI → `PromptPurchase2` fires the RF directly:
+
+```lua
+-- EXACT working call (verified: res=true, balance 5,157,691 → 5,157,681, −10💎):
+local LuaScanner = require(RS.Library.Modules.LuaScanner)   -- client module, works via require
+local BF = require(RS.Library.Util.BoothBuyFingerprint)
+
+local scanner = LuaScanner.Create(-1)
+local fp = BF.Of(listing, qty)   -- listing = full listing table from booth state
+
+RS.Network.Booths_RequestPurchase:InvokeServer(
+    sellerUserId,                      -- arg1: seller's Player.UserId (NUMBER), NOT boothID
+    { [listingUID] = qty },            -- arg2: map listing-uid-GUID → quantity
+    scanner,                           -- arg3: LuaScanner token (executor fingerprint)
+    { [listingUID] = fp }              -- arg4: map listing-uid-GUID → fingerprint
+)
+```
+
+Why the old matrix failed: arg1 must be the seller's **UserId** (10098427156), and arg3 (LuaScanner token) + arg2/arg4 uid-keyed maps were missing.
+
+### LuaScanner token schema (`RS.Library.Modules.LuaScanner`, decompiled)
+
+```lua
+LuaScanner.Create(level?) -> {
+    Caller = {                       -- from debug.info(level+3, "slnaf") + debug.traceback
+        SourceIdentifier, LineNumber, FunctionName, ParameterCount,
+        Variadic, Handle, Traceback,
+        ScriptType?, ScriptClass?, ScriptPath?,   -- if `script` found in caller env
+    },
+    getgenv = true?,                -- set if getgenv exists in env (executor)
+    settings = true?,               -- set if settings() pcall succeeds (executor)
+}
+```
+
+Server presumably validates `getgenv`/`settings` flags (executor detection) + Caller shape. Any client-side `LuaScanner.Create(-1)` works.
+
+### BoothBuyFingerprint schema (verified on Enchant listing)
+
+`BF.Of(listing, qty)` → `{p = DiamondCost, c = item.class, pt = <number, 0 for Enchant>, id = item.data.id, am = <qty-related amount>, tn = item.data.tn?, sh = <bool>}`.
+For the purchased Enchant "Treasure Hunter" (tn=4, _am=39150), qty=1: `{p=10, c="Enchant", pt=0, id="Treasure Hunter", am=1, tn=4, sh=false}`.
+
+### Listing discovery (client-side, no GUI needed)
+
+`Workspace.__THINGS.Booths[model].Pets` (SurfaceGui) → `PetScroll` → frames named by listing uid GUID → `Buy` TextButton + `Cost` TextLabel ("10", "196k", "400m"). Live booth state (incl. full `Item` table for fingerprint) is in the Buy button's Activated connection upvalues: `getconnections(buy.Activated)[1]` → `getupvalues(conn.Function)` → find table with `.Listings` and `.PlayerID` → `state.Listings[uid]` gives the listing.
+
+### Verification method
+
+- Re-invoke same listing after purchase → `false`, balance unchanged (listing consumed server-side).
+- Client PetScroll frames go stale after purchase (frame persists until scroll rebuild) — don't trust frame presence as listing state.
+- Inventory store (`InventoryCmds.State().container._store`) updates via broadcasts; `_byType.<Class>._byStack.<stackKeyJSON>` / `_byUID.<uid>`.
+
+## Next steps
+
+1. Repo work: providers in `src/` (catalog from Types Directories + ByClasses, listings from RF search + broadcast capture, wallet from leaderstats, stackKey builders), wire into `src/tabs/Sniping.lua`, lune tests per `tests/presets.luau` pattern, branch + draft PR per `.opencode/skills/iceylands/references/checks.md`.
+2. Sniper purchase module: replicate the confirmed 4-arg call (LuaScanner.Create client-side, BoothBuyFingerprint.Of on captured listing).
+3. Trace the unexplained −2,000,000💎 drop (7,157,691 → 5,157,691) via transaction/history remotes.
+4. Sample larger listing set (multiple classes, `_uq`/`pt`/`sh` variants) to finalize ItemData/fingerprint schema for Pet/Fruit/Misc. Current known: Pet `{uid, data={id, _uq={_oc, ch, _cu, _ct, xp, _ol}}, class='Pet'}`; Fruit `{uid, data={id='Apple', _am=50000}, class='Fruit'}`; Misc `{uid, data={id='Spinny Wheel Ticket', _am=13}, class='Misc'}`; Enchant `{uid, data={id='Treasure Hunter', _am=39150, tn=4}, class='Enchant'}`.
 
 ## Repo state
 
 - main clean at merge of PR #8 (3bcc667). Stale local/remote `ui/*` branches exist.
 - `src/` = UI skeleton only; `src/shared/Constants.lua` guard = universe 3317771874, places 15502339080 (Normal) / 15588442388 (Pro).
-- No purchase has succeeded yet. Nothing spent.
+- ✅ Purchase verified live: 1× Enchant "Treasure Hunter" (tn=4) for 10💎 from seller Tumemzu12 (UserId 10098427156), booth 17. Balance 5,157,691 → 5,157,681.
