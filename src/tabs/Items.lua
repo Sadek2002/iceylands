@@ -101,14 +101,7 @@ local function editor(page, services)
             return
         end
         services.State.Items = valid
-        local saved = valid[index or #valid]
         close(true)
-        if saved.enabled ~= false then
-            local sample, sampleName = samplePrice(saved)
-            if sample and sample <= saved.maxGems then
-                services.Toasts:PreviewItem(sampleName, gems(sample), gems(saved.maxGems))
-            end
-        end
     end, "primary")
     if index then
         local footer = Layout.Row(list, 34)

@@ -45,10 +45,7 @@ function Sniping.Mount(page, services)
     local heading = Layout.Row(list, 36)
     local title = Layout.Text(heading, "Listing preferences", 13, colors.AccentSoft, true)
     title.Size = UDim2.new(1, -280, 1, 0)
-    Layout.Action(heading, "Preview alert", 126, 0, function()
-        services.Toasts:PreviewItem("Huge Robot", "20.3M", "21M")
-    end)
-    Layout.Action(heading, "Scan now", 126, 1, function()
+    Layout.Action(heading, "Scan now", 126, 0, function()
         local scanner = services.Scanner
         if not scanner then
             services.Toasts:Push("Scanner unavailable")
@@ -66,6 +63,19 @@ function Sniping.Mount(page, services)
             services.Toasts:Push(("Scan done • %d ready offer(s), 0 bought"):format(result.scanned))
         end
     end)
+    Layout.Action(heading, "Hop now", 126, 136, function()
+        local scanner = services.Scanner
+        if not scanner then
+            services.Toasts:Push("Scanner unavailable")
+            return
+        end
+        local moved, err = scanner:hopNow()
+        if moved then
+            services.Toasts:Push("Hopping...", "success")
+        else
+            services.Toasts:Push(err or "hop failed")
+        end
+    end, "primary")
     local listing = Layout.Row(list, 76)
     slider(listing, 0, "ScanInterval", "Scan interval (s)", "Time between checks.")
     slider(listing, 1, "MaxTriesPerListing", "Attempt limit", "Attempts per listing.")
@@ -195,6 +205,25 @@ function Sniping.Mount(page, services)
         change("HopEnabled", enabled)
         updateVisibility()
     end)
+    -- Hop route: Terminal searches the trading terminal for a server selling the
+    -- target (falling back to a random plaza move); Plaza always takes the random
+    -- Trading Plaza move, which works for any item.
+    Layout.Section(list, "Hop route")
+    local routeLabel = Layout.Text(list, "", 12, colors.Muted)
+    routeLabel.Size = UDim2.new(1, 0, 0, 20)
+    local function refreshRouteLabel()
+        routeLabel.Text = state.HopRoute == "Plaza"
+            and "Random plaza hop • joins any Trading Plaza server"
+            or "Item hop • terminal search for the target, random plaza as fallback"
+    end
+    Components.Segments(list, { "Item hop (terminal)", "Regular hop (plaza)" },
+        state.HopRoute == "Plaza" and "Regular hop (plaza)" or "Item hop (terminal)", function(name)
+            change("HopRoute", name == "Regular hop (plaza)" and "Plaza" or "Terminal")
+            refreshRouteLabel()
+        end)
+    refreshRouteLabel()
+    local delayRow = Layout.Row(list, 76)
+    slider(delayRow, 0, "HopDelay", "Hop delay (s)", "Wait before an auto hop fires; disabling Auto hop cancels it.")
     local selected
     for name, id in pairs(Presets.Plazas) do
         if id == state.PlaceId then
@@ -209,7 +238,7 @@ function Sniping.Mount(page, services)
     local timing = Layout.Row(list, 76)
     slider(timing, 0, "HopScanInterval", "Idle time (s)", "Wait before a hop.")
     slider(timing, 1, "HopCooldown", "Cooldown (s)", "Time between hops.")
-    hopControls = { label.Parent, selector, timing }
+    hopControls = { delayRow, label.Parent, selector, timing }
     updateVisibility()
 
     -- Live offers: cheapest ready listings, refreshed while this page exists.

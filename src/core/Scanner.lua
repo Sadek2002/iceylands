@@ -53,6 +53,7 @@ function Scanner.new(notifier)
         attempts = {}, -- listingUID -> tries, cleared after a purchase or hop
         nextAttempt = 0,
         nextHop = 0,
+        pendingHop = 0, -- os.clock deadline of the delayed auto hop; 0 when idle
         lastErrorLog = 0,
         stackCache = {}, -- target name|class -> candidate stack keys
     }, Scanner)
@@ -136,8 +137,12 @@ end
 
 -- Hop: first try the targeted terminal route (search the trading terminal for a
 -- server selling the target's stack, then join that instance), then fall back to
--- the generic random Trading Plaza move. Returns moved, err.
+-- the generic random Trading Plaza move. The Plaza route skips the terminal and
+-- always takes the random move. Returns moved, err.
 function Scanner:hop(state)
+    if state.HopRoute == "Plaza" then
+        return Purchase.hop()
+    end
     local target
     if state.Mode == "Single" then
         target = state.Single
@@ -244,20 +249,52 @@ function Scanner:cycle()
     -- the trading terminal whenever the current server lacks the target (no
     -- plaza gate); List mode additionally waits until the plaza holds no
     -- claimed booths. Both respect HopCooldown and fall back to a random move.
+    -- The hop waits out HopDelay seconds first so Auto hop can be switched off
+    -- before the teleport fires; any eligible offer, purchase or disabling the
+    -- toggle cancels the pending hop.
     if state.HopEnabled and eligible == 0 and purchases == 0 then
         local plazaFree = state.Mode ~= "List" or Booths.plazaCount() == 0
         if plazaFree and os.clock() >= self.nextHop then
-            self:persistSessionSpend()
-            local moved, err = self:hop(state)
-            self.nextHop = os.clock() + (state.HopCooldown or 10)
-            self.attempts = {}
-            if not moved and self.notifier then
-                self.notifier:Push(err or "hop failed")
+            local delay = tonumber(state.HopDelay) or 0
+            if self.pendingHop == 0 then
+                self.pendingHop = os.clock() + delay
+                if self.notifier and delay > 0 then
+                    self.notifier:Push(
+                        ("Hopping in %ds - turn off Auto hop to cancel"):format(math.ceil(delay)))
+                end
+            elseif os.clock() >= self.pendingHop then
+                self.pendingHop = 0
+                self:persistSessionSpend()
+                local moved, err = self:hop(state)
+                self.nextHop = os.clock() + (state.HopCooldown or 10)
+                self.attempts = {}
+                if not moved and self.notifier then
+                    self.notifier:Push(err or "hop failed")
+                end
             end
+        else
+            self.pendingHop = 0
         end
+    else
+        self.pendingHop = 0
     end
 
     return { scanned = scanned, purchases = purchases, sessionSpend = self.sessionSpend }
+end
+
+-- Immediate hop for the manual buttons: skips the delay and the plaza gate.
+-- Returns moved, err.
+function Scanner:hopNow()
+    local state = self.state
+    if not state then
+        return false, "scanner idle"
+    end
+    self.pendingHop = 0
+    self:persistSessionSpend()
+    local moved, err = self:hop(state)
+    self.nextHop = os.clock() + (state.HopCooldown or 10)
+    self.attempts = {}
+    return moved, err
 end
 
 function Scanner:start()
@@ -285,6 +322,9 @@ end
 
 function Scanner:setState(state)
     self.state = state
+    if not state or state.HopEnabled == false then
+        self.pendingHop = 0
+    end
 end
 
 return Scanner

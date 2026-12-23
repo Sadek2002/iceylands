@@ -109,59 +109,6 @@ function Notifications:_show(toast, duration, key)
     return dismiss
 end
 
-function Notifications:PreviewItem(name, price, cap)
-    local toast = Layout.Round(Instance.new("Frame"), 12)
-    toast.Size = UDim2.new(1, 0, 0, 110)
-    toast.BackgroundColor3 = colors.Background
-    local stroke = Instance.new("UIStroke", toast)
-    stroke.Color = colors.Success
-    stroke.Transparency = 0.45
-
-    local function text(value, x, y, width, size, tint, bold)
-        local label = Layout.Text(toast, value, size, tint, bold)
-        label.Position = UDim2.fromOffset(x, y)
-        label.Size = UDim2.new(width < 0 and 1 or 0, width, 0, 22)
-        return label
-    end
-    text("◆  ITEM FOUND", 16, 10, 112, 12, colors.Success, true)
-    local badge = text("PREVIEW", 132, 10, 66, 10, colors.AccentSoft, true)
-    badge.BackgroundColor3 = colors.PanelLight
-    badge.BackgroundTransparency = 0
-    badge.TextXAlignment = Enum.TextXAlignment.Center
-    Layout.Round(badge, 6)
-    text(name, 16, 37, -32, 17, colors.Text, true)
-    text(price .. " gems", 16, 65, 130, 14, colors.Success, true)
-    local limit = text("Cap  " .. cap, 148, 65, -164, 13, colors.Muted)
-    limit.TextXAlignment = Enum.TextXAlignment.Right
-
-    local duration = Presets.Defaults().ToastDuration
-    local state = self:_state()
-    if state and type(state.ToastDuration) == "number" then
-        local range = Presets.Limits.ToastDuration
-        duration = math.clamp(math.floor(state.ToastDuration), range[1], range[2])
-    end
-    local dismiss = self:_show(toast, duration, "Sample • " .. name)
-    local close = Layout.Action(toast, "×", 32, 6, dismiss)
-    close.Position = UDim2.new(1, -6, 0, 21)
-    close.BackgroundTransparency = 1
-    close.TextColor3 = colors.Muted
-    close.TextSize = 21
-
-    local track = Layout.Round(Layout.Row(toast, 3), 2)
-    track.Position = UDim2.fromOffset(16, 96)
-    track.Size = UDim2.new(1, -32, 0, 3)
-    track.BackgroundColor3 = colors.PanelLight
-    track.BackgroundTransparency = 0
-    local bar = Layout.Round(Layout.Row(track, 3), 2)
-    bar.BackgroundColor3 = colors.Success
-    bar.BackgroundTransparency = 0
-    if not self:_reducedMotion() then
-        TweenService:Create(bar, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
-            Size = UDim2.fromOffset(0, 3),
-        }):Play()
-    end
-end
-
 function Notifications:Push(message, tone)
     local toast = Instance.new("Frame")
     toast.BackgroundColor3 = colors.Panel
@@ -178,7 +125,7 @@ function Notifications:Push(message, tone)
     local label = Instance.new("TextLabel")
     label.BackgroundTransparency = 1
     label.Position = UDim2.fromOffset(14, 0)
-    label.Size = UDim2.new(1, -28, 1, 0)
+    label.Size = UDim2.new(1, -50, 1, 0)
     label.Font = Theme.Font
     label.TextSize = 14
     label.TextColor3 = colors.Text
@@ -190,7 +137,19 @@ function Notifications:Push(message, tone)
     toast.BackgroundTransparency = 1
     self:_animate(toast, TweenInfo.new(0.18), { BackgroundTransparency = 0.12 })
 
-    self:_show(toast, 2.4)
+    -- Alerts follow the Alert duration preference; errors fall back to a short toast.
+    local duration = 2.4
+    local state = self:_state()
+    if state and type(state.ToastDuration) == "number" then
+        local range = Presets.Limits.ToastDuration
+        duration = math.clamp(math.floor(state.ToastDuration), range[1], range[2])
+    end
+    local dismiss = self:_show(toast, duration)
+    local close = Layout.Action(toast, "×", 32, 6, dismiss)
+    close.Position = UDim2.new(1, -6, 0, 10)
+    close.BackgroundTransparency = 1
+    close.TextColor3 = colors.Muted
+    close.TextSize = 21
 end
 
 return Notifications

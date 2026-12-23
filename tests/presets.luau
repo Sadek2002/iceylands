@@ -145,7 +145,16 @@ assert(not Presets.Validate({ Items = {}, ToastDuration = 21 }))
 assert(not Presets.Validate({ Items = {}, ToastDuration = 2.5 }))
 assert(Presets.Validate({ Items = {}, ToastSounds = true }).ToastSounds)
 assert(not Presets.Validate({ Items = {}, ToastSounds = 1 }))
-print("Item enabled flags and toast preference validation passed")
+-- Hop route and delay: Terminal (default) and Plaza pass, anything else fails.
+assert(Presets.Validate({ Items = {}, HopRoute = "Terminal" }).HopRoute == "Terminal")
+assert(Presets.Validate({ Items = {} }).HopRoute == "Terminal") -- default
+assert(Presets.Validate({ Items = {}, HopRoute = "Plaza" }).HopRoute == "Plaza")
+assert(not Presets.Validate({ Items = {}, HopRoute = "Random" }))
+assert(not Presets.Validate({ Items = {}, HopRoute = 1 }))
+assert(Presets.Validate({ Items = {}, HopDelay = 10 }).HopDelay == 10)
+assert(Presets.Validate({ Items = {} }).HopDelay == 3) -- default
+assert(not Presets.Validate({ Items = {}, HopDelay = 31 }))
+print("Item enabled flags, toast and hop preference validation passed")
 
 local migrated = assert(Config.Import([[{"Items":[],"ExampleToggle":true,"ExampleSlider":75,
     "ForagingPreview":false,"ForagingRadius":120,"ForagingDelay":1.3,"ForagingStopDistance":7}]], state))

@@ -12,6 +12,7 @@ Presets.Limits = {
     ScanInterval = { 0.1, 30, 0.1 },
     HopScanInterval = { 1, 600, 1 },
     HopCooldown = { 0, 120, 1 },
+    HopDelay = { 0, 30, 0.5 },
     MaxTriesPerListing = { 1, 10, 1 },
     ToastDuration = { 2, 20, 1 },
     Reserve = { 0, 1e12, 1000 },
@@ -25,6 +26,8 @@ function Presets.Defaults()
         PlaceId = Presets.Plazas.Normal,
         HopScanInterval = 45,
         HopCooldown = 10,
+        HopDelay = 3,
+        HopRoute = "Terminal",
         ScanInterval = 1.5,
         MaxTriesPerListing = 6,
         ToastDuration = 6,
@@ -203,6 +206,11 @@ function Presets.Validate(data)
                 return nil, "Invalid mode"
             end
             state.Mode = value
+        elseif key == "HopRoute" then
+            if value ~= "Terminal" and value ~= "Plaza" then
+                return nil, "Invalid hop route"
+            end
+            state.HopRoute = value
         elseif key == "Single" then
             local target, err = Presets.Target(value)
             if not target then
