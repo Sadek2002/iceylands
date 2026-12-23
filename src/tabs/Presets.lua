@@ -12,9 +12,10 @@ function PresetTab.Mount(page, services)
     local colors = Theme.Colors
     local function apply(state, message, dirty)
         services.State = state
-        services.ItemDraft, services.ItemIndex = nil, nil
+        services.ItemDraft, services.ItemIndex, services.ItemSource = nil, nil, nil
         services.CatalogOpen = false
         services.ItemQuery = ""
+        services.ItemFilter = "All"
         window:SetDirty(dirty)
         window:SetHotkey(state.ToggleKey)
         window:SelectTab("Presets")
@@ -46,16 +47,6 @@ function PresetTab.Mount(page, services)
         hint.TextXAlignment = Enum.TextXAlignment.Center
     end
 
-    local function freshName(base)
-        local candidate = base .. " copy"
-        local count = 2
-        while config.Profiles[candidate] do
-            candidate = base .. " copy " .. count
-            count += 1
-        end
-        return candidate
-    end
-
     for _, key in ipairs(names) do
         local active = key == config.Active
         if services.RenamingPreset == key then
@@ -67,7 +58,7 @@ function PresetTab.Mount(page, services)
             box.BackgroundColor3 = colors.Black
             box.BackgroundTransparency = 0.22
             box.Position = UDim2.fromOffset(126, 6)
-            box.Size = UDim2.new(1, -320, 0, 38)
+            box.Size = UDim2.new(1, -360, 0, 38)
             box.ClearTextOnFocus = false
             box.Font = Theme.Font
             box.TextSize = 13
@@ -79,11 +70,11 @@ function PresetTab.Mount(page, services)
             Layout.Round(box, 6)
             Instance.new("UIPadding", box).PaddingLeft = UDim.new(0, 8)
             Instance.new("UIPadding", box).PaddingRight = UDim.new(0, 8)
-            Layout.Action(card, "Cancel", 84, 214, function()
+            Layout.Action(card, "Cancel", 84, 116, function()
                 services.RenamingPreset = nil
                 refresh()
             end)
-            Layout.Action(card, "Rename", 94, 112, function()
+            Layout.Action(card, "Rename", 94, 12, function()
                 local ok, message = config:Rename(key, box.Text)
                 if not ok then
                     services.Toasts:Push(message)
@@ -116,7 +107,7 @@ function PresetTab.Mount(page, services)
                 refresh()
             end)
             Layout.Action(card, "Duplicate", 94, 138, function()
-                local ok, message = config:Duplicate(key, freshName(key))
+                local ok, message = config:Duplicate(key)
                 if not ok then
                     services.Toasts:Push(message)
                     return
@@ -154,7 +145,11 @@ function PresetTab.Mount(page, services)
         end
     end)
     local function export(value)
-        local text, copied = config.Export(value)
+        local text, copied, err = config.Export(value)
+        if not text then
+            services.Toasts:Push(err)
+            return
+        end
         json.Text = text
         services.Toasts:Push(copied and "JSON copied" or "JSON ready in the text box", "success")
     end
@@ -165,6 +160,12 @@ function PresetTab.Mount(page, services)
         export(services.State.Items)
     end)
 
+    if services.SettingsTab then return end
+    PresetTab.WindowControls(parent, services)
+end
+
+function PresetTab.WindowControls(parent, services)
+    local window = services.Window
     Layout.Section(parent, "Window controls")
     Components.Keybind(parent, "Toggle UI key", "Open or minimize.", services.State.ToggleKey, function(value)
         services.State.ToggleKey = value

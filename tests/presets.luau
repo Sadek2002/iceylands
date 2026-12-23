@@ -25,10 +25,18 @@ local function loadModule(path, files)
     }
     if files then
         environment.isfile = function(path) return files[path] ~= nil end
-        environment.isfolder = function() return true end
-        environment.makefolder = function() error("Unexpected folder") end
+        environment.isfolder = function() return not files.missingFolder end
+        environment.makefolder = function(folder)
+            assert(folder == constants.Folder and files.missingFolder)
+            files.missingFolder = false
+        end
         environment.writefile = function(path, value)
-            assert(not files.readOnly)
+            assert(not files.readOnly and not files.missingFolder)
+            if path == constants.ConfigFile and files.shortWrite then
+                files[path] = value:sub(1, 10)
+                if files.shortWrite == "once" then files.shortWrite = nil end
+                return
+            end
             files[path] = value
         end
         environment.readfile = function(path) return files[path] end
@@ -99,6 +107,7 @@ end
 assert(#state.Items == 1 and state.HopEnabled)
 files.readOnly = true
 assert(not reopened:Save("Failed", state) and not reopened.Profiles.Failed)
+local original = files[constants.ConfigFile]
 files[constants.ConfigFile] = "{broken"
 local fallback = Config.new()
 assert(fallback.Warning and not fallback.Files and fallback:Save("Safe", state))
@@ -110,6 +119,8 @@ print("Preset validation, JSON, snapshots, persistence and fallback passed")
 
 -- Preset management: rename, duplicate and delete.
 files.readOnly = false
+assert(not store:Save("Unsafe", state) and files[constants.ConfigFile] == "{broken")
+files[constants.ConfigFile] = original
 assert(store:Save("Manage", state))
 local ok, renamed = store:Rename("Manage", "Renamed")
 assert(ok and renamed == "Renamed" and store.Profiles.Renamed and not store.Profiles.Manage)
@@ -162,3 +173,86 @@ local migrated = assert(Config.Import([[{"Items":[],"ExampleToggle":true,"Exampl
 assert(#migrated.Items == 0 and not migrated.ExampleToggle and not migrated.ForagingRadius)
 assert(Presets.PlaceId("") == "15502339080")
 print("Retired field migration passed")
+
+-- Boundaries and legacy spellings.
+assert(Presets.Gems("1.001K") == 1001 and Presets.Gems("1.003k") == 1003)
+assert(Presets.Gems(" 20.3M ") == 20300000 and Presets.Gems("0.000000001B") == 1)
+assert(Presets.Gems("1.01000K") == 1010 and Presets.Gems("9007199254740991") == 9007199254740991)
+for _, value in ipairs({ "1.0001K", "0", "0.01", "1.2.3", "9007199254740992", "999999999B" }) do
+    assert(not Presets.Gems(value), value)
+end
+local function cat(variants)
+    return { name = "Cat", maxGems = 1, variants = variants }
+end
+local canonical = assert(Presets.Items({ cat({ "Rainbow", "Golden", "Rainbow" }) }))
+assert(table.concat(canonical[1].variants, ",") == "Golden,Rainbow")
+assert(Presets.Items({ cat({ "Golden" }), cat({ "Rainbow" }) }))
+assert(not Presets.Items({ cat({ "Golden" }), { name = "Cat", maxGems = 1, finish = "Golden" } }))
+assert(not Presets.Items({ { tier = "Huge", maxGems = 1, variants = { "Golden", "Rainbow" } },
+    { tier = "Huge", maxGems = 2, variants = { "Rainbow", "Golden" } } }))
+for _, invalid in ipairs({ {}, { [2] = "Golden" }, { "Golden", extra = "Normal" }, { "Gold" } }) do
+    assert(not Presets.Items({ cat(invalid) }))
+end
+assert(not Presets.Items({ { name = "Cat", maxGems = 1, rap = -1 } }))
+local many = Presets.Defaults()
+for i = 1, 100 do
+    many.Items[i] = { name = string.rep("x", 76) .. i, variants = table.create(60, "Golden"), maxGems = 10 }
+end
+assert(#serde.encode("json", many) > 65536)
+assert(session:Save("Large", many))
+local encoded = assert(Config.Export(many))
+local compact = assert(Config.Import(encoded, state))
+assert(#compact.Items == 100 and #compact.Items[100].variants == 1)
+assert(#assert(Config.Import(Config.Export({}), state)).Items == 0)
+local boundary = encoded .. string.rep(" ", 65536 - #encoded)
+assert(Config.Import(boundary, state) and not Config.Import(boundary .. " ", state))
+local normalEncode = json.JSONEncode
+json.JSONEncode = function() return string.rep("x", 65537) end
+local tooBig, clipboard, reason = Config.Export(many)
+assert(not tooBig and not clipboard and reason == "JSON exceeds 64 KB")
+assert(not session:Save("Oversize", many) and not session.Profiles.Oversize)
+assert(not Config.Import(encoded, state))
+json.JSONEncode = normalEncode
+print("Exact prices, canonical finish sets and JSON limits passed")
+
+local base = string.rep("a", 32)
+assert(session:Save(base, state))
+for i = 1, 12 do
+    local suffix = i == 1 and " copy" or " copy " .. i
+    local made, name = session:Duplicate(base)
+    assert(made and name == base:sub(1, 32 - #suffix) .. suffix)
+end
+local unicode = string.rep(utf8.char(0x1f431), 8)
+assert(session:Save(unicode, state))
+local made, name = session:Duplicate(unicode)
+assert(made and utf8.len(name) and name == unicode:sub(1, 24) .. " copy")
+print("Copy names respect the byte limit and UTF-8 boundaries")
+
+local disk = {}
+local DiskConfig = loadModule("src/core/Config.lua", disk)
+local writer = DiskConfig.new()
+local file = constants.ConfigFile
+for _, mutate in ipairs({
+    function() return writer:Save("One", restored) end,
+    function() return writer:Rename("One", "Two") end,
+    function() return writer:Duplicate("Two", "Three") end,
+    function() return writer:Delete("Three") end,
+}) do
+    local before, active, profiles = disk[file], writer.Active, writer.Profiles
+    disk.readOnly = true
+    assert(not mutate() and disk[file] == before)
+    assert(writer.Profiles == profiles and writer.Active == active)
+    disk.readOnly, disk.missingFolder = false, true
+    assert(mutate() and not disk.missingFolder)
+    assert(DiskConfig.new().Active == writer.Active)
+end
+local before, profiles = disk[file], writer.Profiles
+disk.shortWrite = "once"
+assert(not writer:Save("Partial", state))
+assert(writer.Profiles == profiles and disk[file] == before and disk[file .. ".bak"] == before)
+disk.shortWrite = "always"
+assert(not writer:Rename("Two", "Lost"))
+local recovered = DiskConfig.new()
+assert(recovered.Warning and not recovered.Files and recovered.Active == "Two" and not recovered.Profiles.Lost)
+assert(recovered.Profiles.Two.Items[2].maxGems == 20300000)
+print("Folder creation, failed writes, rollback and backup recovery passed")

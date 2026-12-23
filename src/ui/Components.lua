@@ -42,9 +42,7 @@ local function caption(card, title, description, right)
     hint.Size = UDim2.new(1, -right, 0, 18)
 end
 
-function Components.Toggle(parent, title, description, initial, callback)
-    local card = Components.Card(parent, 56)
-    caption(card, title, description, 96)
+function Components.Switch(card, initial, callback, options)
     local button = Instance.new("TextButton")
     button.AnchorPoint = Vector2.new(1, 0.5)
     button.Position = UDim2.new(1, -14, 0.5, 0)
@@ -65,16 +63,24 @@ function Components.Toggle(parent, title, description, initial, callback)
     local enabled = initial
     button.Activated:Connect(function()
         enabled = not enabled
-        TweenService:Create(button, TweenInfo.new(0.16), {
+        local duration = (game:GetService("GuiService").ReducedMotionEnabled or (options and options.LowDetail)) and 0 or 0.16
+        TweenService:Create(button, TweenInfo.new(duration), {
             BackgroundColor3 = enabled and Theme.Colors.Accent or Theme.Colors.PanelLight,
         }):Play()
-        TweenService:Create(knob, TweenInfo.new(0.16), {
+        TweenService:Create(knob, TweenInfo.new(duration), {
             BackgroundColor3 = enabled and colors.Background or colors.Muted,
             Position = enabled and UDim2.new(1, -23, 0.5, -10) or UDim2.fromOffset(3, 3),
         }):Play()
         callback(enabled)
     end)
 
+    return button
+end
+
+function Components.Toggle(parent, title, description, initial, callback, options)
+    local card = Components.Card(parent, 56)
+    caption(card, title, description, 96)
+    Components.Switch(card, initial, callback, options)
     return card
 end
 

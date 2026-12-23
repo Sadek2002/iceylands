@@ -9,9 +9,13 @@ and its Normal and Pro places; other games are ignored.
 ## Studio preview
 
 Run `lune run tools/studio.luau` from the repository root with Lune 0.11.
-Insert the generated `Iceylands/IceylandsPreview.rbxm` under
+Insert the generated `Iceylands/Iceylands.rbxm` under
 `StarterPlayer > StarterPlayerScripts` in a private Studio place and press Play.
-The model is Studio-only and includes the modules locally.
+The model runs only in Studio. It starts with an empty watchlist, includes all
+its UI modules and stores presets for the session. Use **Items** to try edits
+and price confirmations, **Budget** to edit limits, **Presets** to import or
+export JSON and **Settings** for window controls. No live catalog, scanner
+or purchase module is packaged.
 
 The intro shows the active preset and item count over falling pixel snow.
 The progress bar tracks the intro animation. Reduced motion skips the intro.
@@ -21,7 +25,7 @@ snowflake. Drag the circle with a mouse or finger and tap it to restore the
 window. The window and icon remember their separate positions during the session.
 The icon is drawn locally. The small white snow trail only appears during a drag.
 Reduced motion disables the trail and skips the window and tab transitions.
-Use Presets to rebind the key or remove the UI.
+Use **Settings** in Studio or **Presets** in the regular UI to rebind the key or remove the UI.
 
 ## Items
 
@@ -69,8 +73,11 @@ field and copies it when clipboard support is available.
 
 Studio uses session storage. Export JSON to keep settings across sessions.
 With local file support, the last saved preset loads from
-`Iceylands/ui-presets.json`. An unreadable store is left alone. Legacy
-`config.json` is never loaded automatically.
+`Iceylands/ui-presets.json`. Writes are verified against the file on disk.
+The previous valid store is kept in `Iceylands/ui-presets.json.bak`. If the
+main file is missing or unreadable, a valid backup opens in session-only
+mode. Export a copy before repairing the store. Legacy `config.json` is
+never loaded automatically.
 
 Import accepts an exported preset, a filter export with `Filters` containing
 `Match`, optional `Class` and `MaxPrice`, or an array like this:
@@ -88,10 +95,17 @@ default, or substring matches with `"partial": true`. A UID takes priority over
 a name and is stored without hyphens. UID rows have no sample price comparison.
 Import edits the working copy. Save to update a named preset.
 
+Each exported preset or item array must fit within 65,536 bytes. Each named
+item or pet tier can have separate rows for different finish sets. Order and
+repeated finishes do not matter. A legacy `"finish": "Golden"` matches the
+same selection as `"variants": ["Golden"]`. Omit both fields for any finish.
+A UID is unique across rows regardless of finish.
+
 ## Tests
 
 Run `lune run tests/presets.luau` for JSON, persistence and validation tests.
 Run `lune run tests/ui.luau` to exercise the UI with simulated input and local
-Roblox instances. Run `lune run tests/sniper.luau` for wallet budget math,
+Roblox instances, including the serialized Studio model and its startup guards.
+Run `lune run tests/sniper.luau` for wallet budget math,
 booth matching, scanner modes, hop routes and session spend. None of the
 suites require a running game.

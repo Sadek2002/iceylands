@@ -1,4 +1,5 @@
 -- Build actual GUI instances with simulated input signals. No game session required.
+local serde = require("@lune/serde")
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local roblox = require("@lune/roblox")
@@ -79,7 +80,10 @@ local services = {
         InputBegan = signal(input, "began"), InputChanged = signal(input, "changed"), InputEnded = signal(input, "ended"),
     },
     TweenService = { Create = tween },
-    HttpService = {},
+    HttpService = {
+        JSONEncode = function(_, value) return serde.encode("json", value) end,
+        JSONDecode = function(_, value) return serde.decode("json", value) end,
+    },
     -- Live directory shapes for the Items editor's catalog picker: pets carry
     -- "thumbnail", eggs "icon"; currency (absent here) has neither.
     ReplicatedStorage = {
@@ -114,13 +118,20 @@ local environment = {
     task = { delay = function(seconds, callback)
         table.insert(delayed, { seconds = seconds, run = callback })
     end,
-    spawn = function(callback) return coroutine.resume(coroutine.create(callback)) end,
+    spawn = function(callback, ...)
+        local thread = coroutine.create(callback)
+        local ok, err = coroutine.resume(thread, ...)
+        if not ok then error(err, 0) end
+        return thread
+    end,
     wait = function() if coroutine.isyieldable() then return coroutine.yield() end end },
     _G = {},
     game = { GetService = function(_, name) return assert(services[name], name) end },
     Instance = { new = function(class, parent)
         local object = roblox.Instance.new(class)
-        if object:IsA("GuiObject") then
+        if class == "ScreenGui" then
+            object.AbsoluteSize = gui.AbsoluteSize
+        elseif object:IsA("GuiObject") then
             object.AbsoluteSize = roblox.Vector2.new(gui.AbsoluteSize.X - 49, 60)
         end
         object.Parent = parent
@@ -131,6 +142,9 @@ local environment = {
 for _, key in ipairs({ "Vector2", "UDim", "UDim2", "Color3", "ColorSequence", "Enum", "typeof" }) do
     environment[key] = roblox[key]
 end
+local success, failure = pcall(environment.task.spawn, function() error("spawn failure", 0) end)
+assert(not success and tostring(failure):find("spawn failure", 1, true))
+
 local function loadModule(path)
     if not cache[path] then
         cache[path] = luau.load(fs.readFile(path), { environment = environment, debugName = path })()
@@ -247,6 +261,50 @@ assert(find("TextLabel", "21M", robotRow))
 assert(find("TextLabel", "—", robotRow))
 assert(#notifications.Visible == 0)
 assert(notifications.Holder.AnchorPoint == roblox.Vector2.new(1, 1))
+
+do
+    local item = app.State.Items[2]
+    item.variants = { "Golden" }
+    window:SetDirty(false)
+    click("Edit", label("Huge Robot").Parent)
+    click("Rainbow")
+    click("Golden")
+    assert(table.concat(app.ItemDraft.variants) == "Rainbow")
+    click("Cancel")
+    assert(table.concat(item.variants) == "Golden" and not window.Dirty)
+
+    click("Edit", label("Huge Robot").Parent)
+    gui.AbsoluteSize = roblox.Vector2.new(390, 844)
+    gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+    assert(window.Width == 560)
+    local available = window.Width - 36 - 9
+    for _, name in ipairs(loadModule("src/core/Presets.lua").Finishes) do
+        local chip = find("TextButton", name)
+        local left = chip.Position.X.Scale * available + chip.Position.X.Offset
+        local width = chip.Size.X.Scale * available + chip.Size.X.Offset
+        assert(left >= 0 and left + width <= available and width >= 100)
+        assert(chip.Position.Y.Offset + chip.Size.Y.Offset <= chip.Parent.Size.Y.Offset)
+    end
+    click("Shiny Rainbow")
+    assert(#app.ItemDraft.variants == 2)
+    click("Cancel")
+    gui.AbsoluteSize = roblox.Vector2.new(1280, 720)
+    gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+
+    item.variants, item.finish, item.rap, item.partial = nil, "Golden", 17000, true
+    local original = assert(config.Export(app.State))
+    app.State = assert(config.Import(original, app.State))
+    window:SelectTab("Items")
+    click("Edit", label("Huge Robot").Parent)
+    fill("Max gems", "25M")
+    click("Apply changes")
+    local saved = assert(config.Import(assert(config.Export(app.State)), app.State)).Items[2]
+    assert(saved.maxGems == 25e6 and saved.rap == 17000 and saved.partial and saved.finish == "Golden")
+    assert(saved.class == item.class and saved.name == item.name and saved.enabled == item.enabled)
+    app.State.Items[2] = { name = item.name, class = item.class, maxGems = 21e6, enabled = true }
+    window:SelectTab("Items")
+end
+print("Cancel isolation, price-only edits and narrow finish controls passed")
 click("Edit", label("Huge Robot").Parent)
 fill("Max gems", "0")
 click("Apply changes")
@@ -495,3 +553,166 @@ controls.InputChanged.fire(pointer(movement, 250, 160))
 release(pointer(mouse, 250, 160))
 assert(icon.Visible and pixels == 4)
 print("Dragging, snow cleanup, bounds, tap, focus loss, reversal and reduced motion passed")
+
+-- Exercise the UI-only model in a separate ScreenGui with no directory or wallet.
+gui = roblox.Instance.new("ScreenGui")
+gui.Parent = screen
+gui.AbsoluteSize = roblox.Vector2.new(1440, 900)
+services.ReplicatedStorage = nil
+services.GuiService.ReducedMotionEnabled = false
+pauseMotion = false
+-- Exercise the serialized sources with only the packaged module resolver.
+local model = require("../tools/StudioModel")
+local entry = roblox.deserializeModel(model.bytes)[1]
+local packaged = {}
+local function requireChild(module)
+    assert(module and module.Parent == entry and module:IsA("ModuleScript"))
+    if not packaged[module] then
+        local env = table.clone(environment)
+        env.script, env.require, env._G = module, requireChild, {}
+        packaged[module] = luau.load(module.Source, { environment = env, debugName = module.Name })()
+    end
+    return packaged[module]
+end
+local App = requireChild(entry:FindFirstChild("src/studio/App.lua"))
+local studio = App.Mount(gui)
+local function editField(title, text)
+    local inspector = gui:FindFirstChild("Inspector", true) or studio.Window.Content
+    typeText(find("TextBox", nil, find("TextLabel", title, inspector).Parent), text)
+end
+local function named(name)
+    return assert(gui:FindFirstChild(name, true), name)
+end
+assert(studio.Window.Split and #studio.State.Items == 0)
+label("Your watchlist is empty.")
+click("+ Add item")
+named("Inspector")
+editField("Item name", "Gargantuan")
+editField("Max price", "100M")
+editField("RAP", "90M")
+click("Add item")
+label("Price above RAP")
+click("Cancel")
+assert(#studio.State.Items == 0)
+click("Rainbow")
+click("", label("Shiny").Parent)
+assert(studio.ItemDraft.finish == "Shiny Rainbow" and studio.ItemDraft.rap == nil)
+editField("Class", "Egg")
+assert(not studio.ItemDraft.finish)
+editField("Class", "Pet")
+assert(studio.ItemDraft.finish == "Shiny Rainbow")
+click("Add item")
+label("No RAP available")
+click("Save anyway")
+assert(studio.State.Items[1].maxGems == 100e6)
+local row = label("Gargantuan").Parent
+assert(row.Visible)
+typeText(named("Search"), "missing")
+assert(not row.Visible)
+typeText(named("Search"), "garg")
+assert(row.Visible)
+click("Review")
+row:FindFirstChild("EditItem").Activated.fire()
+click("Gold")
+editField("RAP", "105M")
+click("Save changes")
+assert(studio.State.Items[1].rap == 105e6 and studio.State.Items[1].finish == "Shiny Golden")
+click("Budget")
+click("Set limit")
+fill("Session limit", "500M")
+fill("Stop at", "100M")
+click("Apply")
+assert(studio.State.SessionCap == 500e6 and studio.State.Reserve == 100e6)
+click("Save preset")
+assert(studio.Config.Profiles.Default.Items[1].rap == 105e6)
+click("Settings")
+click("", label("Low detail mode").Parent)
+assert(studio.LowDetail)
+click("Items")
+click("+ Add item")
+fill("Item name", "Second")
+gui.AbsoluteSize = roblox.Vector2.new(390, 844)
+gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+assert(not studio.Window.Wide and not studio.Window.Split)
+assert(not gui:FindFirstChild("Inspector", true))
+find("TextBox", "Second")
+click("Close")
+click("Presets")
+click("Load")
+click("Items")
+assert(#studio.State.Items == 1 and studio.State.Items[1].rap == 105e6)
+print("Glacier empty state, editor, confirmations, search, budget, motion, resizing and reload passed")
+
+-- A confirmation must not undo changes made in either row of the split list.
+gui.AbsoluteSize = roblox.Vector2.new(1440, 900)
+gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+studio.State.Items[2] = { name = "Other", maxGems = 100, class = "Pet", enabled = true,
+    variants = { "Golden", "Rainbow" }, rap = 200 }
+studio.Window:SelectTab("Items")
+local function editRow(name)
+    label(name).Parent:FindFirstChild("EditItem").Activated.fire()
+end
+local function toggleRow(name)
+    for _, button in ipairs(label(name).Parent:GetChildren()) do
+        if button:IsA("TextButton") and button.Name ~= "EditItem" then
+            button.Activated.fire()
+            return
+        end
+    end
+    error("Missing switch for " .. name)
+end
+editRow("Gargantuan")
+editField("Max price", "120M")
+click("Save changes")
+label("Price above RAP")
+toggleRow("Other")
+toggleRow("Gargantuan")
+click("Save anyway")
+assert(studio.State.Items[1].maxGems == 120e6)
+assert(not studio.State.Items[1].enabled and not studio.State.Items[2].enabled)
+editRow("Other")
+local function chipColor(name)
+    return find("TextButton", name, named("Inspector")).BackgroundColor3
+end
+assert(chipColor("Golden") == chipColor("Rainbow") and chipColor("Golden") ~= chipColor("Normal"))
+click("Rainbow", named("Inspector"))
+assert(not studio.ItemDraft.rap and #studio.ItemDraft.variants == 1)
+click("Close")
+assert(#studio.State.Items[2].variants == 2 and studio.State.Items[2].rap == 200)
+editRow("Other")
+editField("Max price", "150")
+click("Save changes")
+assert(table.concat(studio.State.Items[2].variants, ",") == "Golden,Rainbow")
+assert(studio.State.Items[2].maxGems == 150 and studio.State.Items[2].rap == 200)
+editRow("Other")
+editField("RAP", "")
+click("Save changes")
+label("No RAP available")
+toggleRow("Other")
+click("Save anyway")
+assert(studio.State.Items[2].enabled and not studio.State.Items[2].rap)
+studio.Toasts:Push("Preview")
+assert(#studio.Toasts.Visible > 0)
+studio.Destroy()
+
+-- Run the actual packaged entry point, including its Studio and duplicate guards.
+local isStudio = false
+services.RunService.IsStudio = function() return isStudio end
+services.GuiService.ReducedMotionEnabled = true
+local playerGui = roblox.Instance.new("Folder")
+services.Players = { LocalPlayer = { WaitForChild = function(_, name)
+    assert(name == "PlayerGui")
+    return playerGui
+end } }
+local entryEnv = table.clone(environment)
+entryEnv.script, entryEnv.require, entryEnv._G = entry, requireChild, {}
+local start = luau.load(entry.Source, { environment = entryEnv, debugName = entry.Name })
+gui = roblox.Instance.new("ScreenGui")
+gui.AbsoluteSize = roblox.Vector2.new(1280, 720)
+start()
+assert(#playerGui:GetChildren() == 0)
+isStudio = true
+start()
+start()
+assert(#playerGui:GetChildren() == 1 and playerGui:FindFirstChild("Toasts", true))
+print("Split view, multi-finish edits, notifications and packaged startup passed")
