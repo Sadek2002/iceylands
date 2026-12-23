@@ -21,7 +21,8 @@ end
 local function offerLabel(offer)
     local name = offer.name or offer.id or "Unknown item"
     local amount = offer.amount > 1 and (" x" .. offer.amount) or ""
-    return ("%.28s%s  •  %s"):format(name, amount, gems(offer.diamondCost))
+    local finish = offer.finish and offer.finish ~= "Normal" and ("  •  " .. offer.finish) or ""
+    return ("%.28s%s%s  •  %s"):format(name, amount, finish, gems(offer.diamondCost))
 end
 
 function Sniping.Mount(page, services)
@@ -33,13 +34,16 @@ function Sniping.Mount(page, services)
             services.Window:SetDirty(true)
         end
     end
-    local function slider(row, side, key, title, description)
+    local function slider(row, side, key, title, description, format)
         local range = Presets.Limits[key]
         local card = Components.Slider(row, title, description, range[1], range[2], state[key], function(value)
             change(key, value)
-        end, range[3])
+        end, range[3], format)
         card.Size = UDim2.new(0.5, -5, 1, 0)
         card.Position = UDim2.new(side * 0.5, side * 5, 0, 0)
+    end
+    local function formatLimit(value)
+        return value <= 0 and "Off" or gems(value)
     end
 
     local heading = Layout.Row(list, 36)
@@ -80,29 +84,46 @@ function Sniping.Mount(page, services)
     slider(listing, 0, "ScanInterval", "Scan interval (s)", "Time between checks.")
     slider(listing, 1, "MaxTriesPerListing", "Attempt limit", "Attempts per listing.")
 
-    -- Mode selector: exactly one mode is active.
+    -- Buy mode: buying offers automatically or just toasting found ones.
+    Layout.Section(list, "Buy mode")
+    Components.Segments(list, { "Auto buy", "Manual" },
+        state.AutoBuy ~= false and "Auto buy" or "Manual", function(name)
+            change("AutoBuy", name == "Auto buy")
+        end)
+
+    -- Mode selector: exactly one mode is active. The hop route follows it:
+    -- Single Item searches the trading terminal, Item List hops randomly.
     Layout.Section(list, "Mode")
+    local refreshRouteLabel
     local updateModeVisibility
     Components.Segments(list, { "Single Item", "Item List" },
         state.Mode == "Single" and "Single Item" or "Item List", function(name)
             change("Mode", name == "Single Item" and "Single" or "List")
             updateModeVisibility()
+            if refreshRouteLabel then
+                refreshRouteLabel()
+            end
         end)
 
     -- Single Item target: explicit selection, independent of the watchlist.
     local singleControls = {}
     local refreshTargetSummary
-    Layout.Section(list, "Single item target")
+    local singleHeading = Layout.Section(list, "Single item target")
+    table.insert(singleControls, singleHeading.Parent)
     local targetSummary = Layout.Text(list, "", 12, colors.Muted)
     targetSummary.Size = UDim2.new(1, 0, 0, 20)
     table.insert(singleControls, targetSummary)
     local nameBox = Components.Field(list, "Item name", state.Single and state.Single.name or "",
         "Exact or partial watchlist name", false)
-    table.insert(singleControls, nameBox)
+    table.insert(singleControls, nameBox.Parent)
     local priceBox = Components.Field(list, "Max price", state.Single and tostring(state.Single.maxGems) or "",
         "Diamonds, e.g. 20.3M", false)
-    table.insert(singleControls, priceBox)
+    table.insert(singleControls, priceBox.Parent)
     local targetRow = Layout.Row(list, 44)
+    Layout.Action(targetRow, "Clear", 90, 128, function()
+        change("Single", nil)
+        refreshTargetSummary()
+    end)
     Layout.Action(targetRow, "Set target", 120, 0, function()
         local name = nameBox.Text:match("^%s*(.-)%s*$")
         if name == "" then
@@ -121,11 +142,7 @@ function Sniping.Mount(page, services)
         end
         change("Single", target)
         refreshTargetSummary()
-    end)
-    Layout.Action(targetRow, "Clear", 90, 1, function()
-        change("Single", nil)
-        refreshTargetSummary()
-    end)
+    end, "primary")
     table.insert(singleControls, targetRow)
     refreshTargetSummary = function()
         local target = state.Single
@@ -169,8 +186,8 @@ function Sniping.Mount(page, services)
     -- Budget: reserve and session cap are separate limits.
     Layout.Section(list, "Budget")
     local budget = Layout.Row(list, 76)
-    slider(budget, 0, "Reserve", "Minimum reserve", "Diamonds never spent (0 = off).")
-    slider(budget, 1, "SessionCap", "Session cap", "Max session spend (0 = off).")
+    slider(budget, 0, "Reserve", "Minimum reserve", "Diamonds never spent (0 = off).", formatLimit)
+    slider(budget, 1, "SessionCap", "Session cap", "Max session spend (0 = off).", formatLimit)
     local balance = Layout.Text(list, "", 12, colors.Muted)
     balance.Size = UDim2.new(1, 0, 0, 20)
     local function refreshBalance()
@@ -205,22 +222,17 @@ function Sniping.Mount(page, services)
         change("HopEnabled", enabled)
         updateVisibility()
     end)
-    -- Hop route: Terminal searches the trading terminal for a server selling the
-    -- target (falling back to a random plaza move); Plaza always takes the random
-    -- Trading Plaza move, which works for any item.
+    -- The hop route follows the mode: Single Item searches the trading terminal
+    -- for a server selling the target (random plaza move as fallback); Item List
+    -- always takes the random Trading Plaza move.
     Layout.Section(list, "Hop route")
     local routeLabel = Layout.Text(list, "", 12, colors.Muted)
     routeLabel.Size = UDim2.new(1, 0, 0, 20)
-    local function refreshRouteLabel()
-        routeLabel.Text = state.HopRoute == "Plaza"
-            and "Random plaza hop • joins any Trading Plaza server"
-            or "Item hop • terminal search for the target, random plaza as fallback"
+    refreshRouteLabel = function()
+        routeLabel.Text = state.Mode == "Single"
+            and "Item hop • terminal search for the target, random plaza as fallback (Single Item mode)"
+            or "Random plaza hop • joins any Trading Plaza server (Item List mode)"
     end
-    Components.Segments(list, { "Item hop (terminal)", "Regular hop (plaza)" },
-        state.HopRoute == "Plaza" and "Regular hop (plaza)" or "Item hop (terminal)", function(name)
-            change("HopRoute", name == "Regular hop (plaza)" and "Plaza" or "Terminal")
-            refreshRouteLabel()
-        end)
     refreshRouteLabel()
     local delayRow = Layout.Row(list, 76)
     slider(delayRow, 0, "HopDelay", "Hop delay (s)", "Wait before an auto hop fires; disabling Auto hop cancels it.")

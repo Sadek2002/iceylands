@@ -30,6 +30,21 @@ function Booths.plazaCount()
     return count
 end
 
+-- Finish labels come from the live stack fields, verified on listings:
+-- _data.pt 1 = Golden, 2 = Rainbow, nil/0 = Normal; _data.sh = Shiny.
+-- Observed combos: Golden Shiny (pt 1 + sh), Rainbow Shiny (pt 2 + sh), Shiny (sh only).
+Booths.Finishes = { "Normal", "Golden", "Rainbow", "Shiny", "Shiny Golden", "Shiny Rainbow" }
+Booths.Tiers = { "Titanic", "Huge", "Gargantuan" }
+
+function Booths.finishOf(offer)
+    local pt = tonumber(offer.pt) or 0
+    local color = pt == 1 and "Golden" or (pt == 2 and "Rainbow" or nil)
+    if offer.sh == true then
+        return color and ("Shiny " .. color) or "Shiny"
+    end
+    return color or "Normal"
+end
+
 -- Accepts the live item shape and the broadcast item shape.
 function Booths.normalizeItem(item)
     if type(item) ~= "table" then
@@ -52,6 +67,9 @@ function Booths.normalizeItem(item)
         amount = type(data._am) == "number" and data._am or 1,
         tier = type(data.tn) == "number" and data.tn or 0,
         className = className,
+        pt = data.pt,
+        sh = data.sh == true,
+        finish = Booths.finishOf(data),
     }
 end
 
@@ -64,7 +82,13 @@ local function findPetScroll(booth)
 end
 
 -- The listing table lives in the upvalues of the Buy button's Activated
--- connection function.
+-- connection function. Live builds moved it inside the booth controller's
+-- upvalue: ctrl.Listings[uid], where uid is the listing frame's name.
+local function isListing(value)
+    return type(value) == "table" and type(value.DiamondCost) == "number"
+        and type(value.Item) == "table"
+end
+
 local function listingFromBuy(buy)
     if not getconnections or not getupvalues then
         return nil
@@ -73,13 +97,20 @@ local function listingFromBuy(buy)
     if not ok or type(conns) ~= "table" then
         return nil
     end
+    local uid = buy.Parent and buy.Parent.Name
     for _, conn in ipairs(conns) do
         local ok2, ups = pcall(getupvalues, conn.Function)
         if ok2 and type(ups) == "table" then
             for _, value in ipairs(ups) do
-                if type(value) == "table" and type(value.DiamondCost) == "number"
-                    and type(value.Item) == "table" then
+                if isListing(value) then
                     return value
+                elseif type(value) == "table" and type(value.Listings) == "table" then
+                    -- All frames of a booth share the controller, so only the
+                    -- UID-keyed entry belongs to this button.
+                    local byUid = uid and value.Listings[uid]
+                    if isListing(byUid) then
+                        return byUid
+                    end
                 end
             end
         end
@@ -117,6 +148,9 @@ function Booths.readyListings(limit)
                                     amount = item.amount,
                                     tier = item.tier,
                                     className = item.className,
+                                    pt = item.pt,
+                                    sh = item.sh,
+                                    finish = item.finish,
                                     name = LiveCatalog.name(item.id),
                                     raw = listing,
                                 }
@@ -141,50 +175,70 @@ function Booths.readyListings(limit)
 end
 
 -- Matching rules (references/catalog.md): UID rules match only their UID;
--- otherwise the class must match and the name is compared exactly, or as a
--- substring when the rule is partial.
+-- name rules compare the directory id or display name exactly. Optional
+-- finish/variant filters require the offer's finish (pt/sh derived) to be
+-- among the selected ones. Tier rules ("All Titanic Pets") match only actual
+-- Pet class listings whose name carries the tier word, never items like
+-- "Titanic Present" from other classes.
 function Booths.itemMatch(target, offer)
     if type(target) ~= "table" or type(offer) ~= "table" then
         return false
     end
-    if target.uid then
-        return offer.uid == target.uid
-    end
-    if not target.name then
-        return false
-    end
-    if target.class then
-        if offer.className ~= target.class then
+    if target.tier then
+        if offer.className ~= "Pet" then
+            return false
+        end
+        local name = offer.name or offer.id
+        if type(name) ~= "string" or not name:lower():find(string.lower(target.tier), 1, true) then
             return false
         end
     end
-    -- Watchlist names usually hold the directory id (offer.id); offer.name is
-    -- the display name resolved through LiveCatalog. Accept either.
-    local candidates = {}
-    if type(offer.name) == "string" then
-        candidates[#candidates + 1] = offer.name:lower()
-    end
-    if type(offer.id) == "string" then
-        candidates[#candidates + 1] = offer.id:lower()
-    end
-    if #candidates == 0 then
-        return false
-    end
-    local term = target.name:lower()
-    if target.partial then
-        for _, name in ipairs(candidates) do
-            if name:find(term, 1, true) then
-                return true
+    if target.uid then
+        if offer.uid ~= target.uid then
+            return false
+        end
+    elseif target.name then
+        if target.class and offer.className ~= target.class then
+            return false
+        end
+        -- Watchlist names usually hold the directory id (offer.id); offer.name is
+        -- the display name resolved through LiveCatalog. Accept either.
+        local term = target.name:lower()
+        local matched = false
+        for _, key in ipairs({ "name", "id" }) do
+            local value = offer[key]
+            if type(value) == "string" and value:lower() == term then
+                matched = true
+                break
             end
         end
+        if not matched then
+            return false
+        end
+    elseif not target.tier then
         return false
     end
-    for _, name in ipairs(candidates) do
-        if name == term then
-            return true
+    if target.finish or target.variants then
+        local finish = offer.finish or Booths.finishOf(offer)
+        if target.finish then
+            if finish ~= target.finish then
+                return false
+            end
+        end
+        if target.variants then
+            local selected = false
+            for _, name in ipairs(target.variants) do
+                if name == finish then
+                    selected = true
+                    break
+                end
+            end
+            if not selected then
+                return false
+            end
         end
     end
-    return false
+    return true
 end
 
 -- First enabled watchlist rule that matches, or nil.

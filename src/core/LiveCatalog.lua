@@ -10,13 +10,28 @@ local cache
 local function fetch(root, ...)
     local node = root
     for _, key in ipairs({ ... }) do
-        node = node[key]
         if node == nil then
             return nil
         end
         if typeof(node) == "Instance" then
-            node = require(node)
+            -- Children come first: RS.Library.Items is an Instance child, but
+            -- its required table carries .Types as a plain field, so fall back
+            -- to requiring the instance and indexing the returned table.
+            local child = node:FindFirstChild(key)
+            if child then
+                node = child
+            else
+                node = require(node)[key]
+            end
+        else
+            node = node[key]
         end
+        if node == nil then
+            return nil
+        end
+    end
+    if typeof(node) == "Instance" then
+        node = require(node)
     end
     return node
 end

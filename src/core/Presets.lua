@@ -27,12 +27,12 @@ function Presets.Defaults()
         HopScanInterval = 45,
         HopCooldown = 10,
         HopDelay = 3,
-        HopRoute = "Terminal",
         ScanInterval = 1.5,
         MaxTriesPerListing = 6,
         ToastDuration = 6,
         ToastSounds = false,
         Mode = "List",
+        AutoBuy = true,
         Reserve = 0,
         SessionCap = 0,
         Items = { { name = "Exclusive Egg 75", class = "Egg", maxGems = 160000000 } },
@@ -99,7 +99,53 @@ local function uuid(value)
     return nil
 end
 
+-- Finish and tier vocabularies shared with Booths.Finishes / Booths.Tiers.
+local FINISHES = {
+    Normal = true, Golden = true, Rainbow = true,
+    Shiny = true, ["Shiny Golden"] = true, ["Shiny Rainbow"] = true,
+}
+local TIERS = { Titanic = true, Huge = true, Gargantuan = true }
+
+-- Validates optional variant fields; each returns value, ok.
+local function variantsOf(row)
+    if row.variants == nil then
+        return nil, true
+    end
+    if type(row.variants) ~= "table" or #row.variants == 0 then
+        return nil, false
+    end
+    local list = {}
+    for i, value in ipairs(row.variants) do
+        if type(value) ~= "string" or not FINISHES[value] then
+            return nil, false
+        end
+        list[i] = value
+    end
+    return list, true
+end
+
+local function finishOf(row)
+    if row.finish == nil then
+        return nil, true
+    end
+    if type(row.finish) ~= "string" or not FINISHES[row.finish] then
+        return nil, false
+    end
+    return row.finish, true
+end
+
+local function tierOf(row)
+    if row.tier == nil then
+        return nil, true
+    end
+    if type(row.tier) ~= "string" or not TIERS[row.tier] then
+        return nil, false
+    end
+    return row.tier, true
+end
+
 -- Single Item target: an explicit selection with its own identity and price.
+-- Identity is a name, a UID, or a pet tier for category rules.
 function Presets.Target(row)
     if type(row) ~= "table" then
         return nil, "Invalid target"
@@ -108,11 +154,18 @@ function Presets.Target(row)
     local class = clean(row.class, 32)
     local uid = uuid(row.uid)
     local gems = Presets.Gems(row.maxGems)
-    if not gems or not (uid or name)
+    local tier, okTier = tierOf(row)
+    local finish, okFinish = finishOf(row)
+    local variants, okVariants = variantsOf(row)
+    if not okTier or not okFinish or not okVariants then
+        return nil, "Invalid target"
+    end
+    if not gems or not (uid or name or tier)
         or (row.partial ~= nil and type(row.partial) ~= "boolean") then
         return nil, "Invalid target"
     end
-    return { name = name, uid = uid, class = class, maxGems = gems, partial = row.partial or nil }
+    return { name = name, uid = uid, class = class, tier = tier, finish = finish,
+        variants = variants, maxGems = gems, partial = row.partial or nil }
 end
 
 function Presets.Items(rows)
@@ -134,19 +187,31 @@ function Presets.Items(rows)
         local class = clean(row.class, 32)
         local uid = uuid(row.uid or row.uuid)
         local gems = Presets.Gems(row.maxGems)
-        if not gems or not (uid or name) or (row.partial ~= nil and type(row.partial) ~= "boolean")
+        local tier, okTier = tierOf(row)
+        local finish, okFinish = finishOf(row)
+        local variants, okVariants = variantsOf(row)
+        if not gems or not (uid or name or tier) or (row.partial ~= nil and type(row.partial) ~= "boolean")
             or (row.enabled ~= nil and type(row.enabled) ~= "boolean")
             or (row.name ~= nil and not name) or (row.class ~= nil and not class)
             or (row.uid ~= nil and not uid) or (row.uuid ~= nil and uuid(row.uuid) ~= uid)
+            or not okTier or not okFinish or not okVariants
         then
             return nil, "Invalid item " .. i
         end
-        local key = uid and "uid:" .. uid or (class or ""):lower() .. "\0" .. name:lower()
+        local key
+        if uid then
+            key = "uid:" .. uid
+        elseif tier then
+            key = "tier:" .. tier .. "\0" .. (finish or "") .. "\0" .. table.concat(variants or {}, ",")
+        else
+            key = (class or ""):lower() .. "\0" .. name:lower()
+        end
         if seen[key] then
             return nil, "Duplicate item " .. i
         end
         seen[key] = true
-        result[i] = { name = name, uid = uid, class = class, maxGems = gems, partial = row.partial or nil,
+        result[i] = { name = name, uid = uid, class = class, tier = tier, finish = finish,
+            variants = variants, maxGems = gems, partial = row.partial or nil,
             enabled = row.enabled ~= false }
     end
     return result

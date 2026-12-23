@@ -78,29 +78,30 @@ function Components.Toggle(parent, title, description, initial, callback)
     return card
 end
 
-function Components.Slider(parent, title, description, min, max, initial, callback, step)
+function Components.Slider(parent, title, description, min, max, initial, callback, step, format)
     step = step or 1
+    local display = format or tostring
     local card = Components.Card(parent, 76)
     local value = initial
 
-    caption(card, title, description, 100)
+    caption(card, title, description, 108)
     local valueBox = Instance.new("TextLabel")
     valueBox.AnchorPoint = Vector2.new(1, 0)
     valueBox.Position = UDim2.new(1, -14, 0, 20)
-    valueBox.Size = UDim2.fromOffset(66, 36)
+    valueBox.Size = UDim2.fromOffset(74, 36)
     valueBox.BackgroundColor3 = Theme.Colors.Black
     valueBox.BackgroundTransparency = 0.35
     valueBox.Font = Theme.FontBold
-    valueBox.TextSize = 14
+    valueBox.TextSize = 13
     valueBox.TextColor3 = Theme.Colors.Text
-    valueBox.Text = tostring(value)
+    valueBox.Text = display(value)
     valueBox.Parent = card
     corner(valueBox, UDim.new(0, 6))
     stroke(valueBox)
 
     local bar = Instance.new("Frame")
     bar.Position = UDim2.fromOffset(14, 58)
-    bar.Size = UDim2.new(1, -106, 0, 5)
+    bar.Size = UDim2.new(1, -114, 0, 5)
     bar.BackgroundColor3 = Theme.Colors.Black
     bar.BackgroundTransparency = 0.35
     bar.Parent = card
@@ -131,7 +132,7 @@ function Components.Slider(parent, title, description, min, max, initial, callba
         local steps = math.round((max - min) * alpha / step)
         value = math.clamp(math.round((min + steps * step) * 100) / 100, min, max)
         fill.Size = UDim2.new((value - min) / (max - min), 0, 1, 0)
-        valueBox.Text = tostring(value)
+        valueBox.Text = display(value)
         callback(value)
     end
 

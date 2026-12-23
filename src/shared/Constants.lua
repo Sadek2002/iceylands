@@ -1,5 +1,6 @@
 return {
     Name = "Iceylands",
+    Version = "V0.1",
     GuiName = "IceylandsGui",
     GameId = 3317771874,
     PlaceIds = {

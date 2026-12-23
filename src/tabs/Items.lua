@@ -42,20 +42,9 @@ local function editor(page, services)
     end
 
     local list = Layout.List(page, 52)
-    local function field(key, label, placeholder)
-        local box = Components.Field(list, label, draft[key] or "", placeholder)
-        box:GetPropertyChangedSignal("Text"):Connect(function()
-            draft[key] = box.Text ~= "" and box.Text or nil
-        end)
-        return box
-    end
-    local name = field("name", "Item name", "Search below or type an id")
-    local price = field("maxGems", "Max gems", "e.g. 20.3M or 20300000")
-    local class = field("class", "Class", "Any class")
-    local uid = field("uid", "Item UID", "Optional • overrides the name")
 
-    -- Live catalog picker: search the game's item directories and click a
-    -- result to adopt its id, class and image.
+    -- The catalog search is the only way to pick an item: type a term, click a
+    -- result, and the id/class become the item's fixed identity (read-only).
     local picker = Components.Card(list, 44)
     local hint = Layout.Text(picker, "Catalog search", 13, colors.Text, true)
     hint.Position = UDim2.fromOffset(14, 0)
@@ -83,33 +72,52 @@ local function editor(page, services)
     results.Parent = list
     Instance.new("UIListLayout", results).Padding = UDim.new(0, 6)
 
-    local previewRow = Layout.Row(list, 64)
+    -- Selected item: image plus read-only id/class lines. Identity can only
+    -- change by picking another search result.
+    local selectedRow = Layout.Row(list, 64)
     local preview = Instance.new("ImageLabel")
     preview.Size = UDim2.fromOffset(48, 48)
     preview.Position = UDim2.fromOffset(8, 8)
     preview.BackgroundColor3 = colors.PanelLight
     preview.BackgroundTransparency = 0
     preview.Visible = false
-    preview.Parent = previewRow
+    preview.Parent = selectedRow
     Layout.Round(preview, 8)
-    local previewText = Layout.Text(previewRow, "", 12, colors.Muted)
-    previewText.Position = UDim2.fromOffset(64, 0)
-    previewText.Size = UDim2.new(1, -72, 1, 0)
+    local displayName = Layout.Text(selectedRow, "", 14, colors.Text, true)
+    displayName.Position = UDim2.fromOffset(64, 10)
+    displayName.Size = UDim2.new(1, -72, 0, 20)
+    local identity = Layout.Text(selectedRow, "", 12, colors.Muted)
+    identity.Position = UDim2.fromOffset(64, 32)
+    identity.Size = UDim2.new(1, -72, 0, 18)
 
-    local function refreshPreview()
-        local icon = draft.name and LiveCatalog.icon(draft.name) or nil
+    local function refreshSelected()
+        local id = draft.name
+        local icon = id and LiveCatalog.icon(id) or nil
         preview.Image = icon or ""
         preview.Visible = icon ~= nil
-        local entry = draft.name and LiveCatalog.names() and LiveCatalog.names()[draft.name]
-        previewText.Text = entry and entry.name or draft.name or "Pick an item from the search above."
+        if not id then
+            displayName.Text = "No item selected"
+            identity.Text = "Search above and click a result to pick an item."
+            return
+        end
+        local entry = LiveCatalog.names() and LiveCatalog.names()[id]
+        displayName.Text = entry and entry.name or id
+        local parts = {}
+        if entry and entry.name and entry.name ~= id then
+            parts[#parts + 1] = "id " .. id
+        end
+        parts[#parts + 1] = draft.class or "Any class"
+        if draft.uid then
+            parts[#parts + 1] = "UID " .. draft.uid
+        end
+        identity.Text = table.concat(parts, "  •  ")
     end
 
     local function select(hit)
         draft.name = hit.id
         draft.class = hit.class
-        name.Text = hit.id
-        class.Text = hit.class or ""
-        refreshPreview()
+        draft.uid = nil
+        refreshSelected()
     end
 
     local function refreshResults()
@@ -151,23 +159,107 @@ local function editor(page, services)
     end
 
     liveSearch:GetPropertyChangedSignal("Text"):Connect(refreshResults)
-    refreshPreview()
-    Components.Toggle(list, "Partial name", "Match text anywhere in the item name.", draft.partial, function(on)
-        draft.partial = on
+
+    -- Editing an existing rule prefills the search and re-adopts the catalog
+    -- entry when the id is known; UID rules keep their override.
+    if draft.name then
+        liveSearch.Text = draft.name
+        refreshResults()
+        local entry = LiveCatalog.names() and LiveCatalog.names()[draft.name]
+        if entry or draft.uid then
+            draft.class = draft.class or (entry and entry.class) or nil
+        end
+    end
+    refreshSelected()
+
+    local price = Components.Field(list, "Max gems", draft.maxGems or "", "e.g. 20.3M or 20300000")
+    price:GetPropertyChangedSignal("Text"):Connect(function()
+        draft.maxGems = price.Text ~= "" and price.Text or nil
     end)
+
+    -- Pet tier category rule: "All Titanic Pets" buys any Pet whose name
+    -- carries the tier word, at this rule's cap. None keeps the picked item.
+    Layout.Section(list, "Pet tier (category rules)")
+    Components.Segments(list, { "None", "Titanic", "Huge", "Gargantuan" },
+        draft.tier or "None", function(name)
+            draft.tier = name == "None" and nil or name
+        end)
+
+    -- Finish variants: exact finishes the rule accepts (Golden Titanic cap
+    -- buys only golden titanics). Empty means any finish.
+    Layout.Section(list, "Finish variants")
+    local FINISH_ORDER = { "Normal", "Golden", "Rainbow", "Shiny", "Shiny Golden", "Shiny Rainbow" }
+    local chipRow = Instance.new("Frame")
+    chipRow.BackgroundTransparency = 1
+    chipRow.Size = UDim2.new(1, 0, 0, 40)
+    chipRow.Parent = list
+    local chips = {}
+    local refreshChips
+    for i, finish in ipairs(FINISH_ORDER) do
+        local chip = Instance.new("TextButton")
+        chip.Size = UDim2.fromOffset(92, 32)
+        chip.Position = UDim2.fromOffset((i - 1) * 98, 4)
+        chip.Font = Theme.FontBold
+        chip.TextSize = 12
+        chip.Text = finish
+        chip.Parent = chipRow
+        Layout.Round(chip, 7)
+        chips[finish] = chip
+        chip.Activated:Connect(function()
+            draft.variants = draft.variants or {}
+            local at
+            for j, name in ipairs(draft.variants) do
+                if name == finish then
+                    at = j
+                end
+            end
+            if at then
+                table.remove(draft.variants, at)
+                if #draft.variants == 0 then
+                    draft.variants = nil
+                end
+            else
+                draft.variants[#draft.variants + 1] = finish
+            end
+            refreshChips()
+        end)
+    end
+    refreshChips = function()
+        local selected = draft.variants
+        for finish, chip in pairs(chips) do
+            local on = false
+            if selected then
+                for _, name in ipairs(selected) do
+                    if name == finish then
+                        on = true
+                    end
+                end
+            end
+            chip.BackgroundColor3 = on and colors.AccentSoft or colors.Panel
+            chip.TextColor3 = on and colors.Black or colors.Text
+        end
+    end
+    refreshChips()
+    Layout.Text(list, "Leave empty to accept any finish. Pets only.", 12, colors.Muted)
+
     Components.Toggle(list, "Enabled", "Paused items are skipped while scanning.", draft.enabled ~= false, function(on)
         draft.enabled = on
     end)
 
     Layout.Action(bar, "Cancel", 86, 128, function() close(false) end)
     Layout.Action(bar, index and "Apply changes" or "Add item", 120, 0, function()
+        if not draft.name and not draft.tier then
+            services.Toasts:Push("Pick an item from the search or choose a pet tier.")
+            return
+        end
         local updated = table.clone(items)
         updated[index or #items + 1] = {
-            name = name.Text ~= "" and name.Text or nil,
-            uid = uid.Text ~= "" and uid.Text or nil,
-            class = class.Text ~= "" and class.Text or nil,
+            name = draft.name,
+            uid = draft.uid,
+            class = draft.class,
+            tier = draft.tier,
+            variants = draft.variants,
             maxGems = price.Text,
-            partial = draft.partial,
             enabled = draft.enabled ~= false,
         }
         local valid, err = Presets.Items(updated)
@@ -177,7 +269,7 @@ local function editor(page, services)
             elseif err:find("Duplicate") then
                 err = "This item is already on your list."
             elseif err:find("Invalid item") then
-                err = "Check the name, class and optional UID."
+                err = "Pick an item from the catalog search or choose a valid tier."
             end
             services.Toasts:Push(err)
             return
@@ -210,7 +302,7 @@ end
 
 local function entry(list, item, price, catalog, index, open)
     local row = Components.Card(list, 60)
-    local initial = item.uid and "#" or (item.class or item.name):match("^%a")
+    local initial = item.uid and "#" or (item.name or item.class or ""):match("^%a")
     local tint = item.class == "Egg" and colors.Warning or item.class == "Pet" and colors.AccentSoft or colors.Success
     -- Show the live icon when the game's directory has one; fall back to a letter tile.
     local icon = not catalog and item.name and LiveCatalog.icon(item.name) or nil
@@ -229,16 +321,24 @@ local function entry(list, item, price, catalog, index, open)
     tile.BackgroundColor3 = colors.Panel:Lerp(tint, 0.13)
     tile.BackgroundTransparency = 0
     Layout.Round(tile, 10)
-    local meta = item.uid and ("UID • " .. item.uid:sub(1, 8)) or item.class or "Any class"
-    if item.partial and not item.uid then
-        meta ..= "  •  Partial"
+    local meta
+    if item.uid then
+        meta = "UID • " .. item.uid:sub(1, 8)
+    elseif item.tier then
+        meta = "All " .. item.tier .. " Pets"
+    else
+        meta = item.class or "Any class"
+    end
+    if item.variants then
+        meta ..= "  •  " .. table.concat(item.variants, ", ")
     end
     if item.enabled == false then
         meta ..= "  •  Paused"
     end
     -- Prefer the live display name; watchlist names may hold directory ids.
     local display = not catalog and item.name and LiveCatalog.name(item.name) or nil
-    local name = cell(row, display or item.name or item.uid, 60, 10, -348, colors.Text, 14, true)
+    local title = display or item.name or (item.tier and ("All " .. item.tier .. " Pets") or item.uid or "Item")
+    local name = cell(row, title, 60, 10, -348, colors.Text, 14, true)
     local detail = cell(row, meta, 60, 30, -348, colors.Muted, 12)
     local function fit()
         local compact = not catalog and row.AbsoluteSize.X < 565
@@ -323,7 +423,7 @@ function Items.Mount(page, services)
         if catalog then
             price = item.gems
             for j, existing in ipairs(items) do
-                if not existing.uid and existing.name:lower() == item.name:lower()
+                if not existing.uid and existing.name and existing.name:lower() == item.name:lower()
                     and (existing.class or ""):lower() == item.class:lower() then
                     index = j
                     break
