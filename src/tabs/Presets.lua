@@ -11,6 +11,11 @@ function PresetTab.Mount(page, services)
     local window = services.Window
     local colors = Theme.Colors
     local function apply(state, message, dirty)
+        state.AutoBuy, state.HopEnabled = false, false
+        if services.Scanner then
+            services.Scanner:setState(state)
+            message ..= " Auto buy and auto hop paused."
+        end
         services.State = state
         services.ItemDraft, services.ItemIndex, services.ItemSource = nil, nil, nil
         services.CatalogOpen = false

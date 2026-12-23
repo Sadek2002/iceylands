@@ -104,6 +104,13 @@ function Purchase.joinInstance(placeId, jobId, boothId, stackKey, className)
     return true
 end
 
+-- Transport completion is not proof of a charge. An unknown outcome freezes spending.
+function Purchase.outcome(ok, result)
+    if ok and result == true then return true end
+    if ok and result == false then return false, "Purchase declined" end
+    return nil, "Purchase outcome unknown"
+end
+
 -- offer is a normalized booth offer from Booths.readyListings; offer.raw is the
 -- original listing table BoothBuyFingerprint.Of expects.
 function Purchase.purchase(offer, quantity)
@@ -124,10 +131,7 @@ function Purchase.purchase(offer, quantity)
             token,
             fingerprint)
     end)
-    if not ok then
-        return false, tostring(result)
-    end
-    return true
+    return Purchase.outcome(ok, result)
 end
 
 return Purchase

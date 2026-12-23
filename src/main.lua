@@ -177,6 +177,8 @@ function Main.Start()
     }
     toasts:Configure(services)
 
+    services.State.AutoBuy, services.State.HopEnabled = false, false
+    task.defer(Runtime.LoadModule("src/core/LiveCatalog.lua").names)
     local scanner = Scanner.new(toasts)
     scanner:setState(services.State)
     services.Scanner = scanner
@@ -200,10 +202,9 @@ function Main.Start()
     LoadingScreen.play(root, config.Active, #services.State.Items)
     if not root.Parent then return end
     app:SetHotkey(services.State.ToggleKey)
+    if config.Warning then toasts:Push(config.Warning) end
+    if scanner.session.warning then toasts:Push(scanner.session.warning) end
     scanner:start()
-    if config.Warning then
-        toasts:Push(config.Warning)
-    end
 
     if getgenv then
         getgenv().IceylandsDestroy = destroy

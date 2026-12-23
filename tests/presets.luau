@@ -63,7 +63,7 @@ local files = {}
 local Config = loadModule("src/core/Config.lua", files)
 local store = Config.new()
 local state = assert(store:Load("Default"))
-assert(#catalog == 12 and #state.Items == 1)
+assert(#catalog == 12 and #state.Items == 0)
 local items = [[
 [
     {"name":"Exclusive Egg 75","class":"Egg","maxGems":"160M"},
@@ -74,7 +74,7 @@ local items = [[
 local imported = assert(Config.Import(items, state))
 assert(imported.Items[2].maxGems == 20300000)
 assert(imported.Items[3].uid == "12345678123412341234123456789abc")
-assert(imported.Items[1].maxGems == 160000000 and #state.Items == 1)
+assert(imported.Items[1].maxGems == 160000000 and #state.Items == 0)
 imported.HopEnabled = false
 imported.PlaceId = "9223372036854775807"
 imported.ScanInterval = 2.4
@@ -88,7 +88,7 @@ local restored = assert(reopened:Load("Second"))
 assert(restored.Items[1].maxGems == 160000000 and not restored.HopEnabled)
 assert(restored.PlaceId == imported.PlaceId and restored.ToggleKey == "Insert")
 assert(restored.HopCooldown == 0 and restored.ScanInterval == 2.4)
-assert(#assert(reopened:Load("Default")).Items == 1)
+assert(#assert(reopened:Load("Default")).Items == 0)
 assert(not reopened:Load("Missing") and reopened.Active == "Default")
 local exported, copied = Config.Export(restored)
 assert(not copied and #assert(Config.Import(exported, state)).Items == 3)
@@ -104,7 +104,7 @@ for _, bad in ipairs({
 }) do
     assert(not Config.Import(bad, state), bad)
 end
-assert(#state.Items == 1 and state.HopEnabled)
+assert(#state.Items == 0 and not state.HopEnabled and not state.AutoBuy)
 files.readOnly = true
 assert(not reopened:Save("Failed", state) and not reopened.Profiles.Failed)
 local original = files[constants.ConfigFile]
@@ -121,7 +121,7 @@ print("Preset validation, JSON, snapshots, persistence and fallback passed")
 files.readOnly = false
 assert(not store:Save("Unsafe", state) and files[constants.ConfigFile] == "{broken")
 files[constants.ConfigFile] = original
-assert(store:Save("Manage", state))
+assert(store:Save("Manage", restored))
 local ok, renamed = store:Rename("Manage", "Renamed")
 assert(ok and renamed == "Renamed" and store.Profiles.Renamed and not store.Profiles.Manage)
 assert(store.Active == "Renamed")
@@ -256,3 +256,39 @@ local recovered = DiskConfig.new()
 assert(recovered.Warning and not recovered.Files and recovered.Active == "Two" and not recovered.Profiles.Lost)
 assert(recovered.Profiles.Two.Items[2].maxGems == 20300000)
 print("Folder creation, failed writes, rollback and backup recovery passed")
+
+local recoveryFiles = {}
+local recoveryConfig = loadModule("src/core/Config.lua", recoveryFiles)
+local recoveryStore = recoveryConfig.new()
+local optedIn = Presets.Defaults()
+optedIn.AutoBuy, optedIn.HopEnabled = true, true
+assert(recoveryStore:Save("Enabled", optedIn))
+assert(recoveryStore:Save("Updated", optedIn))
+recoveryFiles[constants.ConfigFile] = "{broken"
+local recoveredState = assert(recoveryConfig.new():Load("Enabled"))
+assert(not recoveredState.AutoBuy and not recoveredState.HopEnabled)
+local a, b = Config.new(), Config.new()
+assert(a:Save("From A", restored))
+local savedBytes = files[constants.ConfigFile]
+local wrote, reason = b:Save("From B", restored)
+assert(not wrote and reason:find("changed") and files[constants.ConfigFile] == savedBytes)
+assert(not b.Profiles["From B"] and Config.new().Profiles["From A"])
+local oldDecode = json.JSONDecode
+json.JSONDecode = function() error("Reparsed unchanged data") end
+assert(a:Save("From A", restored))
+json.JSONDecode = oldDecode
+files[constants.ConfigFile] = nil
+assert(not a:Save("Recreate", restored))
+assert(not Config.new().Files)
+assert(Presets.Validate({ ScanInterval = 0.1 }).ScanInterval == 0.5)
+for _, target in ipairs({
+    { name = "Cat", uid = "broken", maxGems = 10 },
+    { name = "Cat", class = 42, maxGems = 10 },
+    { name = "Cat", uuid = "bad", maxGems = 10 },
+    { name = "Cat", finish = "Normal", variants = { "Golden" }, maxGems = 10 },
+}) do
+    assert(not Presets.Target(target) and not Presets.Items({ target }))
+end
+assert(Presets.Items({ { name = "Huge Cat", tier = "Huge", maxGems = 50 },
+    { name = "Huge Dog", tier = "Huge", maxGems = 50 } }))
+print("Stale writes, cached verification, safe defaults and identity validation passed")

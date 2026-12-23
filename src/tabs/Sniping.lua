@@ -31,6 +31,7 @@ function Sniping.Mount(page, services)
     local function change(key, value)
         if state[key] ~= value then
             state[key] = value
+            if services.Scanner then services.Scanner:setState(state) end
             services.Window:SetDirty(true)
         end
     end
@@ -60,11 +61,14 @@ function Sniping.Mount(page, services)
         end)
         if not ok then
             services.Toasts:Push(tostring(result))
+        elseif result.blocked then
+            services.Toasts:Push(result.blocked)
         elseif result.purchases > 0 then
             services.Toasts:Push(("Bought %d offer(s), session spend %s"):format(
                 result.purchases, gems(result.sessionSpend)), "success")
         else
-            services.Toasts:Push(("Scan done • %d ready offer(s), 0 bought"):format(result.scanned))
+            services.Toasts:Push(("%d checked / %d eligible / %d over budget / %d exhausted / %d invalid")
+                :format(result.scanned, result.eligible, result.budgetDenied, result.exhausted, result.invalid))
         end
     end)
     Layout.Action(heading, "Hop now", 126, 136, function()
@@ -87,9 +91,11 @@ function Sniping.Mount(page, services)
     -- Buy mode: buying offers automatically or just toasting found ones.
     Layout.Section(list, "Buy mode")
     Components.Segments(list, { "Auto buy", "Manual" },
-        state.AutoBuy ~= false and "Auto buy" or "Manual", function(name)
+        state.AutoBuy == true and "Auto buy" or "Manual", function(name)
             change("AutoBuy", name == "Auto buy")
         end)
+
+    Layout.Text(Layout.Row(list, 22), "Partial rules are available in Manual mode only.", 12, colors.Muted)
 
     -- Mode selector: exactly one mode is active. The hop route follows it:
     -- Single Item searches the trading terminal, Item List hops randomly.
@@ -114,7 +120,7 @@ function Sniping.Mount(page, services)
     targetSummary.Size = UDim2.new(1, 0, 0, 20)
     table.insert(singleControls, targetSummary)
     local nameBox = Components.Field(list, "Item name", state.Single and state.Single.name or "",
-        "Exact or partial watchlist name", false)
+        "Exact item name", false)
     table.insert(singleControls, nameBox.Parent)
     local priceBox = Components.Field(list, "Max price", state.Single and tostring(state.Single.maxGems) or "",
         "Diamonds, e.g. 20.3M", false)
@@ -135,7 +141,9 @@ function Sniping.Mount(page, services)
             services.Toasts:Push("Enter a valid max price, e.g. 20.3M")
             return
         end
-        local target, err = Presets.Target({ name = name, maxGems = maxGems })
+        local draft = state.Single and state.Single.name == name and Presets.Draft(state.Single) or { name = name }
+        draft.maxGems = maxGems
+        local target, err = Presets.Target(draft)
         if not target then
             services.Toasts:Push(err or "Invalid target")
             return
@@ -147,7 +155,7 @@ function Sniping.Mount(page, services)
     refreshTargetSummary = function()
         local target = state.Single
         if target then
-            targetSummary.Text = ("Target: %s • max %s"):format(target.name, gems(target.maxGems))
+            targetSummary.Text = ("Target: %s • max %s"):format(target.name or target.uid or target.tier, gems(target.maxGems))
             targetSummary.TextColor3 = colors.Success
         else
             targetSummary.Text = "No target selected • Single Item mode is idle"
@@ -190,7 +198,13 @@ function Sniping.Mount(page, services)
     slider(budget, 1, "SessionCap", "Session cap", "Max session spend (0 = off).", formatLimit)
     local balance = Layout.Text(list, "", 12, colors.Muted)
     balance.Size = UDim2.new(1, 0, 0, 20)
+    local scanner = services.Scanner
+    local status = scanner and Layout.Text(Layout.Row(list, 24), "", 12, colors.Warning)
     local function refreshBalance()
+        if status then
+            status.Text = scanner.session:blocked(state.SessionCap) or ""
+            status.Parent.Visible = status.Text ~= ""
+        end
         local Wallet = Runtime.LoadModule("src/core/Wallet.lua")
         local value = Wallet.read()
         local sessionSpend = services.Scanner and services.Scanner.sessionSpend or 0
@@ -201,6 +215,30 @@ function Sniping.Mount(page, services)
         end
     end
     refreshBalance()
+    if scanner then
+        local reset = Layout.Row(list, 38)
+        local hint = Layout.Text(reset, "Check your balance before clearing the session total.", 12, colors.Muted)
+        hint.Size = UDim2.new(1, -148, 1, 0)
+        local confirmUntil, button = 0, nil
+        button = Layout.Action(reset, "New session", 140, 0, function()
+            if state.AutoBuy then
+                services.Toasts:Push("Switch to Manual first.")
+                return
+            end
+            if os.clock() >= confirmUntil then
+                confirmUntil = os.clock() + 8
+                button.Text = "Confirm reset"
+                task.delay(8, function()
+                    if button.Parent and os.clock() >= confirmUntil then button.Text = "New session" end
+                end)
+                return
+            end
+            confirmUntil, button.Text = 0, "New session"
+            local ok, message = scanner:resetSession()
+            services.Toasts:Push(ok and "New spending session started" or message)
+            refreshBalance()
+        end)
+    end
 
     Layout.Section(list, "Alert preferences")
     local alerts = Layout.Row(list, 76)
@@ -236,21 +274,12 @@ function Sniping.Mount(page, services)
     refreshRouteLabel()
     local delayRow = Layout.Row(list, 76)
     slider(delayRow, 0, "HopDelay", "Hop delay (s)", "Wait before an auto hop fires; disabling Auto hop cancels it.")
-    local selected
-    for name, id in pairs(Presets.Plazas) do
-        if id == state.PlaceId then
-            selected = name
-        end
-    end
-    local label = Layout.Section(list, selected and "Destination • Pro requires access" or "Custom place • " .. state.PlaceId)
-    local selector = Components.Segments(list, { "Normal", "Pro" }, selected, function(name)
-        change("PlaceId", Presets.Plazas[name])
-        label.Text = "Destination • Pro requires access"
-    end)
+    local destination = Layout.Row(list, 22)
+    Layout.Text(destination, "Destination is chosen automatically.", 12, colors.Muted)
     local timing = Layout.Row(list, 76)
     slider(timing, 0, "HopScanInterval", "Idle time (s)", "Wait before a hop.")
     slider(timing, 1, "HopCooldown", "Cooldown (s)", "Time between hops.")
-    hopControls = { delayRow, label.Parent, selector, timing }
+    hopControls = { delayRow, destination, timing }
     updateVisibility()
 
     -- Live offers: cheapest ready listings, refreshed while this page exists.

@@ -1,0 +1,70 @@
+-- Synthetic directories only. Compare against exhaustive sorted search.
+local fs = require("@lune/fs")
+local luau = require("@lune/luau")
+local types = {}
+local clock, calls = 0, 0
+local catalog = luau.load(fs.readFile("src/core/LiveCatalog.lua"), { environment = {
+    game = { GetService = function()
+        calls += 1
+        return { Library = { Items = { Types = { Types = types } } } }
+    end },
+    os = { clock = function() return clock end },
+    task = { defer = function(fn, ...) fn(...) end },
+} })()
+assert(not catalog.names() and not catalog.name("Late") and calls == 1)
+types.Pet = { Directory = { Late = { name = "Cat" } } }
+clock += 4
+assert(catalog.name("Late") == "Cat")
+local first = catalog.names()
+clock += 4
+assert(catalog.names() == first, "No full rebuild for missing optional classes")
+types.Egg = { Directory = { Late = { DisplayName = "Blue egg", Icon = "demo" } } }
+clock += 4
+assert(not catalog.name("Late") and catalog.name("Late", "Pet") == "Cat")
+assert(catalog.icon("Late", "Egg") == "demo" and catalog.name("Late", "egg") == "Blue egg")
+local matches = catalog.search(" late ", 6)
+assert(#matches == 2 and matches[1].class == "Pet" and matches[2].class == "Egg")
+matches[1].name = "Modified"
+assert(catalog.name("Late", "Pet") == "Cat")
+local snapshot = catalog.names()
+local egg = types.Egg
+types.Egg = nil
+assert(not catalog.refresh() and catalog.names() == snapshot and catalog.name("Late", "Egg") == "Blue egg")
+types.Egg = egg
+types.Currency = { Directory = { Diamonds = { name = "Diamonds" } } }
+local data = types.Pet.Directory
+for i = 1, 10000 do
+    data[("Item %05d"):format(i)] = { name = (i % 10 == 0 and "Rare Egg " or "Pet ") .. i }
+end
+assert(catalog.refresh())
+local function reference(query)
+    local result = {}
+    for _, class in ipairs({ "Pet", "Egg", "Currency" }) do
+        for id, row in pairs(types[class].Directory) do
+            local name = row.name or row.DisplayName
+            if id:lower():find(query, 1, true) or name:lower():find(query, 1, true) then
+                table.insert(result, { id = id, class = class, name = name })
+            end
+        end
+    end
+    table.sort(result, function(a, b)
+        if a.id == b.id then return a.class == "Pet" and b.class == "Egg" end
+        return a.id < b.id
+    end)
+    return result
+end
+local before = calls
+for _, q in ipairs({ "item", "a", "pet 9999", "egg", "unmatched", "000", "late" }) do
+    local expected = reference(q)
+    for _, limit in ipairs({ 0, 1, 6, 25000 }) do
+        local got = catalog.search(" " .. q:upper() .. " ", limit)
+        assert(#got == math.min(limit, #expected))
+        for i, row in ipairs(got) do
+            local ref = expected[i]
+            assert(row.id == ref.id and row.name == ref.name and row.class == ref.class,
+                ("%s %d expected %s %s got %s %s"):format(q, i, ref.id, ref.class, row.id, row.class))
+        end
+    end
+end
+assert(#catalog.search("   ") == 0 and before == calls)
+print("Delayed directories, collisions, refresh rollback and sorted search parity passed")

@@ -51,7 +51,10 @@ local function decodeStore(text)
 end
 
 local function readStore(file)
-    if isfile(file) then return decodeStore(readfile(file)) end
+    if isfile(file) then
+        local text = readfile(file)
+        return decodeStore(text), text
+    end
 end
 
 local function writeChecked(file, text)
@@ -59,25 +62,45 @@ local function writeChecked(file, text)
     assert(readfile(file) == text, "Incomplete preset write")
 end
 
-local function persist(profiles, active)
+-- Only bytes validated on load or verified after our own write are trusted.
+local function persist(self, profiles, active)
     local text = HttpService:JSONEncode({ active = active, profiles = profiles })
     if not isfolder(Constants.Folder) then makefolder(Constants.Folder) end
-    local previous
-    if isfile(path) then
-        previous = readfile(path)
-        decodeStore(previous)
+    local previous = self.Revision
+    local function unchanged()
+        if not isfile(path) then return previous == nil end
+        local current = readfile(path)
+        return type(current) == "string" and current == previous
+    end
+    if not unchanged() then return false end
+    if previous then
         writeChecked(backup, previous)
+        if not unchanged() then return false end
     end
     local ok, err = pcall(writeChecked, path, text)
     if not ok then
-        if previous then pcall(writeChecked, path, previous) end
+        if previous then
+            pcall(function()
+                local current = readfile(path)
+                if type(current) == "string" and text:sub(1, #current) == current then
+                    writeChecked(path, previous)
+                end
+            end)
+        end
         error(err, 0)
     end
+    self.Revision = text
+    return true
 end
 
 local function commit(self, profiles, active, message)
-    if self.Files and not pcall(persist, profiles, active) then
-        return false, "Could not write presets"
+    if self.Files then
+        if self.Writing then return false, "A preset write is in progress" end
+        self.Writing = true
+        local ok, saved = pcall(persist, self, profiles, active)
+        self.Writing = false
+        if not ok then return false, "Could not write presets" end
+        if not saved then return false, "Presets changed on disk. Reload before saving." end
     end
     self.Profiles, self.Active = profiles, active
     return true, message
@@ -92,9 +115,7 @@ local function newStore(defaults)
 end
 
 function Config.preview()
-    local defaults = Presets.Defaults()
-    defaults.Items = {}
-    return newStore(defaults)
+    return newStore(Presets.Defaults())
 end
 
 function Config.new()
@@ -103,7 +124,8 @@ function Config.new()
         and typeof(writefile) == "function" and typeof(isfolder) == "function"
         and typeof(makefolder) == "function"
     if self.Files then
-        local ok, data = pcall(readStore, path)
+        local ok, data, revision = pcall(readStore, path)
+        self.Revision = revision
         if not ok or not data then
             local recovered, prior = pcall(readStore, backup)
             if recovered and prior then
@@ -119,6 +141,11 @@ function Config.new()
         if data then
             self.Active = data.active
             self.Profiles = data.profiles
+            if self.Warning then
+                for _, profile in pairs(self.Profiles) do
+                    profile.AutoBuy, profile.HopEnabled = false, false
+                end
+            end
         end
     end
     return self
