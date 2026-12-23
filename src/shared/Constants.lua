@@ -8,5 +8,6 @@ return {
     },
     Folder = "Iceylands",
     ConfigFile = "Iceylands/ui-presets.json",
+    SessionFile = "Iceylands/session-spend.json",
     AssetFolder = "Iceylands/assets",
 }

@@ -14,6 +14,8 @@ Presets.Limits = {
     HopCooldown = { 0, 120, 1 },
     MaxTriesPerListing = { 1, 10, 1 },
     ToastDuration = { 2, 20, 1 },
+    Reserve = { 0, 1e12, 1000 },
+    SessionCap = { 0, 1e12, 1000 },
 }
 
 function Presets.Defaults()
@@ -27,6 +29,9 @@ function Presets.Defaults()
         MaxTriesPerListing = 6,
         ToastDuration = 6,
         ToastSounds = false,
+        Mode = "List",
+        Reserve = 0,
+        SessionCap = 0,
         Items = { { name = "Exclusive Egg 75", class = "Egg", maxGems = 160000000 } },
     }
 end
@@ -89,6 +94,22 @@ local function uuid(value)
         return id:lower()
     end
     return nil
+end
+
+-- Single Item target: an explicit selection with its own identity and price.
+function Presets.Target(row)
+    if type(row) ~= "table" then
+        return nil, "Invalid target"
+    end
+    local name = clean(row.name, 80)
+    local class = clean(row.class, 32)
+    local uid = uuid(row.uid)
+    local gems = Presets.Gems(row.maxGems)
+    if not gems or not (uid or name)
+        or (row.partial ~= nil and type(row.partial) ~= "boolean") then
+        return nil, "Invalid target"
+    end
+    return { name = name, uid = uid, class = class, maxGems = gems, partial = row.partial or nil }
 end
 
 function Presets.Items(rows)
@@ -177,6 +198,17 @@ function Presets.Validate(data)
                 return nil, err
             end
             state.Items = items
+        elseif key == "Mode" then
+            if value ~= "Single" and value ~= "List" then
+                return nil, "Invalid mode"
+            end
+            state.Mode = value
+        elseif key == "Single" then
+            local target, err = Presets.Target(value)
+            if not target then
+                return nil, err
+            end
+            state.Single = target
         elseif key == "PlaceId" then
             state.PlaceId = Presets.PlaceId(value)
             if not state.PlaceId then

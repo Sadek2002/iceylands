@@ -89,7 +89,9 @@ local environment = {
     os = { clock = function() return clock end },
     task = { delay = function(seconds, callback)
         table.insert(delayed, { seconds = seconds, run = callback })
-    end },
+    end,
+    spawn = function(callback) return coroutine.resume(coroutine.create(callback)) end,
+    wait = function() if coroutine.isyieldable() then return coroutine.yield() end end },
     _G = {},
     game = { GetService = function(_, name) return assert(services[name], name) end },
     Instance = { new = function(class, parent)
