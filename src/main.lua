@@ -6,6 +6,7 @@ local Config = Runtime.LoadModule("src/core/Config.lua")
 local LoadingScreen = Runtime.LoadModule("src/ui/LoadingScreen.lua")
 local Window = Runtime.LoadModule("src/ui/Window.lua")
 local Notifications = Runtime.LoadModule("src/core/Notifications.lua")
+local Scanner = Runtime.LoadModule("src/core/Scanner.lua")
 local Items = Runtime.LoadModule("src/tabs/Items.lua")
 local Sniping = Runtime.LoadModule("src/tabs/Sniping.lua")
 local PresetTab = Runtime.LoadModule("src/tabs/Presets.lua")
@@ -175,10 +176,15 @@ function Main.Start()
         State = config:Load(config.Active),
     }
     toasts:Configure(services)
+
+    local scanner = Scanner.new(toasts)
+    scanner:setState(services.State)
+    services.Scanner = scanner
     local app = Window.new(root, services)
     services.Window = app
 
     local function destroy()
+        scanner:stop()
         app:Destroy()
         if getgenv then
             getgenv().IceylandsDestroy = nil
@@ -194,6 +200,7 @@ function Main.Start()
     LoadingScreen.play(root, config.Active, #services.State.Items)
     if not root.Parent then return end
     app:SetHotkey(services.State.ToggleKey)
+    scanner:start()
     if config.Warning then
         toasts:Push(config.Warning)
     end
