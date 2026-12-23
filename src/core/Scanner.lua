@@ -51,6 +51,7 @@ function Scanner.new(notifier)
         running = false,
         sessionSpend = loadSessionSpend(), -- carried across server hops by design
         attempts = {}, -- listingUID -> tries, cleared after a purchase or hop
+        found = {}, -- listingUID -> toasted in manual buy mode, cleared on hop
         nextAttempt = 0,
         nextHop = 0,
         pendingHop = 0, -- os.clock deadline of the delayed auto hop; 0 when idle
@@ -135,25 +136,15 @@ function Scanner:stackCandidates(target)
     return candidates
 end
 
--- Hop: first try the targeted terminal route (search the trading terminal for a
--- server selling the target's stack, then join that instance), then fall back to
--- the generic random Trading Plaza move. The Plaza route skips the terminal and
--- always takes the random move. Returns moved, err.
+-- Hop route comes from the mode: Single Item searches the trading terminal for
+-- a server selling the target's stack and joins that instance, falling back to
+-- the generic random Trading Plaza move; Item List always takes the random move.
+-- Returns moved, err.
 function Scanner:hop(state)
-    if state.HopRoute == "Plaza" then
+    if state.Mode ~= "Single" then
         return Purchase.hop()
     end
-    local target
-    if state.Mode == "Single" then
-        target = state.Single
-    else
-        for _, rule in ipairs(state.Items or {}) do
-            if rule.enabled ~= false then
-                target = rule
-                break
-            end
-        end
-    end
+    local target = state.Single
     if target and target.name then
         for _, candidate in ipairs(self:stackCandidates(target)) do
             local searched, result = Purchase.terminalSearch(candidate.className, candidate.stackKey, 1)
@@ -217,6 +208,15 @@ function Scanner:cycle()
                 -- attempt limit reached for this listing
             elseif os.clock() < self.nextAttempt then
                 -- rate limit: leave the slot for the next cycle
+            elseif not state.AutoBuy then
+                -- Manual buy mode: toast each matching offer once per listing.
+                if not self.found[offer.uid] then
+                    self.found[offer.uid] = true
+                    if self.notifier then
+                        self.notifier:Push(("Found %s x%d for %d"):format(
+                            offer.name or offer.id or "item", offer.amount, cost))
+                    end
+                end
             else
                 self.attempts[offer.uid] = tries + 1
                 if not Wallet.canSpend(wallet, cost, self.sessionSpend, state.Reserve, cap) then
@@ -245,35 +245,29 @@ function Scanner:cycle()
         end
     end
 
-    -- Auto hop with nothing eligible and nothing bought: Single mode hops via
-    -- the trading terminal whenever the current server lacks the target (no
-    -- plaza gate); List mode additionally waits until the plaza holds no
-    -- claimed booths. Both respect HopCooldown and fall back to a random move.
-    -- The hop waits out HopDelay seconds first so Auto hop can be switched off
-    -- before the teleport fires; any eligible offer, purchase or disabling the
-    -- toggle cancels the pending hop.
-    if state.HopEnabled and eligible == 0 and purchases == 0 then
-        local plazaFree = state.Mode ~= "List" or Booths.plazaCount() == 0
-        if plazaFree and os.clock() >= self.nextHop then
-            local delay = tonumber(state.HopDelay) or 0
-            if self.pendingHop == 0 then
-                self.pendingHop = os.clock() + delay
-                if self.notifier and delay > 0 then
-                    self.notifier:Push(
-                        ("Hopping in %ds - turn off Auto hop to cancel"):format(math.ceil(delay)))
-                end
-            elseif os.clock() >= self.pendingHop then
-                self.pendingHop = 0
-                self:persistSessionSpend()
-                local moved, err = self:hop(state)
-                self.nextHop = os.clock() + (state.HopCooldown or 10)
-                self.attempts = {}
-                if not moved and self.notifier then
-                    self.notifier:Push(err or "hop failed")
-                end
+    -- Auto hop with nothing eligible and nothing bought: hops whenever the
+    -- current server holds no matching offer, regardless of how many booths
+    -- are claimed. Respects HopCooldown; the hop waits out HopDelay seconds
+    -- first so Auto hop can be switched off before the teleport fires. Any
+    -- eligible offer, purchase or disabling the toggle cancels the pending hop.
+    if state.HopEnabled and eligible == 0 and purchases == 0 and os.clock() >= self.nextHop then
+        local delay = tonumber(state.HopDelay) or 0
+        if self.pendingHop == 0 then
+            self.pendingHop = os.clock() + delay
+            if self.notifier and delay > 0 then
+                self.notifier:Push(
+                    ("Hopping in %ds - turn off Auto hop to cancel"):format(math.ceil(delay)))
             end
-        else
+        elseif os.clock() >= self.pendingHop then
             self.pendingHop = 0
+            self:persistSessionSpend()
+            local moved, err = self:hop(state)
+            self.nextHop = os.clock() + (state.HopCooldown or 10)
+            self.attempts = {}
+            self.found = {}
+            if not moved and self.notifier then
+                self.notifier:Push(err or "hop failed")
+            end
         end
     else
         self.pendingHop = 0
@@ -294,6 +288,7 @@ function Scanner:hopNow()
     local moved, err = self:hop(state)
     self.nextHop = os.clock() + (state.HopCooldown or 10)
     self.attempts = {}
+    self.found = {}
     return moved, err
 end
 
@@ -322,6 +317,7 @@ end
 
 function Scanner:setState(state)
     self.state = state
+    self.found = {}
     if not state or state.HopEnabled == false then
         self.pendingHop = 0
     end

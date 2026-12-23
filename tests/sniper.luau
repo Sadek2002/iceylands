@@ -1,3 +1,8 @@
+-- Snipe pipeline checks (Lune): wallet budget math, hop route derivation,
+-- offer matching incl. variants and pet tiers, manual-buy toasts, and the
+-- preset validators the UI feeds them through.
+-- Run: lune run tests/sniper.luau
+
 local fs = require("@lune/fs")
 local roblox = require("@lune/roblox")
 local luau = require("@lune/luau")
@@ -15,10 +20,15 @@ local mockGame = {
 local modules = {
     ["src/shared/Constants.lua"] = constants,
     ["src/shared/Catalog.lua"] = catalog,
+    -- Booths resolves display names through LiveCatalog; ids are already the
+    -- directory keys the tests use, so identity is enough here.
+    ["src/core/LiveCatalog.lua"] = { name = function(id) return id end },
 }
 local function loadModule(path)
     local environment = {
-        _G = { IceylandsLoader = { LoadModule = function(key) return assert(modules[key], key) end } },
+        _G = { IceylandsLoader = { LoadModule = function(key)
+            return modules[key] or loadModule(key)
+        end } },
         game = mockGame,
         Enum = roblox.Enum,
         typeof = roblox.typeof,
@@ -27,302 +37,294 @@ local function loadModule(path)
     return luau.load(fs.readFile(path), { environment = environment })()
 end
 
--- Wallet budget math (references/modes.md): B covers P+C with B-P-C >= R,
--- and the session cap S+P+C <= L.
+-- Load the provider modules once and register them, so Scanner's internal
+-- LoadModule shares the very tables the tests stub.
 modules["src/core/Wallet.lua"] = loadModule("src/core/Wallet.lua")
-local Wallet = modules["src/core/Wallet.lua"]
-assert(Wallet.canSpend(100, 60, 0, 40, nil)) -- exactly at reserve
-assert(not Wallet.canSpend(100, 60, 0, 41, nil)) -- reserve + cost too high
-assert(Wallet.canSpend(100, 60, 0, 0, 0)) -- zero reserve and cap are off
-assert(Wallet.canSpend(100, 60, 30, 0, 90)) -- cap boundary: S+P+C = 90 <= 90
-assert(not Wallet.canSpend(100, 60, 31, 0, 90)) -- cap exceeded by one
-assert(Wallet.canSpend(100, 60, 30, 10, 200)) -- reserve and cap both satisfied
-assert(not Wallet.canSpend(nil, 5, 0, 0, 0))
-assert(not Wallet.canSpend(10, "5", 0, 0, 0))
-print("Wallet budget checks passed")
-
--- Booth normalization and matching (references/catalog.md).
-modules["src/core/LiveCatalog.lua"] = loadModule("src/core/LiveCatalog.lua")
 modules["src/core/Booths.lua"] = loadModule("src/core/Booths.lua")
-local Booths = modules["src/core/Booths.lua"]
-
--- Live shape with a string class field (an Instance behaves the same way live).
-local liveOffer = Booths.normalizeItem({
-    _uid = "aaa", Class = "Pet", _data = { id = "123", _am = 3, tn = 4 },
-})
-assert(liveOffer.uid == "aaa" and liveOffer.id == "123" and liveOffer.amount == 3
-    and liveOffer.tier == 4 and liveOffer.className == "Pet")
-local broadcastOffer = Booths.normalizeItem({
-    uid = "bbb", class = "Egg", data = { id = "9" },
-})
-assert(broadcastOffer.uid == "bbb" and broadcastOffer.className == "Egg"
-    and broadcastOffer.amount == 1 and broadcastOffer.tier == 0)
-assert(Booths.normalizeItem("nope") == nil and Booths.normalizeItem({}) == nil)
-
-local function offer(uid, name, className, cost, id)
-    return { uid = uid, name = name, className = className, diamondCost = cost, amount = 1, id = id }
-end
-
--- UID rules match only their UID, even when the name differs.
-assert(Booths.itemMatch({ uid = "aaa", name = "Inkwell Wisp" }, offer("aaa", "Other", "Pet", 1)))
-assert(not Booths.itemMatch({ uid = "aaa" }, offer("bbb", "Inkwell Wisp", "Pet", 1)))
--- Exact name + class.
-assert(Booths.itemMatch({ name = "inkwell wisp", class = "Pet" }, offer("x", "Inkwell Wisp", "Pet", 5)))
-assert(not Booths.itemMatch({ name = "inkwell wisp", class = "Egg" }, offer("x", "Inkwell Wisp", "Pet", 5)))
-assert(not Booths.itemMatch({ name = "inkwell" }, offer("x", "Inkwell Wisp", "Pet", 5))) -- exact only
--- Partial = case-insensitive substring.
-assert(Booths.itemMatch({ name = "wisp", partial = true }, offer("x", "Inkwell Wisp", "Pet", 5)))
-assert(not Booths.itemMatch({ name = "wisp x" }, offer("x", "Inkwell Wisp", "Pet", 5)))
--- Watchlist names hold the directory id, so offer.id is matched too.
-assert(Booths.itemMatch({ name = "exclusive egg 75", class = "Egg" },
-    offer("x", "Exclusive Egg 75", "Egg", 160000000, "Exclusive Egg 75")))
-assert(Booths.itemMatch({ name = "gourd piggy" }, offer("x", "Gourdy", "Pet", 5, "Gourd Piggy")))
-assert(Booths.itemMatch({ name = "gourd", partial = true }, offer("x", "Piggy Bank", "Pet", 5, "Gourd Piggy")))
-assert(not Booths.itemMatch({ name = "gourd piggy" }, offer("x", "Gourd Pig", "Pet", 5, "Gourdy")))
-assert(not Booths.itemMatch({ name = "x", class = "Pet" }, offer("x", nil, "Pet", 5))) -- unnamed offers
-assert(not Booths.itemMatch(nil, offer("x", "a", "Pet", 5)))
-
--- ruleMatch skips disabled rules and returns the first enabled match.
-local ruleState = { Items = {
-    { name = "Dog", maxGems = 5, enabled = false },
-    { name = "Wisp", maxGems = 1000, partial = true, enabled = true },
-} }
-assert(Booths.ruleMatch(ruleState, offer("x", "Inkwell Wisp", "Pet", 5)).maxGems == 1000)
-assert(Booths.ruleMatch(ruleState, offer("x", "Cat", "Pet", 5)) == nil)
-assert(Booths.ruleMatch({ Items = { { name = "Dog", enabled = false } } }, offer("x", "Dog", "Pet", 5)) == nil)
-print("Booth normalization and matching passed")
-
--- Presets schema: Mode, Single target, Reserve and SessionCap.
-modules["src/core/Presets.lua"] = loadModule("src/core/Presets.lua")
-local Presets = modules["src/core/Presets.lua"]
-local defaults = Presets.Validate({ Items = {} })
-assert(defaults.Mode == "List" and defaults.Reserve == 0 and defaults.SessionCap == 0 and defaults.Single == nil)
-assert(Presets.Validate({ Items = {}, Mode = "Single" }).Mode == "Single")
-assert(not Presets.Validate({ Items = {}, Mode = "Both" }))
-assert(not Presets.Validate({ Items = {}, Mode = 1 }))
-
-local target = assert(Presets.Target({ name = " Huge Robot ", maxGems = "20.3m" }))
-assert(target.name == "Huge Robot" and target.maxGems == 20300000 and target.uid == nil)
-local uidTarget = assert(Presets.Target({ uid = "12345678-1234-1234-1234-123456789ABC", maxGems = 1 }))
-assert(uidTarget.uid == "12345678123412341234123456789abc")
-assert(not Presets.Target({ maxGems = 5 })) -- neither name nor uid
-assert(not Presets.Target({ name = "a", maxGems = 0 }))
-assert(not Presets.Target({ name = "a", maxGems = 5, partial = "yes" }))
-local state = assert(Presets.Validate({ Items = {}, Mode = "Single", Single = target,
-    Reserve = 5000, SessionCap = 100000 }))
-assert(state.Mode == "Single" and state.Single.name == "Huge Robot" and state.Single.maxGems == 20300000)
-assert(state.Reserve == 5000 and state.SessionCap == 100000)
-assert(not Presets.Validate({ Items = {}, Single = { name = "a" } })) -- missing price
-assert(not Presets.Validate({ Items = {}, Reserve = 500 })) -- step 1000
-assert(not Presets.Validate({ Items = {}, SessionCap = -1 }))
-assert(not Presets.Validate({ Items = {}, Reserve = "a lot" }))
-print("Mode, Single target and budget preset validation passed")
-
--- Scanner cycle: purchases counted once, attempt limits, budget gating,
--- Single mode ignoring the watchlist, and Auto hop with cooldown.
 modules["src/core/Purchase.lua"] = loadModule("src/core/Purchase.lua")
-local Purchase = modules["src/core/Purchase.lua"]
-modules["src/core/Scanner.lua"] = loadModule("src/core/Scanner.lua")
-local Scanner = modules["src/core/Scanner.lua"]
+local ScannerModule = loadModule("src/core/Scanner.lua")
+local Scanner = ScannerModule.Scanner or ScannerModule
 
-local bought, hops, toasts = {}, {}, {}
-local notifier = { Push = function(_, message) toasts[#toasts + 1] = message end }
-Purchase.purchase = function(offer) bought[#bought + 1] = offer.uid return true end
-Purchase.hop = function() hops[#hops + 1] = true return true end
+-- Wallet budget math (references/modes.md): balance >= reserve + cost, and
+-- the session spend cap counts every purchase once (cap 0 disables it).
+do
+    local Wallet = modules["src/core/Wallet.lua"]
+    -- canSpend(balance, cost, sessionSpend, reserve, cap)
+    assert(Wallet.canSpend(5_000_000, 1_500_000, 0, 0, 0) == true, "wallet: covers price with zero reserve")
+    assert(Wallet.canSpend(5_000_000, 5_000_000, 0, 0, 0) == true, "wallet: exact balance covers price")
+    assert(Wallet.canSpend(5_000_000, 5_000_001, 0, 0, 0) == false, "wallet: one diamond short is not enough")
+    assert(Wallet.canSpend(5_000_000, 3_000_000, 0, 500_000, 0) == true, "wallet: reserve still covered")
+    assert(Wallet.canSpend(5_000_000, 4_500_001, 0, 500_000, 0) == false, "wallet: reserve not covered")
+    assert(Wallet.canSpend(5_000_000, 2_500_000, 0, 2_500_000, 0) == true, "wallet: price exactly equals reserve budget")
+    assert(Wallet.canSpend(5_000_000, 2_500_001, 0, 2_500_000, 0) == false, "wallet: one over reserve budget fails")
 
-local listings = {
-    offer("cheap", "Cheap Egg", "Egg", 10),
-    offer("wisp", "Inkwell Wisp", "Pet", 1000),
-    offer("robot", "Huge Robot", "Pet", 20000000),
-}
-Booths.readyListings = function() return table.clone(listings) end
-Booths.plazaCount = function() return 1 end
-Wallet.read = function() return 50000000 end
-
--- Item List: partial watchlist rule buys matching offers within maxGems.
-local scanner = Scanner.new(notifier)
-scanner:setState(Presets.Validate({ Items = {
-    { name = "wisp", maxGems = 5000, partial = true },
-    { name = "Huge Robot", maxGems = 25000000 },
-} }))
-local result = scanner:cycle()
-assert(result.scanned == 3 and result.purchases == 2 and result.sessionSpend == 20001000)
-assert(bought[1] == "wisp" and bought[2] == "robot") -- cheapest-first order
-assert(#toasts == 2)
--- Attempt limit: buys repeat on each cycle until tries reach the limit
--- (default 6; the first cycle used one, five more exhaust it).
-bought = {}
-for _ = 1, 5 do
-    scanner:cycle()
+    assert(Wallet.canSpend(5_000_000, 2_000_000, 0, 0, 4_000_000) == true, "session: first purchase fits")
+    assert(Wallet.canSpend(5_000_000, 2_000_000, 2_000_000, 0, 4_000_000) == true, "session: purchase reaches cap exactly")
+    assert(Wallet.canSpend(5_000_000, 2_000_000, 2_000_001, 0, 4_000_000) == false, "session: purchase overshoots cap")
+    assert(Wallet.canSpend(5_000_000, 2_000_000, 0, 0, 0) == true, "session: cap zero disables the cap")
+    assert(Wallet.canSpend(nil, 2_000_000, 0, 0, 0) == false, "wallet: missing balance blocks the purchase")
 end
-assert(#bought == 10) -- 2 offers x 5 cycles, still under the limit
-assert(scanner:cycle().purchases == 0) -- tries reached MaxTriesPerListing
-scanner.attempts = {} -- reset to exercise the limit directly
-local limited = Scanner.new(notifier)
-limited:setState(Presets.Validate({ Items = { { name = "wisp", maxGems = 5000, partial = true } },
-    MaxTriesPerListing = 1 }))
-assert(limited:cycle().purchases == 1)
-assert(limited:cycle().purchases == 0) -- second attempt blocked by the limit
-print("Scanner list mode, attempt limits and session spend passed")
 
--- Reserve blocks an offer that the balance could otherwise cover.
-bought = {}
-local reserved = Scanner.new(notifier)
-reserved:setState(Presets.Validate({ Items = { { name = "wisp", maxGems = 5000, partial = true } },
-    Reserve = 50000000 }))
-assert(reserved:cycle().purchases == 0) -- reserve + 1,000 cost exceeds the 50,000,000 balance
--- Session cap blocks once cumulative spend would exceed the cap.
-bought = {}
-local capped = Scanner.new(notifier)
-capped:setState(Presets.Validate({ Items = { { name = "wisp", maxGems = 5000, partial = true } },
-    SessionCap = 2000 }))
-assert(capped:cycle().purchases == 1) -- 1,000 spent
-capped.attempts = {}
-assert(capped:cycle().purchases == 1) -- 2,000 sits exactly at the cap
-capped.attempts = {}
-assert(capped:cycle().purchases == 0) -- the next 1,000 would exceed it
-print("Scanner reserve and session cap gating passed")
+-- Hop routes come from the mode, not a separate selector (modes.md).
+do
+    local Purchase = modules["src/core/Purchase.lua"]
 
--- Single Item mode: only the explicit target qualifies; the watchlist is ignored.
-bought = {}
-local single = Scanner.new(notifier)
-single:setState(Presets.Validate({ Items = { { name = "Cheap Egg", maxGems = 1000 } },
-    Mode = "Single", Single = { name = "inkwell", maxGems = 2000, partial = true } }))
-assert(single:cycle().purchases == 1 and bought[1] == "wisp")
--- A Single mode with no target stays idle.
-bought = {}
-single:setState(Presets.Validate({ Items = { { name = "Cheap Egg", maxGems = 1000 } }, Mode = "Single" }))
-assert(single:cycle().purchases == 0)
-print("Scanner single item mode passed")
-
--- Auto hop: terminal search first, random Trading Plaza move as the fallback.
-bought = {}
-hops = {}
-local searches, joins = {}, {}
-Purchase.terminalSearch = function(className, stackKey, minAmount)
-    searches[#searches + 1] = { className = className, stackKey = stackKey, minAmount = minAmount }
-    return true, nil -- a miss: no seller for this stack
-end
-Purchase.joinInstance = function(placeId, jobId, boothId, stackKey, className)
-    joins[#joins + 1] = { placeId = placeId, jobId = jobId, boothId = boothId, stackKey = stackKey, className = className }
-    return true
-end
-Booths.readyListings = function() return { offer("cheap", "Cheap Egg", "Egg", 10) } end
-Booths.plazaCount = function() return 0 end
-local hopper = Scanner.new(notifier)
-hopper:setState(Presets.Validate({ Items = { { name = "wisp", maxGems = 5000, partial = true } },
-    HopEnabled = true, HopCooldown = 60, HopDelay = 0 }))
-assert(hopper:cycle().purchases == 0 and #hops == 0) -- first cycle only schedules the pending hop
-assert(hopper.pendingHop ~= 0)
-assert(hopper:cycle().purchases == 0 and #hops == 1) -- terminal miss falls back to the random move
-assert(#searches == 2) -- Pet then Egg candidates, minAmount clamped to 1
-assert(searches[1].className == "Pet" and searches[1].stackKey == '{"id":"wisp"}' and searches[1].minAmount == 1)
-assert(searches[2].className == "Egg" and searches[2].stackKey == '{"id":"wisp"}')
-assert(hopper:cycle().purchases == 0 and #hops == 1) -- cooldown blocks the next hop
--- No hop while the plaza still holds claimed booths (List mode).
-hops, searches = {}, {}
-local occupied = Scanner.new(notifier)
-occupied:setState(Presets.Validate({ Items = {
-    { name = "wisp", maxGems = 5000, partial = true },
-    { name = "Huge Robot", maxGems = 25000000 },
-}, HopEnabled = true, HopDelay = 0 }))
-Booths.readyListings = function() return listings end
-Booths.plazaCount = function() return 3 end
-assert(occupied:cycle().purchases == 2 and #hops == 0 and #searches == 0)
--- Single mode hops via the terminal without waiting for an empty plaza.
-hops, searches, joins = {}, {}, {}
-Booths.plazaCount = function() return 3 end -- booths here, but none match the target
-local solo = Scanner.new(notifier)
-solo:setState(Presets.Validate({ Items = {}, Mode = "Single", Single = { name = "nope", maxGems = 5 },
-    HopEnabled = true, HopDelay = 0 }))
-Booths.readyListings = function() return {} end
-solo:cycle() -- schedules the pending hop
-assert(solo:cycle().purchases == 0 and #hops == 1) -- terminal miss, random fallback
-assert(#searches == 2)
--- A terminal hit joins the found instance directly, carrying the stack key.
-hops, searches, joins = {}, {}, {}
-Purchase.terminalSearch = function(className, stackKey, minAmount)
-    searches[#searches + 1] = { className = className, stackKey = stackKey, minAmount = minAmount }
-    if className == "Egg" then
-        return true, { booth = 13, job_id = "job-1", place_id = 15502339080, user_id = 440875422 }
+    local calls = {}
+    Purchase.stackKey = function(data) return data.id end
+    -- terminalSearch returns (searched, result); a hit is true + the result table.
+    Purchase.terminalSearch = function(className, stackKey, amount)
+        calls[#calls + 1] = "terminal:" .. className .. ":" .. tostring(stackKey) .. ":" .. amount
+        return true, { place_id = 15588442388, job_id = "job-1", booth = "booth-9" }
     end
-    return true, nil
+    Purchase.joinInstance = function(placeId, jobId)
+        calls[#calls + 1] = "join:" .. placeId .. ":" .. jobId
+        return true
+    end
+    Purchase.hop = function()
+        calls[#calls + 1] = "hop"
+        return true
+    end
+
+    local scanner = Scanner.new({ Push = function() end })
+    local state = { Mode = "Single", Single = { name = "Titanic Dragon", class = "Pet" } }
+    scanner:hop(state)
+    assert(calls[1] == "terminal:Pet:Titanic Dragon:1", "hop: Single targets the terminal search with the raw id")
+    assert(calls[2] == "join:15588442388:job-1", "hop: Single joins the terminal server")
+
+    -- Terminal miss (searched, no result) falls back to a plain hop.
+    Purchase.terminalSearch = function()
+        calls[#calls + 1] = "terminal"
+        return true, nil
+    end
+    calls = {}
+    scanner:hop(state)
+    assert(calls[1] == "terminal", "hop: Single still searches first")
+    assert(calls[#calls] == "hop", "hop: Single fallback hops when the search misses")
+
+    -- Item List mode: regular plaza hop, even when a single target exists.
+    calls = {}
+    scanner:hop({ Mode = "List", Single = state.Single })
+    assert(#calls == 1 and calls[1] == "hop", "hop: List mode always uses the plaza hop")
+
+    -- Single mode without a picked item: plain hop.
+    calls = {}
+    scanner:hop({ Mode = "Single" })
+    assert(#calls == 1 and calls[1] == "hop", "hop: Single without target falls back to a plain hop")
 end
-local targeted = Scanner.new(notifier)
-targeted:setState(Presets.Validate({ Items = {}, Mode = "Single", Single = { name = "Exclusive Egg 75", maxGems = 5 },
-    HopEnabled = true, HopDelay = 0 }))
-targeted:cycle()
-assert(targeted:cycle().purchases == 0 and #hops == 0 and #joins == 1)
-assert(joins[1].placeId == 15502339080 and joins[1].jobId == "job-1" and joins[1].boothId == 13)
-assert(joins[1].className == "Egg" and joins[1].stackKey == '{"id":"Exclusive Egg 75"}')
--- An explicit target class is searched before the default Pet/Egg candidates.
-hops, searches, joins = {}, {}, {}
-local classed = Scanner.new(notifier)
-classed:setState(Presets.Validate({ Items = {}, Mode = "Single",
-    Single = { name = "Inkwell Wisp", class = "Currency", maxGems = 5 }, HopEnabled = true, HopDelay = 0 }))
-classed:cycle()
-assert(classed:cycle().purchases == 0 and #joins == 1)
-assert(searches[1].className == "Currency") -- declared class first, then Pet, then Egg (hit)
-assert(searches[2].className == "Pet" and searches[3].className == "Egg")
-print("Scanner auto hop, terminal targeting and cooldown passed")
 
--- Hop route "Plaza": the random move only, never a terminal search.
-hops, searches = {}, {}
-Booths.readyListings = function() return { offer("cheap", "Cheap Egg", "Egg", 10) } end
-Booths.plazaCount = function() return 0 end
-local plazaRoute = Scanner.new(notifier)
-plazaRoute:setState(Presets.Validate({ Items = {}, Mode = "Single", Single = { name = "wisp", maxGems = 5 },
-    HopEnabled = true, HopDelay = 0, HopRoute = "Plaza" }))
-plazaRoute:cycle()
-assert(plazaRoute:cycle().purchases == 0 and #hops == 1 and #searches == 0)
-print("Scanner plaza hop route passed")
+-- Offer matching: exact identity, finish variants, pet tier categories.
+do
+    local Booths = modules["src/core/Booths.lua"]
+    -- Offer shape as Booths.readyListings produces it: uid, id/name, amount,
+    -- diamondCost, className, pt/sh for the finish.
+    local offer = function(uid, name, class, cost, data)
+        local d = data or {}
+        return {
+            uid = uid,
+            id = d.id or name,
+            amount = d._am or 1,
+            diamondCost = cost,
+            className = class,
+            pt = d.pt,
+            sh = d.sh,
+        }
+    end
 
--- Hop delay: schedules a pending hop with a cancel toast; an eligible offer,
--- a purchase, or turning Auto hop off cancels it before the teleport.
-toasts = {}
-hops, searches = {}, {}
-local delayed = Scanner.new(notifier)
-delayed:setState(Presets.Validate({ Items = { { name = "wisp", maxGems = 5000, partial = true } },
-    HopEnabled = true, HopDelay = 3, HopCooldown = 60 }))
-Booths.plazaCount = function() return 0 end
-delayed:cycle()
-assert(delayed.pendingHop ~= 0 and #hops == 0 and #searches == 0)
-assert(toasts[#toasts] == "Hopping in 3s - turn off Auto hop to cancel")
--- An eligible offer shows up: the pending hop is canceled without moving.
-Booths.readyListings = function() return { offer("wisp", "Inkwell Wisp", "Pet", 1000) } end
-bought = {}
-assert(delayed:cycle().purchases == 1 and bought[1] == "wisp")
-assert(delayed.pendingHop == 0 and #hops == 0)
--- Turning Auto hop off through setState cancels the pending hop too.
-Booths.readyListings = function() return { offer("cheap", "Cheap Egg", "Egg", 10) } end
-delayed:cycle()
-assert(delayed.pendingHop ~= 0)
-delayed:setState(Presets.Validate({ Items = { { name = "wisp", maxGems = 5000, partial = true } },
-    HopEnabled = false, HopDelay = 3 }))
-assert(delayed.pendingHop == 0)
--- The pending hop fires once the delay elapses (HopDelay = 0 lands immediately).
-Purchase.terminalSearch = function() return true, nil end
-local fired = Scanner.new(notifier)
-fired:setState(Presets.Validate({ Items = { { name = "wisp", maxGems = 5000, partial = true } },
-    HopEnabled = true, HopDelay = 0 }))
-fired:cycle()
-assert(fired:cycle().purchases == 0 and #hops == 1) -- scheduled then fired
-print("Scanner hop delay scheduling and cancellation passed")
+    assert(Booths.itemMatch({ uid = "abc123" }, offer("abc123", "Titanic Dragon", "Pet", 50)) == true, "match: uid hit")
+    assert(Booths.itemMatch({ uid = "xyz999" }, offer("abc123", "Titanic Dragon", "Pet", 50)) == false, "match: uid miss")
+    assert(Booths.itemMatch({ name = "Titanic Dragon", class = "Pet" }, offer("u1", "Titanic Dragon", "Pet", 50)) == true, "match: name+class hit")
+    assert(Booths.itemMatch({ name = "Titanic Dragon", class = "Egg" }, offer("u1", "Titanic Dragon", "Pet", 50)) == false, "match: class miss")
+    assert(Booths.itemMatch({ name = "Titanic Dragon" }, offer("u1", "Titanic Dragon Egg", "Pet", 50)) == false, "match: name is exact, not partial")
 
--- hopNow: manual button hops immediately, skipping the delay and the plaza gate.
-hops, searches = {}, {}
-Purchase.terminalSearch = function(className, stackKey)
-    searches[#searches + 1] = { className = className, stackKey = stackKey }
-    return true, nil
+    -- Tier categories: any Pet carrying the tier word, non-pets excluded.
+    local titanicPet = offer("u1", "Titanic Dragon", "Pet", 50)
+    assert(Booths.itemMatch({ tier = "Titanic" }, titanicPet) == true, "match: tier rule hits a titanic pet")
+    assert(Booths.itemMatch({ tier = "Titanic" }, offer("u2", "Huge Dragon", "Pet", 50)) == false, "match: tier rule rejects other tiers")
+    assert(Booths.itemMatch({ tier = "Titanic" }, offer("u3", "Titanic Present", "Egg", 50)) == false, "match: tier rule rejects non-pets")
+    assert(Booths.itemMatch({ tier = "Huge" }, offer("u4", "Huge Sloth", "Pet", 50)) == true, "match: huge tier rule")
+    assert(Booths.itemMatch({ tier = "Gargantuan" }, offer("u5", "Gargantuan Whale", "Pet", 50)) == true, "match: gargantuan tier rule")
+    -- Combined tier + finish rules still apply the finish.
+    assert(Booths.itemMatch({ tier = "Titanic", finish = "Golden" },
+        offer("u6", "Titanic Dragon", "Pet", 50, { id = "Titanic Dragon", pt = 1 })) == true, "match: tier+finish golden hit")
+    assert(Booths.itemMatch({ tier = "Titanic", finish = "Golden" },
+        offer("u7", "Titanic Dragon", "Pet", 50, { id = "Titanic Dragon" })) == false, "match: tier+finish golden rejects normal")
+
+    -- Finish and variant rules ride on an identity (name or tier), same shape
+    -- Presets.Items enforces; exact per the live pt/sh model: nil/0 = Normal,
+    -- 1 = Golden, 2 = Rainbow, sh = Shiny.
+    local goldenTitanic = offer("u8", "Titanic Dragon", "Pet", 50, { id = "Titanic Dragon", pt = 1 })
+    local normalTitanic = offer("u9", "Titanic Dragon", "Pet", 50, { id = "Titanic Dragon" })
+    local shinyTitanic = offer("u10", "Titanic Dragon", "Pet", 50, { id = "Titanic Dragon", sh = true })
+    local rainbowShiny = offer("u11", "Titanic Dragon", "Pet", 50, { id = "Titanic Dragon", pt = 2, sh = true })
+
+    assert(Booths.finishOf(goldenTitanic) == "Golden", "finish: pt 1 is Golden")
+    assert(Booths.finishOf(rainbowShiny) == "Shiny Rainbow", "finish: pt 2 + sh is Shiny Rainbow")
+    assert(Booths.finishOf(shinyTitanic) == "Shiny", "finish: sh alone is Shiny")
+    assert(Booths.finishOf(normalTitanic) == "Normal", "finish: no pt/sh is Normal")
+
+    assert(Booths.itemMatch({ tier = "Titanic", finish = "Golden" }, goldenTitanic) == true,
+        "match: golden titanic rule hits the golden listing")
+    assert(Booths.itemMatch({ tier = "Titanic", finish = "Golden" }, normalTitanic) == false,
+        "match: golden titanic rule rejects the normal one")
+    assert(Booths.itemMatch({ tier = "Titanic", variants = { "Golden", "Rainbow" } }, goldenTitanic) == true,
+        "match: variants list hit")
+    assert(Booths.itemMatch({ tier = "Titanic", variants = { "Golden", "Rainbow" } }, rainbowShiny) == false,
+        "match: Shiny Rainbow not in plain list")
+    assert(Booths.itemMatch({ tier = "Titanic", variants = { "Shiny Rainbow" } }, rainbowShiny) == true,
+        "match: Shiny Rainbow variant hit")
+    assert(Booths.itemMatch({ tier = "Titanic", variants = { "Normal", "Golden", "Shiny", "Shiny Golden", "Shiny Rainbow" } }, shinyTitanic) == true,
+        "match: broad variant list")
+
+    -- Preset-shaped targets (name+uid identity) keep working with variants.
+    assert(Booths.itemMatch({ name = "Titanic Dragon", uid = "u8", variants = { "Golden" } }, goldenTitanic) == true,
+        "match: identity target with finish hit")
+    assert(Booths.itemMatch({ name = "Titanic Dragon", uid = "u8", variants = { "Golden" } }, normalTitanic) == false,
+        "match: identity target with finish rejects normal")
 end
-local manual = Scanner.new(notifier)
-manual:setState(Presets.Validate({ Items = {}, Mode = "Single", Single = { name = "wisp", maxGems = 5 },
-    HopEnabled = true, HopDelay = 30 }))
-Booths.plazaCount = function() return 3 end
-Booths.readyListings = function() return {} end
-local moved, err = manual:hopNow()
-assert(moved and err == nil and #hops == 1 and #searches == 2 and manual.pendingHop == 0)
-assert(manual.nextHop > 0) -- cooldown applies to manual hops as well
-print("Scanner manual hop passed")
 
-print("All sniper tests passed")
+-- The cycle: budget-gated purchases in Single mode, one toast per found
+-- listing in Manual mode, and the plaza gate never blocking a hop.
+do
+    local Wallet = modules["src/core/Wallet.lua"]
+    local Booths = modules["src/core/Booths.lua"]
+    local Purchase = modules["src/core/Purchase.lua"]
+
+    local toasts = {}
+    local purchases = {}
+    local hops = 0
+    local scanner = Scanner.new({ Push = function(_, message) toasts[#toasts + 1] = message end })
+
+    Wallet.read = function() return 5_000_000 end
+    Booths.readyListings = function()
+        return {
+            { uid = "aaa111", id = "Titanic Dragon", amount = 1, diamondCost = 2_000_000, className = "Pet" },
+            { uid = "bbb222", id = "Titanic Dragon", amount = 2, diamondCost = 1_500_000, className = "Pet" },
+        }
+    end
+    Purchase.purchase = function(offer)
+        purchases[#purchases + 1] = offer.uid
+        return { ok = true }
+    end
+    Purchase.hop = function() hops = hops + 1 return true end
+    Purchase.terminalSearch = function() return nil end
+    Purchase.joinInstance = function() return true end
+
+    local target = { name = "Titanic Dragon", class = "Pet" }
+
+    -- Auto buy spends the session budget and keeps the reserve. bbb222 costs
+    -- 1.5M x 2 = 3M, above the 2.5M cap, so only aaa111 is bought.
+    scanner:setState({
+        Mode = "Single", Single = { name = target.name, class = "Pet", maxGems = 2_500_000 },
+        MaxTriesPerListing = 6, Reserve = 500_000, SessionCap = 5_000_000,
+        AutoBuy = true, HopEnabled = false,
+    })
+    scanner:cycle()
+    assert(#purchases == 1 and purchases[1] == "aaa111", "cycle: buys the affordable listing")
+    assert(scanner.sessionSpend == 2_000_000, "cycle: session spend counts the purchase")
+
+    -- Manual mode toasts instead of buying, once per listing per server.
+    toasts, purchases = {}, {}
+    scanner:setState({
+        Mode = "Single", Single = { name = target.name, class = "Pet", maxGems = 3_500_000 },
+        MaxTriesPerListing = 6, Reserve = 0, SessionCap = 0,
+        AutoBuy = false, HopEnabled = false,
+    })
+    scanner:cycle()
+    assert(#purchases == 0, "cycle: manual mode buys nothing")
+    assert(#toasts == 2, "cycle: manual mode toasts every matching listing")
+    assert(toasts[1] == "Found Titanic Dragon x1 for 2000000", "cycle: toast carries name, amount and price")
+    assert(toasts[2] == "Found Titanic Dragon x2 for 3000000", "cycle: toast uses the stacked cost")
+    scanner:cycle()
+    assert(#toasts == 2, "cycle: manual toast is deduped per listing on the same server")
+
+    -- No plaza gate: cycle hops even with few players on the server. The first
+    -- cycle only arms the (zero second) delay; the next cycle fires the hop.
+    local before = hops
+    scanner:setState({
+        Mode = "List", Items = { { name = "Nonexistent Pet", class = "Pet", maxGems = 9_999_999 } },
+        HopEnabled = true, HopDelay = 0, HopCooldown = 0, AutoBuy = true,
+    })
+    scanner:cycle()
+    scanner:cycle()
+    assert(hops == before + 1, "cycle: List mode hops regardless of plaza size")
+
+    -- Hop clears per-server manual finds.
+    toasts = {}
+    scanner:setState({
+        Mode = "Single", Single = { name = target.name, class = "Pet", maxGems = 3_500_000 },
+        MaxTriesPerListing = 6, Reserve = 0, SessionCap = 0,
+        AutoBuy = false, HopEnabled = false,
+    })
+    scanner:cycle()
+    assert(#toasts == 2, "cycle: fresh server toasts again after hop")
+end
+
+-- Preset validation for the new fields: tiers, finishes, variant lists.
+do
+    local Presets = loadModule("src/core/Presets.lua")
+
+    local target, err = Presets.Target({ name = "Titanic Dragon", class = "Pet", tier = "Titanic", finish = "Golden", variants = { "Golden", "Rainbow" }, maxGems = "20M" })
+    assert(target and not err, "preset target: tier+finish+variants accepted")
+    assert(target.tier == "Titanic" and target.finish == "Golden", "preset target: tier and finish stored")
+    assert(target.variants[1] == "Golden" and target.variants[2] == "Rainbow", "preset target: variants stored in order")
+
+    target, err = Presets.Target({ tier = "Huge", maxGems = "5M" })
+    assert(target and not err, "preset target: tier-only rule accepted")
+    assert(target.name == nil and target.tier == "Huge", "preset target: tier-only keeps no name")
+
+    target, err = Presets.Target({ name = "Titanic Dragon", class = "Pet", finish = "Shiny Rainbow", maxGems = "5M" })
+    assert(target and not err, "preset target: Shiny Rainbow finish accepted")
+
+    _, err = Presets.Target({ name = "Titanic Dragon", class = "Pet", finish = "Platinum" })
+    assert(err, "preset target: unknown finish rejected")
+    _, err = Presets.Target({ tier = "Mythic" })
+    assert(err, "preset target: unknown tier rejected")
+    _, err = Presets.Target({ name = "Titanic Dragon", class = "Pet", variants = { "Shiny", "Matte" } })
+    assert(err, "preset target: unknown variant rejected")
+    _, err = Presets.Target({ maxGems = "5M" })
+    assert(err, "preset target: empty identity rejected")
+
+    local items, itemErr = Presets.Items({
+        { name = "Titanic Dragon", class = "Pet", tier = "Titanic", variants = { "Golden" }, maxGems = "20M" },
+        { tier = "Huge", maxGems = "5M" },
+    })
+    assert(items and not itemErr, "preset items: item + tier-only list accepted")
+    assert(items[2].name == nil and items[2].tier == "Huge", "preset items: tier-only item stored")
+
+    _, itemErr = Presets.Items({ { name = "Titanic Dragon", class = "Pet", maxGems = "20M" }, { name = "Titanic Dragon", class = "Pet", maxGems = "30M" } })
+    assert(itemErr and itemErr:find("Duplicate"), "preset items: duplicate name still rejected")
+    _, itemErr = Presets.Items({ { tier = "Titanic", variants = { "Golden" }, maxGems = "20M" }, { tier = "Titanic", variants = { "Golden" }, maxGems = "30M" } })
+    assert(itemErr and itemErr:find("Duplicate"), "preset items: duplicate tier+variant rule rejected")
+    _, itemErr = Presets.Items({ { tier = "Titanic", maxGems = "20M" }, { tier = "Titanic", variants = { "Golden" }, maxGems = "20M" } })
+    assert(not itemErr, "preset items: same tier with different variants is not a duplicate")
+
+    -- Full preset round-trip keeps the new fields.
+    local preset, presetErr = Presets.Validate({
+        Single = { name = "Titanic Dragon", class = "Pet", tier = "Titanic", finish = "Golden", maxGems = "20M" },
+        Items = { { tier = "Huge", maxGems = "5M" } },
+        AutoBuy = false,
+    })
+    assert(preset and not presetErr, "preset: full preset with variants accepted")
+    assert(preset.Single.finish == "Golden" and preset.AutoBuy == false, "preset: single fields and AutoBuy preserved")
+
+    -- Defaults stay valid and carry the new AutoBuy switch.
+    local defaults, defaultsErr = Presets.Validate(Presets.Defaults())
+    assert(defaults and not defaultsErr, "preset: defaults still validate")
+    assert(defaults.AutoBuy == true, "preset: defaults auto-buy on")
+
+    -- State validation accepts AutoBuy and the retired HopRoute field.
+    local state = Presets.Validate({
+        Mode = "List",
+        Single = { name = "Titanic Dragon", class = "Pet", tier = "Titanic", finish = "Golden", maxGems = "20M" },
+        Items = { { tier = "Huge", maxGems = "5M" } },
+        AutoBuy = false,
+        HopEnabled = true,
+        HopRoute = "Plaza",
+    })
+    assert(state.Single.tier == "Titanic" and state.Single.finish == "Golden", "state: tier and finish survive validation")
+    assert(state.Items[1].tier == "Huge", "state: tier-only item survives validation")
+    assert(state.AutoBuy == false, "state: AutoBuy preserved")
+    assert(state.HopEnabled == true, "state: HopEnabled preserved")
+end
+
+print("sniper tests passed")

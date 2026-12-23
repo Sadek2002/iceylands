@@ -145,9 +145,10 @@ assert(not Presets.Validate({ Items = {}, ToastDuration = 21 }))
 assert(not Presets.Validate({ Items = {}, ToastDuration = 2.5 }))
 assert(Presets.Validate({ Items = {}, ToastSounds = true }).ToastSounds)
 assert(not Presets.Validate({ Items = {}, ToastSounds = 1 }))
--- Hop route and delay: Terminal (default) and Plaza pass, anything else fails.
+-- Hop route is retired (the mode derives it), but old presets still validate:
+-- Terminal and Plaza pass through, anything else fails; no default is written.
 assert(Presets.Validate({ Items = {}, HopRoute = "Terminal" }).HopRoute == "Terminal")
-assert(Presets.Validate({ Items = {} }).HopRoute == "Terminal") -- default
+assert(Presets.Validate({ Items = {} }).HopRoute == nil)
 assert(Presets.Validate({ Items = {}, HopRoute = "Plaza" }).HopRoute == "Plaza")
 assert(not Presets.Validate({ Items = {}, HopRoute = "Random" }))
 assert(not Presets.Validate({ Items = {}, HopRoute = 1 }))

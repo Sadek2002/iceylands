@@ -146,7 +146,6 @@ function Notifications:Push(message, tone)
     end
     local dismiss = self:_show(toast, duration)
     local close = Layout.Action(toast, "×", 32, 6, dismiss)
-    close.Position = UDim2.new(1, -6, 0, 10)
     close.BackgroundTransparency = 1
     close.TextColor3 = colors.Muted
     close.TextSize = 21

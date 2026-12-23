@@ -90,6 +90,7 @@ local services = {
                         Pet = {
                             Directory = {
                                 ["Gourd Piggy"] = { name = "Gourd Piggy", thumbnail = "rbxassetid://100" },
+                                ["Robot"] = { name = "Robot", thumbnail = "rbxassetid://50" },
                             },
                         },
                         Egg = {
@@ -261,12 +262,15 @@ click("Edit", label("Exclusive Egg 75").Parent)
 fill("Max gems", "175M")
 click("Apply changes")
 assert(app.State.Items[1].maxGems == 175000000)
+-- The editor picks items only from the catalog search: type a term, click the
+-- result, and its id/class become the fixed identity.
 click("+ New item")
-fill("Item name", "Example")
+typeText(find("TextBox", nil, label("Catalog search").Parent), "gourd")
+label("Gourd Piggy").Parent.Activated.fire()
 fill("Max gems", "1.5K")
 click("Add item")
-assert(app.State.Items[3].maxGems == 1500)
-click("Edit", label("Example").Parent)
+assert(app.State.Items[3].maxGems == 1500 and app.State.Items[3].name == "Gourd Piggy")
+click("Edit", label("Gourd Piggy").Parent)
 click("Remove item")
 assert(#app.State.Items == 3)
 click("Confirm removal")
@@ -307,13 +311,16 @@ find("TextLabel", "Target: Robot • max 20.3M")
 click("Clear")
 assert(not app.State.Single)
 click("Item List")
--- Hop route selector updates the state and description.
-click("Regular hop (plaza)")
-assert(app.State.HopRoute == "Plaza")
-find("TextLabel", "Random plaza hop • joins any Trading Plaza server")
-click("Item hop (terminal)")
-assert(app.State.HopRoute == "Terminal")
-find("TextLabel", "Item hop • terminal search for the target, random plaza as fallback")
+-- The hop route follows the mode; there is no separate selector any more.
+find("TextLabel", "Random plaza hop • joins any Trading Plaza server (Item List mode)")
+click("Single Item")
+find("TextLabel", "Item hop • terminal search for the target, random plaza as fallback (Single Item mode)")
+click("Item List")
+-- Buy mode toggle switches between automatic purchases and found-only toasts.
+click("Manual")
+assert(app.State.AutoBuy == false)
+click("Auto buy")
+assert(app.State.AutoBuy)
 click("Pro")
 assert(app.State.PlaceId == "15588442388")
 click("", label("Auto hop").Parent)
@@ -358,11 +365,13 @@ app.State.Items = {}
 click("Items")
 assert(label("Add your first item or browse the catalog.").Parent.Visible)
 click("+ New item")
-fill("Item name", "Robot")
+-- The search is the only picker: type a term, click the result row.
+typeText(find("TextBox", nil, label("Catalog search").Parent), "robot")
+label("Robot").Parent.Activated.fire()
 fill("Max gems", "20M")
-click("", label("Partial name").Parent)
 click("Add item")
 assert(#notifications.Visible == 0)
+assert(app.State.Items[1].name == "Robot" and app.State.Items[1].class == "Pet")
 click("Edit", label("Robot").Parent)
 fill("Max gems", "20.3M")
 click("Apply changes")
@@ -371,19 +380,25 @@ local robotRow = label("Robot").Parent
 find("TextLabel", "20.3M", robotRow)
 assert(find("TextLabel", "—", robotRow))
 assert(#notifications.Visible == 0)
+-- A tier rule needs no search pick: the tier alone is a valid identity.
+click("+ New item")
+click("Titanic")
+fill("Max gems", "5M")
+click("Add item")
+assert(app.State.Items[2].tier == "Titanic" and app.State.Items[2].name == nil)
+assert(label("All Titanic Pets"))
 -- The editor's catalog picker searches the game's live directories.
 click("+ New item")
-assert(label("Pick an item from the search above."))
+assert(label("Search above and click a result to pick an item."))
 local liveSearch = find("TextBox", nil, label("Catalog search").Parent)
 typeText(liveSearch, "gourd")
 label("Gourd Piggy")
 typeText(liveSearch, "test")
 local hitRow = label("Luminous Test Egg  •  Test Egg Alpha").Parent
 hitRow.Activated.fire()
--- Selecting adopts the directory id and class and previews the display name.
-assert(find("TextBox", "Test Egg Alpha"))
-assert(find("TextBox", "Egg"))
+-- Selecting adopts the directory id and class; identity is read-only.
 assert(label("Luminous Test Egg"))
+assert(label("id Test Egg Alpha  •  Egg"))
 fill("Max gems", "160M")
 click("Add item")
 local alphaRow = label("Luminous Test Egg").Parent

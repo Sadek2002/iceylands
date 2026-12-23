@@ -36,17 +36,21 @@ function Window.new(root, services)
     local title = Layout.Text(header, Constants.Name, 18, colors.Text, true)
     title.Position = UDim2.fromOffset(50, 0)
     title.Size = UDim2.new(0, 101, 1, 0)
-    local badge = Layout.Text(header, "beta", 10, colors.AccentSoft, true)
-    badge.Position = UDim2.fromOffset(151, 18)
-    badge.Size = UDim2.fromOffset(70, 22)
+    local badge = Layout.Text(header, Constants.Version, 11, colors.AccentSoft, true)
+    badge.Name = "VersionBadge"
+    badge.Position = UDim2.fromOffset(146, 18)
+    badge.Size = UDim2.fromOffset(48, 22)
     badge.BackgroundTransparency = 0
     badge.BackgroundColor3 = colors.PanelLight
     badge.TextXAlignment = Enum.TextXAlignment.Center
     Layout.Round(badge, 6)
+    local badgeStroke = Instance.new("UIStroke", badge)
+    badgeStroke.Color = colors.Stroke
+    badgeStroke.Transparency = 0.55
 
     self.Profile = Layout.Text(header, "", 12, colors.Muted)
-    self.Profile.Position = UDim2.fromOffset(230, 0)
-    self.Profile.Size = UDim2.new(1, -412, 1, 0)
+    self.Profile.Position = UDim2.fromOffset(204, 0)
+    self.Profile.Size = UDim2.new(1, -386, 1, 0)
     self.Profile.TextXAlignment = Enum.TextXAlignment.Right
     self.Save = Layout.Action(header, "Save preset", 102, 67, function()
         local ok, message = services.Config:Save(services.Config.Active, services.State)
@@ -179,7 +183,7 @@ function Window:SelectTab(name)
     local switching = self.Selected and self.Selected ~= name
     self.Selected = name
     self.Save.Visible = name ~= "Presets" and not (name == "Items" and self.Services.ItemDraft)
-    self.Profile.Size = UDim2.new(1, self.Save.Visible and -412 or -304, 1, 0)
+    self.Profile.Size = UDim2.new(1, self.Save.Visible and -386 or -278, 1, 0)
     for tabName, item in pairs(self.Tabs) do
         item.Line.Visible = tabName == name
         item.Button.TextColor3 = tabName == name and colors.Accent or colors.Muted
