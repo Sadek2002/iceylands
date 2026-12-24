@@ -165,6 +165,12 @@ to see more than three. The alert follows **Alert duration** and can be
 dismissed without hiding the outlines. A find means the listing matched
 your rules. A separate **Bought** notice confirms a purchase.
 
+When a match pauses Auto hop, the minimized view keeps a summary under the
+booth count. It counts matching listings, so one stack of four eggs is one
+match. The preview shows the cheapest listing, quantity and unit price.
+Tap **View all** to reopen the latest matches after the alert expires.
+The summary clears when the last match disappears.
+
 Manual leaves matching listings for you. Auto buy uses the existing purchase,
 budget and retry checks. Both modes stay while a listing meets the active
 filter and price cap, even if the remaining budget prevents a purchase.

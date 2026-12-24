@@ -78,7 +78,14 @@ function Window.new(root, services)
     Layout.FloatingSurface(status, 0.24)
     self.ScanStatus = status
     if services.Scanner then
-        services.Scanner.onMatches = MatchFeedback.new(services.Toasts)
+        self.MatchBanner, self.UpdateBanner = MatchFeedback.banner(root, function()
+            if self.MatchBanner.Visible and self.Matches then services.Toasts:Found(self.Matches) end
+        end)
+        local feedback = MatchFeedback.new(services.Toasts)
+        services.Scanner.onMatches = function(matches)
+            self:ShowMatches(matches)
+            feedback(matches)
+        end
         services.Scanner.onCoverage = function(coverage) self:ShowCoverage(coverage) end
     end
 
@@ -290,6 +297,7 @@ function Window:Destroy()
     if self.Root.Parent then
         self.Backdrop.Visible, self.Restore.Visible = false, false
         self.StopHop.Visible, self.ScanStatus.Visible = false, false
+        if self.MatchBanner then self.MatchBanner.Visible = false end
         if self.Root.DisplayOrder == self.Raised then self.Root.DisplayOrder = self.NormalOrder end
         self.Root:SetAttribute("LowDetailActive", nil)
     end
@@ -355,6 +363,19 @@ function Window:SetLowDetail(value, loading)
     end
 end
 
+function Window:ShowMatches(matches)
+    -- The scan is sorted by unit price. Keep the latest full list for View all.
+    if not self.Services.State.HopEnabled or (matches and #matches == 0) then matches = nil end
+    self.Matches = matches
+    local count = self.Matches and #self.Matches or 0
+    local summary = count > 0 and ("Hop paused  •  %d %s"):format(count, count == 1 and "match" or "matches") or nil
+    if summary then self.UpdateBanner(summary, self.Matches[1].offer) end
+    if self.MatchSummary ~= summary and not self.Destroyed then
+        self.MatchSummary = summary
+        self:_refreshHopStatus()
+    end
+end
+
 function Window:ShowCoverage(coverage)
     local text = "Waiting for booths..."
     local detail
@@ -379,9 +400,28 @@ function Window:ShowCoverage(coverage)
         or coverage and coverage.complete and colors.AccentSoft or colors.Text
     self.ScanStatus.Text, self.ScanStatus.TextColor3 = text, color
     if self.ScanLabel then
-        self.ScanLabel.Text = Targets.blockReason(self.Services.State) or (detail and text .. "  /  " .. detail or text)
+        local line = detail and text .. "  /  " .. detail or text
+        if self.MatchSummary then line = self.MatchSummary .. "  /  " .. line end
+        self.ScanLabel.Text = Targets.blockReason(self.Services.State) or line
         self.ScanLabel.TextColor3 = color
     end
+end
+
+function Window:_refreshHopStatus()
+    local top = self.Compact and 60 or 12
+    local visible = self.Services.State.HopEnabled and self.Services.Minimized == true
+    self.StopHop.Visible = visible
+    self.StopHop.Position = UDim2.new(0.5, 0, 0, top)
+    self.ScanStatus.Visible = visible
+    self.ScanStatus.Position = UDim2.new(0.5, 0, 0, top + 50)
+    self:ShowCoverage(self.Services.Scanner and self.Services.Scanner.coverage)
+    local nextY = top + (visible and 86 or 0)
+    if self.MatchBanner then
+        self.MatchBanner.Visible = visible and self.Matches ~= nil
+        self.MatchBanner.Position = UDim2.new(0.5, 0, 0, nextY)
+        if self.MatchBanner.Visible then nextY += self.MatchBanner.Size.Y.Offset + 8 end
+    end
+    self.Restore.Position = UDim2.new(0.5, 0, 0, nextY)
 end
 
 function Window:Refresh()
@@ -403,13 +443,7 @@ function Window:Refresh()
     local active = self.Services.LowDetail and not self.Suspended
     self.Backdrop.Visible = active
     self.Restore.Visible = active and self.Services.Minimized == true
-    local top = self.Compact and 60 or 12
-    self.StopHop.Visible = state.HopEnabled and self.Services.Minimized == true
-    self.StopHop.Position = UDim2.new(0.5, 0, 0, top)
-    self.ScanStatus.Visible = self.StopHop.Visible
-    self.ScanStatus.Position = UDim2.new(0.5, 0, 0, top + 50)
-    self:ShowCoverage(self.Services.Scanner and self.Services.Scanner.coverage)
-    self.Restore.Position = UDim2.new(0.5, 0, 0, top + (self.StopHop.Visible and 86 or 0))
+    self:_refreshHopStatus()
     if active and not self.Raised then
         self.NormalOrder = self.Root.DisplayOrder
         self.Raised = math.max(100, self.NormalOrder)
