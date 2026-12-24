@@ -1,0 +1,155 @@
+-- Simulated server changes with fresh module instances and shared local storage.
+local fs = require("@lune/fs")
+local luau = require("@lune/luau")
+local roblox = require("@lune/roblox")
+local serde = require("@lune/serde")
+local constants = require("../src/shared/Constants")
+local disk, transfer, now = {}, nil, 100000
+local function signal()
+    local event = {}
+    function event:Connect(fn)
+        self.fire = fn
+        return { Disconnect = function() self.fire = nil end }
+    end
+    return event
+end
+local http = {
+    JSONEncode = function(_, value) return serde.encode("json", value) end,
+    JSONDecode = function(_, value) return serde.decode("json", value) end,
+}
+local function open(job, place, user, memoryOnly)
+    local player = { UserId = user or 42, OnTeleport = signal() }
+    local teleport = {
+        TeleportInitFailed = signal(),
+        SetTeleportSetting = function(_, _, value) transfer = value end,
+        GetTeleportSetting = function() return transfer end,
+    }
+    local services = { Players = { LocalPlayer = player }, HttpService = http, TeleportService = teleport }
+    local game = { JobId = job, PlaceId = place, GameId = constants.GameId,
+        GetService = function(_, name) return assert(services[name], name) end }
+    local cache = {}
+    local function load(path)
+        if cache[path] then return cache[path] end
+        local env = {
+            _G = { IceylandsLoader = { LoadModule = load } },
+            game = game, Enum = roblox.Enum, typeof = roblox.typeof,
+            os = { time = function() return now end, clock = os.clock },
+        }
+        if not memoryOnly then
+            env.isfile = function(path) return disk[path] ~= nil end
+            env.isfolder = function() return true end
+            env.makefolder = function() error("Unexpected folder") end
+            env.readfile = function(path) return disk[path] end
+            env.writefile = function(path, text) disk[path] = text end
+        end
+        cache[path] = luau.load(fs.readFile(path), { environment = env, debugName = path })()
+        return cache[path]
+    end
+    local config = load("src/core/Config.lua").new()
+    local scanner = load("src/core/Scanner.lua").new()
+    local travel = load("src/core/TravelState.lua")
+    local app = { Config = config, State = config:Load(config.Active), Scanner = scanner,
+        Toasts = { Push = function(_, reason) error(reason) end }, Window = {},
+        player = player, teleport = teleport }
+    app.Window.Dirty, app.warning = travel.restore(app)
+    scanner:setState(app.State)
+    app.disconnect = travel.bind(app)
+    return app
+end
+
+local normal, pro = constants.PlaceIds.Normal, constants.PlaceIds.Pro
+local phases = roblox.Enum.TeleportState
+local function depart(app, place)
+    app.player.OnTeleport.fire(phases.Started, place)
+    assert(app.Scanner:cycle().blocked)
+    app.player.OnTeleport.fire(phases.InProgress, place)
+end
+local function paused(app)
+    assert(not app.State.AutoBuy and not app.State.HopEnabled)
+end
+local a = open("a", normal)
+paused(a)
+a.State.AutoBuy, a.State.HopEnabled = true, true
+assert(a.Config:Save("Watch", a.State))
+a.State.Mode = "Single"
+a.State.Single = { name = "Cat", class = "Pet", maxGems = 25000 }
+a.State.Items = { { name = "Egg", maxGems = 10000, enabled = false } }
+a.State.Reserve, a.State.SessionCap = 100000, 50000
+a.State.HopCooldown, a.State.HopDelay, a.State.HopScanInterval = 17, 4, 20
+a.Window.Dirty, a.LowDetail = true, true
+assert(a.Scanner.session:reserve(20000))
+assert(a.Scanner.session:settle(true, 150000))
+local saved = disk[constants.ConfigFile]
+depart(a, pro)
+local b = open("b", pro)
+assert(not b.warning and b.State.AutoBuy and b.State.HopEnabled)
+assert(b.Config.Active == "Watch" and b.Window.Dirty and b.LowDetail)
+assert(b.State.Mode == "Single" and b.State.Single.maxGems == 25000)
+assert(b.State.Items[1].name == "Egg" and not b.State.Items[1].enabled)
+assert(b.State.Reserve == 100000 and b.State.SessionCap == 50000)
+assert(b.State.HopCooldown == 17 and b.State.HopDelay == 4 and b.State.HopScanInterval == 20)
+assert(b.Scanner.sessionSpend == 20000 and b.Scanner.session:balance(150000) == 130000)
+assert(b.Scanner.state == b.State and disk[constants.ConfigFile] == saved)
+assert(b.Scanner.session:reserve(10000) and b.Scanner.session:settle(true, 130000))
+b.State.AutoBuy = false
+depart(b, pro)
+local c = open("c", pro)
+assert(not c.State.AutoBuy and c.State.HopEnabled and c.Scanner.sessionSpend == 30000)
+c.State.AutoBuy, c.State.HopEnabled = true, false
+depart(c, normal)
+local d = open("d", normal)
+assert(d.State.AutoBuy and not d.State.HopEnabled and d.Scanner.sessionSpend == 30000)
+paused(open("reopened", normal))
+print("Consecutive server changes, independent toggles, unsaved edits and spending passed")
+
+d.State.HopEnabled = true
+d.player.OnTeleport.fire(phases.Started, normal)
+d.player.OnTeleport.fire(phases.Failed, normal)
+assert(not d.Scanner.inTransit and transfer == "")
+d.player.OnTeleport.fire(phases.Started, normal)
+d.teleport.TeleportInitFailed.fire(d.player)
+assert(not d.Scanner.inTransit and transfer == "")
+assert(d.State.AutoBuy and d.State.HopEnabled)
+depart(d, normal)
+local valid = transfer
+for _, fixture in ipairs({ { "d", normal }, { "e", pro }, { "e", normal, 999 } }) do
+    transfer = valid
+    paused(open(table.unpack(fixture)))
+    assert(transfer == "")
+end
+transfer = valid
+now += 301
+paused(open("e", normal))
+now -= 301
+local incomplete = http:JSONDecode(valid)
+incomplete.state.SessionCap = nil
+transfer = http:JSONEncode(incomplete)
+paused(open("e", normal))
+transfer = "broken"
+paused(open("e", normal))
+transfer = valid
+d.disconnect()
+assert(transfer == "" and not d.player.OnTeleport.fire and not d.teleport.TeleportInitFailed.fire)
+print("Failed, stale, misdirected and reused transfers stayed paused")
+
+local e = open("e", normal)
+e.State.AutoBuy, e.State.HopEnabled = true, true
+depart(e, pro)
+local earlier = transfer
+assert(e.Scanner.session:reserve(5000))
+local pending = open("f", pro)
+paused(pending)
+assert(pending.Scanner.session.warning)
+assert(e.Scanner.session:settle(true, 120000))
+transfer = earlier
+local changed = open("g", pro)
+paused(changed)
+assert(changed.Scanner.sessionSpend == 35000)
+local memory = open("h", normal, 84, true)
+memory.State.AutoBuy, memory.State.HopEnabled = true, true
+assert(memory.Scanner.session:reserve(800) and memory.Scanner.session:settle(true, 1000))
+depart(memory, normal)
+local continued = open("i", normal, 84, true)
+assert(continued.State.AutoBuy and continued.State.HopEnabled)
+assert(continued.Scanner.sessionSpend == 800 and continued.Scanner.session.ceiling == 200)
+print("Pending outcomes, newer accounting and in-memory continuity passed")

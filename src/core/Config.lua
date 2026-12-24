@@ -28,7 +28,7 @@ local function encode(value)
     return text
 end
 
-local function snapshot(data)
+function Config.snapshot(data)
     local state, err = validate(data)
     if not state then return nil, err end
     local text, reason = encode(state)
@@ -164,7 +164,7 @@ function Config:Save(name, state)
     if not name then
         return false, "Invalid preset name"
     end
-    local saved, err = snapshot(state)
+    local saved, err = Config.snapshot(state)
     if not saved then return false, err end
     local profiles = table.clone(self.Profiles)
     profiles[name] = saved
@@ -216,7 +216,7 @@ function Config:Duplicate(name, copyName)
         return false, "A preset with that name already exists"
     end
     local profiles = table.clone(self.Profiles)
-    local copy, err = snapshot(self.Profiles[name])
+    local copy, err = Config.snapshot(self.Profiles[name])
     if not copy then return false, err end
     profiles[copyName] = copy
     return commit(self, profiles, self.Active, copyName)
@@ -242,7 +242,7 @@ function Config.Import(text, current)
     elseif not data.Items then
         return nil, "Expected Items or an array"
     end
-    local state, result = snapshot(data)
+    local state, result = Config.snapshot(data)
     if not state then return nil, result end
     return state
 end
@@ -251,7 +251,7 @@ function Config.Export(state)
     if type(state) ~= "table" then return nil, false, "Invalid preset" end
     local text, err
     if state.Items ~= nil then
-        local saved, result = snapshot(state)
+        local saved, result = Config.snapshot(state)
         if not saved then return nil, false, result end
         text = result
     else

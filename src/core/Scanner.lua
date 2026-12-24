@@ -40,12 +40,13 @@ function Scanner.new(notifier)
 end
 
 function Scanner:current(version)
-    return not self.stopped and self.generation == version
+    return not self.stopped and not self.inTransit and self.generation == version
 end
 
 -- Include manual actions and yielded calls in the same critical section.
 local function exclusive(self, fn)
     if self.stopped then return nil, "Stopped" end
+    if self.inTransit then return nil, "Changing servers" end
     if self.busy then return nil, "Already in progress" end
     self.busy = true
     local ok, value, reason = pcall(fn, self, self.generation)
@@ -356,6 +357,13 @@ function Scanner:start()
             task.wait(self.state and math.max(0.5, self.state.ScanInterval or 1.5) or 5)
         end
     end)
+end
+
+function Scanner:setInTransit(value)
+    if self.inTransit == value then return end
+    self.inTransit = value
+    self.generation += 1
+    self.pendingHop, self.idleSince = nil, nil
 end
 
 function Scanner:stop()

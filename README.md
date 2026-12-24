@@ -53,7 +53,7 @@ Use **Settings** in Studio or **Presets** in the regular UI to rebind the key or
 Notifications pop up in the bottom right for matches, purchases and hop events.
 They close after the configured duration or when you select **×**.
 
-New installations start with an empty list. Startup, loading a preset and
+New installations start with an empty list. Cold starts, loading a preset and
 importing JSON all pause Auto buy and Auto hop. Review the current rules and
 budget before enabling either setting. Single Item mode uses its own target.
 Item List mode uses enabled rules. Partial rules never authorize a purchase.
@@ -62,6 +62,18 @@ Only one scan or manual action can run at a time. The scan interval has a
 0.5-second minimum. Idle time must pass before the hop countdown starts.
 Turning off Auto hop cancels the countdown. Destination selection is automatic.
 Older presets keep their place ID for compatibility.
+
+### Server changes
+
+A hop between supported servers keeps Auto buy and Auto hop exactly as
+you set them. It carries the active preset name, applied edits, watchlist,
+Single Item target, limits and session total. Unapplied editor drafts and
+server-specific listing counters stay behind. Saved presets are unchanged.
+
+The destination consumes a local transfer once, for the same account and
+a different server, within five minutes. A failed transfer, conflicting
+spending history or unresolved charge prevents automatic resumption.
+A fresh launch still starts paused.
 
 ### Spending history
 
@@ -129,3 +141,5 @@ suites require a running game.
 
 Run `lune run tests/safety.luau` for budget, cancellation and recovery checks.
 Run `lune run tests/catalog.luau` for catalog availability and result parity.
+
+Run `lune run tests/travel.luau` for simulated server changes and interrupted transfers.

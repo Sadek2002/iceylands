@@ -1,0 +1,110 @@
+-- Local preferences travel once with a server change. Saved profiles stay untouched.
+local Runtime = _G.IceylandsLoader
+local Config = Runtime.LoadModule("src/core/Config.lua")
+local Constants = Runtime.LoadModule("src/shared/Constants.lua")
+local Presets = Runtime.LoadModule("src/core/Presets.lua")
+local Wallet = Runtime.LoadModule("src/core/Wallet.lua")
+local Http = game:GetService("HttpService")
+local Teleport = game:GetService("TeleportService")
+local player = game:GetService("Players").LocalPlayer
+local TravelState = {}
+
+local KEY = "Iceylands.Session.v1"
+local MAX_AGE = 300
+local PAUSED = "Could not verify the previous session. Automatic actions are paused."
+
+local function clear()
+    Teleport:SetTeleportSetting(KEY, "")
+end
+
+local function save(services, destination)
+    local scanner = services.Scanner
+    local session = scanner.session
+    if scanner.stopped or services.Config.Warning or session:blocked(services.State.SessionCap) then
+        clear()
+        return
+    end
+    local state = assert(Config.snapshot(services.State))
+    local data = {
+        source = game.JobId, destination = destination, user = player.UserId, time = os.time(),
+        active = services.Config.Active, state = state, dirty = services.Window.Dirty == true,
+        lowDetail = services.LowDetail == true, spent = session.spent, ceiling = session.ceiling,
+        files = session.files, revision = session.revision,
+    }
+    Teleport:SetTeleportSetting(KEY, Http:JSONEncode(data))
+end
+
+local function take(services)
+    local text = Teleport:GetTeleportSetting(KEY)
+    if text == nil or text == "" then return false end
+    clear()
+    local data = Http:JSONDecode(text)
+    assert(type(data.source) == "string" and data.source ~= "" and data.source ~= game.JobId)
+    assert(data.user == player.UserId and data.destination == game.PlaceId and game.GameId == Constants.GameId)
+    local age = os.time() - data.time
+    assert(age >= 0 and age <= MAX_AGE)
+    local config, session = services.Config, services.Scanner.session
+    local active = Presets.Name(data.active)
+    assert(not config.Warning and active and active == data.active)
+    assert(type(data.state) == "table" and data.state.Items ~= nil)
+    -- A partial copy must never silently inherit zero spending limits.
+    for key in pairs(Presets.Defaults()) do
+        assert(data.state[key] ~= nil)
+    end
+    local state = assert(Config.snapshot(data.state))
+    assert(not session:blocked(state.SessionCap) and session.files == data.files)
+    if session.files then
+        -- Never replace a newer charge, an unresolved outcome or a changed ledger.
+        assert(session.revision == data.revision and session.spent == data.spent and session.ceiling == data.ceiling)
+    else
+        assert(Wallet.valid(data.spent) and (data.ceiling == nil or Wallet.valid(data.ceiling)))
+        session.spent, session.ceiling = data.spent, data.ceiling
+    end
+    services.Scanner.sessionSpend = session.spent
+    services.State, services.LowDetail = state, data.lowDetail == true
+    if not config.Profiles[active] then
+        config.Profiles[active] = Presets.Validate(state)
+    end
+    config.Active = active
+    return data.dirty == true
+end
+
+function TravelState.restore(services)
+    services.State.AutoBuy, services.State.HopEnabled = false, false
+    local ok, dirty = pcall(take, services)
+    if not ok then return false, PAUSED end
+    return dirty
+end
+
+function TravelState.bind(services)
+    local scanner = services.Scanner
+    local function cancel()
+        scanner:setInTransit(false)
+        pcall(clear)
+    end
+    local changed = player.OnTeleport:Connect(function(phase, destination)
+        if phase == Enum.TeleportState.Failed then
+            cancel()
+        elseif phase == Enum.TeleportState.Started or phase == Enum.TeleportState.InProgress then
+            if destination ~= Constants.PlaceIds.Normal and destination ~= Constants.PlaceIds.Pro then
+                cancel()
+                return
+            end
+            scanner:setInTransit(true)
+            if not pcall(save, services, destination) then
+                pcall(clear)
+                services.Toasts:Push(PAUSED)
+            end
+        end
+    end)
+    local failed = Teleport.TeleportInitFailed:Connect(function(who)
+        if who == player then cancel() end
+    end)
+    return function()
+        changed:Disconnect()
+        failed:Disconnect()
+        cancel()
+    end
+end
+
+return TravelState
