@@ -222,7 +222,7 @@ function Config:Duplicate(name, copyName)
     return commit(self, profiles, self.Active, copyName)
 end
 
-function Config.Import(text, current)
+local function decodeTransfer(text)
     if type(text) ~= "string" then return nil, "Invalid JSON" end
     if #text > MAX_BYTES then
         return nil, "JSON exceeds 64 KB"
@@ -231,6 +231,12 @@ function Config.Import(text, current)
     if not ok or type(data) ~= "table" then
         return nil, "Invalid JSON"
     end
+    return data
+end
+
+function Config.Import(text, current)
+    local data, problem = decodeTransfer(text)
+    if not data then return nil, problem end
     if text:match("^%s*%[") then
         local copy = table.clone(current)
         copy.Items = data
@@ -245,6 +251,42 @@ function Config.Import(text, current)
     local state, result = Config.snapshot(data)
     if not state then return nil, result end
     return state
+end
+
+function Config.ExportPreset(name, state)
+    local clean = Presets.Name(name)
+    if not clean then return nil, "Invalid preset name" end
+    local settings, err = validate(state)
+    if not settings then return nil, err end
+    local items = settings.Items
+    settings.Items = nil
+    return encode({ Name = clean, Items = items, Settings = settings })
+end
+
+function Config:PreviewPreset(text, current)
+    local data, problem = decodeTransfer(text)
+    if not data then return nil, problem end
+    local name, state, err
+    if data.Name == nil and data.Settings == nil then
+        -- Existing flat presets and watchlist files still open in the same dialog.
+        name = self.Active
+        state, err = Config.Import(text, current)
+    else
+        name = Presets.Name(data.Name)
+        if not name or type(data.Settings) ~= "table" or data.Settings.Items ~= nil
+            or type(data.Items) ~= "table" then
+            return nil, "Expected Name, Items and Settings"
+        end
+        for key in pairs(data) do
+            if key ~= "Name" and key ~= "Items" and key ~= "Settings" then
+                return nil, "Unexpected preset field"
+            end
+        end
+        data.Settings.Items = data.Items
+        state, err = Config.snapshot(data.Settings)
+    end
+    if not state then return nil, err end
+    return { name = Presets.ImportName(name, self.Profiles), state = state }
 end
 
 function Config.Export(state)

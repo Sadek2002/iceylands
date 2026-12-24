@@ -2,8 +2,7 @@
 
 Iceylands is a modular Roblox booth sniper for Iceylands (the PS99-style UGC
 booth game). It scans Trading Plaza booths against your watchlist, buys matching
-listings with diamonds and hops servers to find them. A 12-item sample catalog
-stays available offline for testing. The UI is scoped to the Iceylands universe
+listings with diamonds and hops servers to find them. The UI is scoped to the Iceylands universe
 and its Normal and Pro places; other games are ignored.
 
 ## Studio preview
@@ -25,30 +24,31 @@ snowflake. Drag the circle with a mouse or finger and tap it to restore the
 window. The window and icon remember their separate positions during the session.
 The icon is drawn locally. The small white snow trail only appears during a drag.
 Reduced motion disables the trail and skips the window and tab transitions.
-Use **Settings** in Studio or **Presets** in the regular UI to rebind the key or remove the UI.
+Use **Settings** for low detail mode, alerts, the toggle key and UI removal.
 
 ## Items
 
-- Search by name, class or UID. Use **New item** to create a rule or open
-  **Catalog** to start with one of 12 sample items. The list supports 100 rules.
-- The new-item editor has a **Catalog search** box that queries the game's live
-  item directories (pets, eggs, currency). Click a result to adopt its id, class
-  and icon; the editor previews the display name and image. List rows show the
-  directory icon when the game provides one.
-- Each rule has its own gem cap. Enter whole gems or a shorthand like `20.3M`.
-  The **RAP** column shows the game's pushed RAP value for the listing; it stays
-  `—` until the game sends one. Catalog rows show the sample gems price instead.
+- Use **+ Add item** to search the catalog by display name or ID. Pick a result
+  to fill in its class and identity. In Studio, enter the name and class manually.
+- Choose **All Huges**, **All Titanics** or **All Gargantuan** for an entire
+  pet tier. Select Normal, Gold or Rainbow and toggle Shiny independently.
+  **Multiple** groups finishes under one price. **Add another finish** starts a
+  separate rule for the next unused finish with blank price and RAP.
+- Enter whole gems or shorthand like `20.3M`. RAP is an optional reference
+  price you enter. **Review** shows rules with missing RAP or a cap above RAP.
+- Search up to 100 saved rules by name, class or UID. Select a column heading
+  to sort by name, price or enabled status. Use the switch to pause a rule.
 - Watchlist names usually hold the directory id, so matching accepts the id or
   the resolved display name. Partial rules are for manual alerts only.
 - Catalog searches use a sorted, case-insensitive index. Entries with the
   same ID in different classes remain separate. A missing directory can
   become available later without a restart.
-- **Edit** opens a draft. You can switch tabs without losing the draft.
+- Select a row to edit it. Wide windows open a side panel. You can switch tabs without losing the draft.
   Apply or cancel your changes, or confirm removal to delete an item.
 - **Save preset** in the header saves the current list and settings to the active
   preset. Unapplied drafts are excluded.
 
-## Sniping settings
+## Sniping
 
 Notifications pop up in the bottom right for matches, purchases and hop events.
 They close after the configured duration or when you select **×**.
@@ -75,9 +75,11 @@ a different server, within five minutes. A failed transfer, conflicting
 spending history or unresolved charge prevents automatic resumption.
 A fresh launch still starts paused.
 
-### Spending history
+## Budget
 
-The reserve limits the remaining balance. The session cap limits total spending.
+**Stop at** sets the minimum remaining balance. **Session limit** caps spending
+across the session. Choose **No limit** to remove the cap. Select **Apply** to
+commit both values.
 Budget denials do not count as attempts. Switching presets does not clear
 confirmed spending. Only an explicit positive confirmation counts as success.
 
@@ -95,8 +97,12 @@ If another window changed the file, reload before continuing.
 ## Presets
 
 Enter a name to save a separate preset. Saving an existing name
-replaces that preset. Load restores a snapshot. Export shows JSON in the text
-field and copies it when clipboard support is available.
+replaces that preset. **Load** restores a snapshot. **Export preset** produces
+one JSON object with `Name`, `Items` and `Settings`. Use **Copy JSON** if clipboard
+access is available. To import, paste the JSON, select **Preview** and check
+the name, item count and session limit before confirming. Import saves a new
+preset and pauses automatic actions. Duplicate names get a suffix such as
+`(2)`. Save any unsaved changes before importing.
 
 Studio uses session storage. Export JSON to keep settings across sessions.
 With local file support, the last saved preset loads from
@@ -121,8 +127,7 @@ Import accepts an exported preset, a filter export with `Filters` containing
 
 An array replaces the item list and pauses automatic actions. Names are case-insensitive, exact by
 default, or substring matches with `"partial": true`. A UID takes priority over
-a name and is stored without hyphens. UID rows have no sample price comparison.
-Import edits the working copy. Save to update a named preset.
+a name and is stored without hyphens.
 
 Each exported preset or item array must fit within 65,536 bytes. Each named
 item or pet tier can have separate rows for different finish sets. Order and

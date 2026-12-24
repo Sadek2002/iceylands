@@ -180,6 +180,17 @@ function LiveCatalog.icon(id, class)
     return entry and entry.icon
 end
 
+function LiveCatalog.suggestions(limit)
+    local hits = {}
+    local snapshot = current()
+    if snapshot then
+        for i = 1, math.min(limit, #snapshot.ordered) do
+            hits[i] = table.clone(snapshot.ordered[i])
+        end
+    end
+    return hits
+end
+
 function LiveCatalog.search(query, limit)
     query = (query or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
     local hits = {}

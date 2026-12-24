@@ -66,5 +66,10 @@ for _, q in ipairs({ "item", "a", "pet 9999", "egg", "unmatched", "000", "late" 
         end
     end
 end
+local suggestions = catalog.suggestions(6)
+assert(#suggestions == 6)
+local original = suggestions[1].id
+suggestions[1].id = "Changed"
+assert(catalog.suggestions(1)[1].id == original)
 assert(#catalog.search("   ") == 0 and before == calls)
 print("Delayed directories, collisions, refresh rollback and sorted search parity passed")

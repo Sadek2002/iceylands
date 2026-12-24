@@ -8,15 +8,7 @@ local Sniping = {}
 
 local colors = Theme.Colors
 
--- Only abbreviate prices when the shortened amount is exact.
-local function gems(amount)
-    for _, unit in ipairs({ { 1e9, "B" }, { 1e6, "M" }, { 1e3, "K" } }) do
-        if amount >= unit[1] and amount % (unit[1] / 100) == 0 then
-            return tostring(amount / unit[1]) .. unit[2]
-        end
-    end
-    return string.format("%.0f", amount)
-end
+local gems = Layout.Amount
 
 local function offerLabel(offer)
     local name = offer.name or offer.id or "Unknown item"
@@ -31,24 +23,26 @@ function Sniping.Mount(page, services)
     local function change(key, value)
         if state[key] ~= value then
             state[key] = value
-            if services.Scanner then services.Scanner:setState(state) end
-            services.Window:SetDirty(true)
+            services.Window:RulesChanged()
         end
     end
-    local function slider(row, side, key, title, description, format)
+    local function slider(row, side, key, title, description)
         local range = Presets.Limits[key]
         local card = Components.Slider(row, title, description, range[1], range[2], state[key], function(value)
             change(key, value)
-        end, range[3], format)
-        card.Size = UDim2.new(0.5, -5, 1, 0)
-        card.Position = UDim2.new(side * 0.5, side * 5, 0, 0)
-    end
-    local function formatLimit(value)
-        return value <= 0 and "Off" or gems(value)
+        end, range[3])
+        if services.Window.Compact or key == "HopDelay" then
+            if side == 1 then row.Size = UDim2.new(1, 0, 0, 160) end
+            card.Position = UDim2.fromOffset(0, side * 84)
+        else
+            card.Size = UDim2.new(0.5, -5, 1, 0)
+            card.Position = UDim2.new(side * 0.5, side * 5, 0, 0)
+        end
     end
 
     local heading = Layout.Row(list, 36)
-    local title = Layout.Text(heading, "Listing preferences", 13, colors.AccentSoft, true)
+    local title = Layout.Text(heading, "Listing preferences", 20, colors.Text, true)
+    title.Visible = not services.Window.Compact
     title.Size = UDim2.new(1, -280, 1, 0)
     Layout.Action(heading, "Scan now", 126, 0, function()
         local scanner = services.Scanner
@@ -191,64 +185,6 @@ function Sniping.Mount(page, services)
     end
     updateModeVisibility()
 
-    -- Budget: reserve and session cap are separate limits.
-    Layout.Section(list, "Budget")
-    local budget = Layout.Row(list, 76)
-    slider(budget, 0, "Reserve", "Minimum reserve", "Diamonds never spent (0 = off).", formatLimit)
-    slider(budget, 1, "SessionCap", "Session cap", "Max session spend (0 = off).", formatLimit)
-    local balance = Layout.Text(list, "", 12, colors.Muted)
-    balance.Size = UDim2.new(1, 0, 0, 20)
-    local scanner = services.Scanner
-    local status = scanner and Layout.Text(Layout.Row(list, 24), "", 12, colors.Warning)
-    local function refreshBalance()
-        if status then
-            status.Text = scanner.session:blocked(state.SessionCap) or ""
-            status.Parent.Visible = status.Text ~= ""
-        end
-        local Wallet = Runtime.LoadModule("src/core/Wallet.lua")
-        local value = Wallet.read()
-        local sessionSpend = services.Scanner and services.Scanner.sessionSpend or 0
-        if value then
-            balance.Text = ("Balance: %s • session spend: %s"):format(gems(value), gems(sessionSpend))
-        else
-            balance.Text = "Balance: unavailable"
-        end
-    end
-    refreshBalance()
-    if scanner then
-        local reset = Layout.Row(list, 38)
-        local hint = Layout.Text(reset, "Check your balance before clearing the session total.", 12, colors.Muted)
-        hint.Size = UDim2.new(1, -148, 1, 0)
-        local confirmUntil, button = 0, nil
-        button = Layout.Action(reset, "New session", 140, 0, function()
-            if state.AutoBuy then
-                services.Toasts:Push("Switch to Manual first.")
-                return
-            end
-            if os.clock() >= confirmUntil then
-                confirmUntil = os.clock() + 8
-                button.Text = "Confirm reset"
-                task.delay(8, function()
-                    if button.Parent and os.clock() >= confirmUntil then button.Text = "New session" end
-                end)
-                return
-            end
-            confirmUntil, button.Text = 0, "New session"
-            local ok, message = scanner:resetSession()
-            services.Toasts:Push(ok and "New spending session started" or message)
-            refreshBalance()
-        end)
-    end
-
-    Layout.Section(list, "Alert preferences")
-    local alerts = Layout.Row(list, 76)
-    slider(alerts, 0, "ToastDuration", "Alert duration (s)", "How long item alerts stay.")
-    local sound = Components.Toggle(alerts, "Alert sound", "Play a short sound with alerts.", state.ToastSounds, function(on)
-        change("ToastSounds", on)
-    end)
-    sound.Size = UDim2.new(0.5, -5, 0, 56)
-    sound.Position = UDim2.new(0.5, 5, 0, 10)
-
     Layout.Section(list, "Plaza preferences")
     local hopControls = {}
     local function updateVisibility()
@@ -265,7 +201,8 @@ function Sniping.Mount(page, services)
     -- always takes the random Trading Plaza move.
     Layout.Section(list, "Hop route")
     local routeLabel = Layout.Text(list, "", 12, colors.Muted)
-    routeLabel.Size = UDim2.new(1, 0, 0, 20)
+    routeLabel.TextWrapped = true
+    routeLabel.Size = UDim2.new(1, 0, 0, services.Window.Compact and 44 or 20)
     refreshRouteLabel = function()
         routeLabel.Text = state.Mode == "Single"
             and "Item hop • terminal search for the target, random plaza as fallback (Single Item mode)"
@@ -273,7 +210,7 @@ function Sniping.Mount(page, services)
     end
     refreshRouteLabel()
     local delayRow = Layout.Row(list, 76)
-    slider(delayRow, 0, "HopDelay", "Hop delay (s)", "Wait before an auto hop fires; disabling Auto hop cancels it.")
+    slider(delayRow, 0, "HopDelay", "Hop delay (s)", "Wait before a hop starts.")
     local destination = Layout.Row(list, 22)
     Layout.Text(destination, "Destination is chosen automatically.", 12, colors.Muted)
     local timing = Layout.Row(list, 76)
@@ -326,7 +263,6 @@ function Sniping.Mount(page, services)
     task.spawn(function()
         while offersBox.Parent do
             pcall(refreshOffers)
-            pcall(refreshBalance)
             task.wait(3)
         end
     end)

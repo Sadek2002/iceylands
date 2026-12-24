@@ -81,9 +81,13 @@ assert(a.Scanner.session:reserve(20000))
 assert(a.Scanner.session:settle(true, 150000))
 local saved = disk[constants.ConfigFile]
 depart(a, pro)
+-- Exercise the previous UI transfer format on the first change.
+local legacy = serde.decode("json", transfer)
+legacy.state.LowDetail = nil
+transfer = serde.encode("json", legacy)
 local b = open("b", pro)
 assert(not b.warning and b.State.AutoBuy and b.State.HopEnabled)
-assert(b.Config.Active == "Watch" and b.Window.Dirty and b.LowDetail)
+assert(b.Config.Active == "Watch" and b.Window.Dirty and b.LowDetail and b.State.LowDetail)
 assert(b.State.Mode == "Single" and b.State.Single.maxGems == 25000)
 assert(b.State.Items[1].name == "Egg" and not b.State.Items[1].enabled)
 assert(b.State.Reserve == 100000 and b.State.SessionCap == 50000)
@@ -94,7 +98,7 @@ assert(b.Scanner.session:reserve(10000) and b.Scanner.session:settle(true, 13000
 b.State.AutoBuy = false
 depart(b, pro)
 local c = open("c", pro)
-assert(not c.State.AutoBuy and c.State.HopEnabled and c.Scanner.sessionSpend == 30000)
+assert(c.State.LowDetail and not c.State.AutoBuy and c.State.HopEnabled and c.Scanner.sessionSpend == 30000)
 c.State.AutoBuy, c.State.HopEnabled = true, false
 depart(c, normal)
 local d = open("d", normal)

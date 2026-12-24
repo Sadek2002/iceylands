@@ -25,6 +25,7 @@ local function save(services, destination)
         return
     end
     local state = assert(Config.snapshot(services.State))
+    state.LowDetail = services.LowDetail == true
     local data = {
         source = game.JobId, destination = destination, user = player.UserId, time = os.time(),
         active = services.Config.Active, state = state, dirty = services.Window.Dirty == true,
@@ -47,6 +48,8 @@ local function take(services)
     local active = Presets.Name(data.active)
     assert(not config.Warning and active and active == data.active)
     assert(type(data.state) == "table" and data.state.Items ~= nil)
+    -- Older sessions carried this appearance preference outside the preset.
+    if data.state.LowDetail == nil then data.state.LowDetail = data.lowDetail == true end
     -- A partial copy must never silently inherit zero spending limits.
     for key in pairs(Presets.Defaults()) do
         assert(data.state[key] ~= nil)
@@ -61,7 +64,7 @@ local function take(services)
         session.spent, session.ceiling = data.spent, data.ceiling
     end
     services.Scanner.sessionSpend = session.spent
-    services.State, services.LowDetail = state, data.lowDetail == true
+    services.State, services.LowDetail = state, state.LowDetail
     if not config.Profiles[active] then
         config.Profiles[active] = Presets.Validate(state)
     end
