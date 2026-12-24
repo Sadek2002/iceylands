@@ -4,6 +4,7 @@ local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local Theme = Runtime.LoadModule("src/shared/Theme.lua")
 local Presets = Runtime.LoadModule("src/core/Presets.lua")
 
+local SingleTarget = Runtime.LoadModule("src/ui/SingleTarget.lua")
 local Sniping = {}
 
 local colors = Theme.Colors
@@ -105,117 +106,9 @@ function Sniping.Mount(page, services)
             end
         end)
 
-    -- Single Item target: explicit selection, independent of the watchlist.
-    local singleControls = {}
-    local refreshTargetSummary
-    local singleHeading = Layout.Section(list, "Single item target")
-    table.insert(singleControls, singleHeading.Parent)
-    local targetSummary = Layout.Text(list, "", 12, colors.Muted)
-    targetSummary.Size = UDim2.new(1, 0, 0, 20)
-    table.insert(singleControls, targetSummary)
-    local nameBox = Components.Field(list, "Item name", state.Single and state.Single.name or "",
-        "Exact item name", false)
-    table.insert(singleControls, nameBox.Parent)
-    local priceBox = Components.Field(list, "Max price", state.Single and tostring(state.Single.maxGems) or "",
-        "Diamonds, e.g. 20.3M", false)
-    table.insert(singleControls, priceBox.Parent)
-    local selected = state.Single
-    local function detail(item)
-        local finish = item.finish or (item.variants and table.concat(item.variants, ", "))
-        if item.class and finish then return item.class .. " / " .. finish end
-        return item.class or finish or ""
-    end
-    local function describe(item)
-        local meta = detail(item)
-        return (item.name or item.uid or item.tier) .. (meta ~= "" and " / " .. meta or "")
-    end
-    local pickerRow = Layout.Row(list, 38)
-    table.insert(singleControls, pickerRow)
-    local selection = Layout.Text(pickerRow, "", 12, colors.Muted)
-    selection.Size = UDim2.new(1, -166, 1, 0)
-    local choices
-    local function closeChoices()
-        if choices then choices:Destroy() end
-        choices = nil
-        list.Visible = true
-    end
-    local function updateSelection()
-        selection.Text = selected and describe(selected) or "Custom name"
-    end
-    updateSelection()
-    nameBox:GetPropertyChangedSignal("Text"):Connect(function()
-        if selected and selected.name ~= nameBox.Text then selected = nil end
-        updateSelection()
-    end)
-    Layout.Action(pickerRow, "Copy from Items", 158, 0, function()
-        if choices then closeChoices() return end
-        choices = Layout.List(page, 0)
-        choices.BackgroundTransparency = 0
-        choices.BackgroundColor3 = colors.Background
-        choices.ZIndex = 5
-        choices.Active = true
-        list.Visible = false
-        Layout.Action(Layout.Row(choices, 40), "Cancel", 94, 0, closeChoices)
-        local count = 0
-        for _, rule in ipairs(state.Items) do
-            if rule.name and not rule.uid and not rule.partial and not rule.tier then
-                count += 1
-                Components.Button(choices, rule.name, gems(rule.maxGems) .. "  " .. detail(rule),
-                    "Choose", function()
-                        -- Copy this exact row, even when two finishes share a name.
-                        selected = Presets.Draft(rule)
-                        selected.enabled, selected.rap = nil, nil
-                        nameBox.Text, priceBox.Text = selected.name, tostring(selected.maxGems)
-                        updateSelection()
-                        closeChoices()
-                    end)
-            end
-        end
-        if count == 0 then Layout.Section(choices, "No exact named items saved.") end
-    end)
-    local targetRow = Layout.Row(list, 44)
-    Layout.Action(targetRow, "Clear", 90, 128, function()
-        selected = nil
-        nameBox.Text, priceBox.Text = "", ""
-        updateSelection()
-        change("Single", nil)
-        refreshTargetSummary()
-    end)
-    Layout.Action(targetRow, "Set target", 120, 0, function()
-        local name = nameBox.Text:match("^%s*(.-)%s*$")
-        if name == "" then
-            services.Toasts:Push("Enter an item name first")
-            return
-        end
-        local maxGems = Presets.Gems(priceBox.Text)
-        if not maxGems then
-            services.Toasts:Push("Enter a valid max price, e.g. 20.3M")
-            return
-        end
-        local draft = selected and selected.name == name and Presets.Draft(selected) or { name = name }
-        draft.maxGems = maxGems
-        local target, err = Presets.Target(draft)
-        if not target then
-            services.Toasts:Push(err or "Invalid target")
-            return
-        end
-        selected = target
-        updateSelection()
+    local showTarget = SingleTarget.mount(page, list, services, function(target)
         change("Single", target)
-        refreshTargetSummary()
-    end, "primary")
-    table.insert(singleControls, targetRow)
-    refreshTargetSummary = function()
-        local target = state.Single
-        if target then
-            targetSummary.Text = ("Target: %s • max %s"):format(describe(target), gems(target.maxGems))
-            targetSummary.TextColor3 = colors.Success
-        else
-            targetSummary.Text = "No target selected • Single Item mode is idle"
-            targetSummary.TextColor3 = colors.Muted
-        end
-    end
-    refreshTargetSummary()
+    end)
 
     -- Item List summary.
     local listSummary = Layout.Text(list, "", 12, colors.Muted)
@@ -234,9 +127,7 @@ function Sniping.Mount(page, services)
 
     updateModeVisibility = function()
         local single = state.Mode == "Single"
-        for _, control in ipairs(singleControls) do
-            control.Visible = single
-        end
+        showTarget(single)
         listSummary.Visible = not single
         if not single then
             refreshListSummary()

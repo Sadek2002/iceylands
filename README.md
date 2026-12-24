@@ -56,7 +56,9 @@ are per frame. They do not measure total CPU utilization or power consumption.
 - Use **+ Add item** to search the catalog by display name or ID. Pick a result
   to fill in its class and identity. In Studio, enter the name and class manually.
 - Choose **All Huges**, **All Titanics** or **All Gargantuan** for an entire
-  pet tier. Select Normal, Gold or Rainbow and toggle Shiny independently.
+  pet tier. These rules require the `Pet` category and look for the tier text
+  in the display name (or ID if the name is missing). They skip other and
+  unknown categories. Select Normal, Gold or Rainbow and toggle Shiny independently.
   **Multiple** groups finishes under one price. **Add another finish** starts a
   separate rule for the next unused finish with blank price and RAP.
 - Enter whole gems or shorthand like `20.3M`. RAP is an optional reference
@@ -81,9 +83,17 @@ They close after the configured duration or when you select **×**.
 
 New installations start with an empty list. Cold starts, loading a preset and
 importing JSON all pause Auto buy and Auto hop. Review the current rules and
-budget before enabling either setting. Single Item mode uses its own target.
-**Copy from Items** fills the draft from a specific class, finish and price.
-Select **Set target** to apply it. Later watchlist edits leave the target alone.
+budget before enabling either setting.
+
+In **Single Item**, click **Select item** or **Change**. Search by name or ID
+and choose the correct category. Results show the ID when it differs from
+the display name. Choose a finish for pets and enter a maximum price. Picking
+a different item or category resets the draft price and finish.
+
+**Copy from Items** fills the draft with a saved rule's class, finish and price.
+Only **Set target** applies the draft. Changing the watchlist leaves the target
+alone. **Clear** removes the target.
+
 Item List mode uses enabled rules. Partial rules never authorize a purchase.
 
 Only one scan or manual action can run at a time. The scan interval has a

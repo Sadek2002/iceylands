@@ -94,12 +94,10 @@ function Scanner:stackCandidates(target)
             table.insert(candidates, { className = className, stackKey = stackKey })
         end
     end
-    local classes = {}
+    -- Only legacy name-only targets need the fallback categories.
+    local classes = TERMINAL_CLASSES
     if type(target.class) == "string" and target.class ~= "" then
-        table.insert(classes, target.class)
-    end
-    for _, className in ipairs(TERMINAL_CLASSES) do
-        table.insert(classes, className)
+        classes = { target.class }
     end
     for _, className in ipairs(classes) do
         -- Direct stack from the name alone (how eggs are indexed).

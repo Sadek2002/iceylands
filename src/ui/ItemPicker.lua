@@ -45,11 +45,13 @@ function Picker.identity(parent, app, draft, change)
     if not draft.uid then Layout.Action(card, "Change", 66, 6, change) end
 end
 
-function Picker.mount(list, app, choose)
-    local search = Components.StackedField(list, "Item name", app.PickerQuery or "", "Search items or pet tiers")
+function Picker.mount(list, app, choose, options)
+    local exact = options and options.exactOnly
+    local search = Components.StackedField(list, "Item name", exact and "" or app.PickerQuery or "",
+        exact and "Search by item name or ID" or "Search items or pet tiers")
     search.Name = "CatalogSearch"
     local pool, generation = {}, 0
-    local tiersHeading = Layout.Section(list, "Pet tiers").Parent
+    local tiersHeading = not exact and Layout.Section(list, "Pet tiers").Parent
     local itemsHeading = Layout.Section(list, "Items").Parent
     itemsHeading.LayoutOrder = 5
     local empty = Layout.Section(list, "No matching items.")
@@ -61,7 +63,7 @@ function Picker.mount(list, app, choose)
             entry = {}
             pool[slot] = entry
             local row = Layout.Action(list, "", 1, 0, function()
-                if entry.draft and entry.generation == generation and list.Parent then
+                if entry.draft and entry.generation == generation and list.Parent and search.Text == entry.query then
                     choose(entry.draft)
                 end
             end)
@@ -72,10 +74,13 @@ function Picker.mount(list, app, choose)
             row.LayoutOrder = slot
             local label = Layout.Text(row, "", 13, colors.Text, true)
             label.Position = UDim2.fromOffset(44, 0)
-            label.Size = UDim2.new(1, -125, 1, 0)
+            local id = Layout.Text(row, "", 11, colors.Muted)
+            id.Position = UDim2.fromOffset(44, 23)
+            id.Size = UDim2.new(1, -52, 0, 17)
+            entry.id = id
             local kind = Layout.Text(row, "", 12, colors.Muted)
-            kind.Position = UDim2.new(1, -78, 0, 0)
-            kind.Size = UDim2.new(0, 70, 1, 0)
+            kind.Position = UDim2.new(1, -111, 0, 0)
+            kind.Size = UDim2.new(0, 103, 1, 0)
             kind.TextXAlignment = Enum.TextXAlignment.Right
             entry.label, entry.kind = label, kind
         end
@@ -84,7 +89,13 @@ function Picker.mount(list, app, choose)
             entry.tile = Picker.tile(entry.row, title, icon, draft.tier, 28)
             entry.icon = icon
         end
+        local showId = draft.name ~= nil and draft.name ~= title
+        entry.id.Text = showId and draft.name or ""
+        entry.id.Visible = showId
+        entry.label.Size = UDim2.new(1, -158, 0, showId and 24 or 40)
+        entry.kind.Size = UDim2.new(0, 103, 0, showId and 24 or 40)
         entry.label.Text, entry.kind.Text = title, class
+        entry.query = search.Text
         entry.draft, entry.generation = draft, generation
         entry.row.Visible = true
     end
@@ -93,7 +104,7 @@ function Picker.mount(list, app, choose)
         if not list.Parent then return end
         generation += 1
         local job = generation
-        app.PickerQuery = search.Text
+        if not exact then app.PickerQuery = search.Text end
         local query = search.Text:lower():match("^%s*(.-)%s*$")
         local function current()
             return job == generation and list.Parent ~= nil
@@ -107,13 +118,15 @@ function Picker.mount(list, app, choose)
             if not current() then return end
             list.CanvasPosition = Vector2.zero
             local count = 0
-            for _, tier in ipairs({ "Titanic", "Huge", "Gargantuan" }) do
-                if tiers[tier]:lower():find(query, 1, true) then
-                    count += 1
-                    option(count, tiers[tier], "Pet", nil, { tier = tier, class = "Pet", finish = "Normal" })
+            if tiersHeading then
+                for _, tier in ipairs({ "Titanic", "Huge", "Gargantuan" }) do
+                    if tiers[tier]:lower():find(query, 1, true) then
+                        count += 1
+                        option(count, tiers[tier], "Pet", nil, { tier = tier, class = "Pet", finish = "Normal" })
+                    end
                 end
+                tiersHeading.Visible = count > 0
             end
-            tiersHeading.Visible = count > 0
             itemsHeading.Visible = #hits > 0
             empty.Text = app.Catalog and app.Catalog.isLoading() and "Loading catalog..." or "No matching items."
             empty.Parent.Visible = count == 0 and #hits == 0
@@ -125,7 +138,7 @@ function Picker.mount(list, app, choose)
             for _, entry in pairs(pool) do
                 if entry.generation ~= job then
                     entry.draft = nil
-                    entry.label.Text = ""
+                    entry.label.Text, entry.kind.Text, entry.id.Text = "", "", ""
                     entry.row.Visible = false
                 end
             end
