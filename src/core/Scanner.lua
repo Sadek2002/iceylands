@@ -2,7 +2,7 @@
 -- active mode and budget, and hops to a server holding the target when the
 -- current one has nothing eligible. Hops first search the trading terminal for
 -- a server selling the target (TradingTerminal_Search + TeleportToPlaceInstance,
--- verified live) and fall back to the generic Travel to Trading Plaza move.
+-- verified live) and fall back to a different public server in the current plaza.
 --
 -- Purchase recipe (verified live against PlaceId 15502339080):
 --   RS.Network.Booths_RequestPurchase:InvokeServer(
@@ -15,6 +15,7 @@ local SpendSession = Runtime.LoadModule("src/core/SpendSession.lua")
 local Wallet = Runtime.LoadModule("src/core/Wallet.lua")
 local Booths = Runtime.LoadModule("src/core/Booths.lua")
 local Purchase = Runtime.LoadModule("src/core/Purchase.lua")
+local Plaza = Runtime.LoadModule("src/core/Plaza.lua")
 
 local Targets = Runtime.LoadModule("src/core/Targets.lua")
 local Scanner = {}
@@ -131,15 +132,44 @@ function Scanner:stackCandidates(target)
     return candidates
 end
 
--- Hop route comes from the mode: Single Item searches the trading terminal for
--- a server selling the target's stack and joins that instance, falling back to
--- the generic random Trading Plaza move; Item List always takes the random move.
--- Returns moved, err.
-function Scanner:hop(state)
+-- Both the normal scan and the final check after a server lookup must agree.
+local function matchingCost(state, offer)
+    local target = Booths.ruleMatch(state, offer)
+    if not target then return nil end
+    local cost = Wallet.cost(offer.diamondCost, offer.amount)
+    if not cost or not offer.uid then return nil, true end
+    if cost <= target.maxGems then return cost end
+    return nil
+end
+
+local function regularHop(self, version, automatic)
+    local job, reason = Plaza.find(self.lastPlaza)
+    if not self:current(version) then return false, "Cancelled" end
+    if not job then return false, reason end
+
+    -- The public list request yields. A new match gets priority over departure.
+    if automatic then
+        for _, offer in ipairs(Booths.readyListings()) do
+            local cost, invalid = matchingCost(self.state, offer)
+            if cost or invalid then return false, "Listing changed. Checking again." end
+        end
+        if not self:current(version) then return false, "Cancelled" end
+    end
+
+    -- OnTeleport can fire before the call returns.
+    self.lastPlaza = job
+    self.plazaRequest = { job = job, time = os.time() }
+    local moved, err = Plaza.join(job)
+    if not moved then self.plazaRequest = nil end
+    return moved, err
+end
+
+function Scanner:hop(state, automatic)
     local version = self.generation
-    if self.stopped then return false, "Stopped" end
+    if not self:current(version) then return false, "Stopped" end
+    self.plazaRequest = nil
     if state.Mode ~= "Single" then
-        return Purchase.hop()
+        return regularHop(self, version, automatic)
     end
     local target = state.Single
     if target and target.name then
@@ -165,14 +195,14 @@ function Scanner:hop(state)
         end
     end
     if not self:current(version) then return false, "Cancelled" end
-    return Purchase.hop()
+    return regularHop(self, version, automatic)
 end
 
 local function notify(self, message, tone)
     if self.notifier and not self.stopped then self.notifier:Push(message, tone) end
 end
 
-local function hopNow(self, version)
+local function hopNow(self, version, automatic)
     local state = self.state
     if not state then return false, "Scanner idle" end
     self.pendingHop, self.idleSince = nil, nil
@@ -181,7 +211,7 @@ local function hopNow(self, version)
     if state.Mode == "Single" and state.Single and state.Single.name then
         notify(self, "Searching for a server with the selected item...")
     end
-    local moved, err = self:hop(state)
+    local moved, err = self:hop(state, automatic)
     self.lastHop = os.clock()
     if moved then self.attempts, self.found = {}, {} end
     return moved, err
@@ -215,7 +245,7 @@ local function checkIdle(self, version, result)
     self.idleSince = self.idleSince or now
     local due = hopDeadline(self)
     if now >= due then
-        local moved, err = hopNow(self, version)
+        local moved, err = hopNow(self, version, true)
         if not moved and self:current(version) then notify(self, err or "Hop failed") end
     elseif not self.pendingHop and due - now <= WARNING_SECONDS then
         self.pendingHop = due
@@ -273,14 +303,9 @@ end
 local function process(self, version, offer, result)
     local state = self.state
     result.scanned += 1
-    local target = Booths.ruleMatch(state, offer)
-    if not target then return end
-    local cost = Wallet.cost(offer.diamondCost, offer.amount)
-    if not cost or not offer.uid then
-        result.invalid += 1
-        return
-    end
-    if cost > target.maxGems then return end
+    local cost, invalid = matchingCost(state, offer)
+    if invalid then result.invalid += 1 end
+    if not cost then return end
     -- A matching listing stays present until a later scan sees it gone.
     -- Retry limits, wallet checks and prior notifications do not remove it.
     result.present = true
@@ -363,6 +388,7 @@ function Scanner:start()
 end
 
 function Scanner:setInTransit(value)
+    if not value then self.plazaRequest = nil end
     if self.inTransit == value then return end
     self.inTransit = value
     self.generation += 1

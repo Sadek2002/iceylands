@@ -6,8 +6,6 @@
 --       { [listingUID] = qty },
 --       require(RS.Library.Modules.LuaScanner).Create(-1), -- executor token, server-validated
 --       require(RS.Library.Util.BoothBuyFingerprint).Of(listing, qty))
--- Generic hop: RS.Network["Travel to Trading Plaza"]:InvokeServer(optionalNumber),
--- nil argument allowed; truthy result means the move was accepted.
 --
 -- Targeted hop (verified live against PlaceId 15502339080):
 --   RS.Network.TradingTerminal_Search:InvokeServer(className, stackKey, minAmount, voiceEnabled)
@@ -22,19 +20,6 @@ local Purchase = {}
 
 local function replicated()
     return game:GetService("ReplicatedStorage")
-end
-
-function Purchase.hop()
-    local ok, result = pcall(function()
-        return replicated().Network["Travel to Trading Plaza"]:InvokeServer(nil)
-    end)
-    if not ok then
-        return false, tostring(result)
-    end
-    if result then
-        return true
-    end
-    return false, "travel request returned nothing"
 end
 
 -- StackKey, built the way AbstractItem.StackKey does: keep the string keys of

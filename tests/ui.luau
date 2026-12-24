@@ -475,7 +475,7 @@ do
     label("Target: Matching Name / Egg • max 50M")
     assert(app.PickerQuery == "Robot" and #app.State.Items == 2)
     app.PickerQuery = nil
-    label("Item hop • terminal search for the target, random plaza as fallback (Single Item mode)")
+    label("Item hop • terminal search first, then a different server if no result")
     click("", label("Auto hop").Parent)
     assert(app.State.HopEnabled)
     click("Clear")
@@ -513,7 +513,7 @@ do
     local target = app.State.Single
     assert(target.tier == "Huge" and target.class == "Pet" and not target.name)
     assert(target.finish == "Shiny Rainbow" and target.maxGems == 12e6)
-    label("Random plaza hop • checks each plaza for the selected target")
+    label("Plaza hop • checks a different server for the selected tier")
     -- Any replaces the whole finish, including Shiny, without changing the saved target yet.
     click("Any")
     assert(not app.SingleDraft.finish and not app.SingleDraft.variants)
@@ -546,7 +546,7 @@ do
     click("Set target")
     assert(app.State.Single.tier == "Gargantuan" and app.State.HopEnabled)
     click("Item List")
-    label("Random plaza hop • joins any Trading Plaza server (Item List mode)")
+    label("Plaza hop • checks a different server in this plaza (Item List mode)")
     assert(app.State.HopEnabled)
     click("Single Item")
     click("Clear")

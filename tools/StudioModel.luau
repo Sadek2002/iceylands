@@ -46,7 +46,7 @@ end
 
 addModule("src/studio/App.lua")
 for _, path in ipairs({ "src/core/Scanner.lua", "src/core/Purchase.lua", "src/core/LiveCatalog.lua",
-    "src/shared/Catalog.lua", "tests/catalog.luau" }) do
+    "src/core/Plaza.lua", "src/shared/Catalog.lua", "tests/catalog.luau" }) do
     assert(not entry:FindFirstChild(path), "Unexpected Studio dependency: " .. path)
 end
 local bytes = roblox.serializeModel({ entry })

@@ -24,9 +24,20 @@ local function open(job, place, user, memoryOnly)
         SetTeleportSetting = function(_, _, value) transfer = value end,
         GetTeleportSetting = function() return transfer end,
     }
+    function teleport:TeleportToPlaceInstance(placeId, target, who)
+        assert(placeId == place and who == player and target ~= job)
+        self.target = target
+        player.OnTeleport.fire(roblox.Enum.TeleportState.RequestedFromServer, 0)
+        player.OnTeleport.fire(roblox.Enum.TeleportState.Started, place)
+    end
     local services = { Players = {}, HttpService = http, TeleportService = teleport }
     local game = { JobId = job, PlaceId = place, GameId = constants.GameId,
         GetService = function(_, name) return assert(services[name], name) end }
+    function game:HttpGet(url)
+        assert(url:find("/" .. tostring(place) .. "/servers/Public?", 1, true))
+        if self.offline then error("Unavailable") end
+        return http:JSONEncode({ data = self.servers })
+    end
     local cache = {}
     local function load(path)
         if cache[path] then return cache[path] end
@@ -54,7 +65,7 @@ local function open(job, place, user, memoryOnly)
     local app = { Config = config, State = config:Load(config.Active), Scanner = scanner,
         Toasts = { Push = function(_, reason) table.insert(notices, reason) end }, Window = {},
         notices = notices,
-        Player = player, teleport = teleport }
+        Player = player, teleport = teleport, game = game }
     function app.Window:SuspendGraphics(value) self.suspended = value end
     load("src/core/Booths.lua").readyListings = function() return {} end
     app.Window.Dirty, app.warning = travel.restore(app)
@@ -222,3 +233,52 @@ local continued = open("i", normal, 84, true)
 assert(continued.State.AutoBuy and continued.State.HopEnabled and continued.State.Single.tier == "Titanic")
 assert(continued.Scanner.sessionSpend == 800 and continued.Scanner.session.ceiling == 200)
 print("Pending outcomes, newer accounting and in-memory continuity passed")
+
+-- An explicit public destination may still return us to the original instance.
+local function server(id, playing)
+    return { id = id, playing = playing, maxPlayers = 10 }
+end
+local same = open("here", pro, 91)
+same.State.Mode, same.State.Single = "List", nil
+same.State.HopEnabled, same.State.AutoBuy = true, true
+same.State.HopDelay, same.State.HopCooldown = 7, 10
+same.State.Items = { { name = "Cat", class = "Pet", maxGems = 2000 } }
+same.State.SessionCap, same.State.Reserve = 9000, 1000
+assert(same.Scanner.session:reserve(1000) and same.Scanner.session:settle(true, 18000))
+same.game.servers = { server("here", 4), server("full", 10), {}, server("", 2) }
+assert(not same.Scanner:hopNow() and not same.teleport.target and same.State.HopEnabled)
+same.game.offline = true
+assert(not same.Scanner:hopNow() and not same.teleport.target and same.State.HopEnabled)
+same.game.offline = false
+table.insert(same.game.servers, server("first", 7))
+assert(same.Scanner:hopNow())
+assert(same.teleport.target == "first")
+now += 35
+same.Player.OnTeleport.fire(phases.InProgress, pro)
+local outbound = transfer
+paused(open("here", pro, 92))
+transfer = outbound
+paused(open("here", normal, 91))
+transfer = outbound
+local retry = open("here", pro, 91)
+assert(retry.State.HopEnabled and retry.State.AutoBuy and retry.warning:find("Same server", 1, true))
+assert(retry.Scanner.sessionSpend == 1000 and retry.State.SessionCap == 9000 and retry.State.Reserve == 1000)
+assert(transfer == "")
+retry.game.servers = { server("first", 6), server("here", 3), server("second", 9) }
+retry.Scanner:cycle()
+retry.Scanner.idleSince -= 8
+retry.Scanner:cycle()
+assert(not retry.teleport.target, "respect cooldown after returning to the same server")
+retry.Scanner.lastHop -= 11
+retry.Scanner:cycle()
+assert(retry.teleport.target == "second" and retry.Scanner.inTransit)
+local different = open("second", pro, 91)
+assert(different.State.HopEnabled and not different.warning and different.Scanner.sessionSpend == 1000)
+paused(open("second", pro, 91))
+different.game.servers = { server("third", 2) }
+assert(different.Scanner:hopNow())
+different.teleport.TeleportInitFailed.fire(different.Player)
+assert(not different.Scanner.plazaRequest and not different.Scanner.inTransit)
+depart(different, pro)
+paused(open("second", pro, 91))
+print("Explicit public destinations, same-server retries, cooldown and spending continuity passed")

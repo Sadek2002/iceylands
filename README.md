@@ -101,7 +101,7 @@ and choose the correct category. Results show the ID when it differs from
 the display name. Choose a finish for pets and enter a maximum price. Picking
 a different item or category resets the draft price and finish. You can also
 select **All Huges**, **All Titanics** or **All Gargantuan** here or copy a
-saved tier from Items. A whole tier uses random plazas because there is no
+saved tier from Items. A whole tier uses regular hops because there is no
 single item ID to look up.
 
 **Include watchlist** is on by default in Single Item. The selected target
@@ -144,6 +144,12 @@ Older presets keep their place ID for compatibility.
 
 ### Server changes
 
+Regular hops pick a public server with a free slot in your current plaza
+(Normal or Pro). They exclude your current server ID. If the list is
+unavailable or has no alternative, Auto hop keeps checking and tries again
+after the usual delay and cooldown. A named Single Item still searches the
+terminal first and uses the regular route on a miss.
+
 A verified transfer between supported servers keeps Auto buy and Auto hop
 as you set them, including when you use the in-game server menu. You can
 switch without saving the preset first. The transfer carries the active
@@ -153,9 +159,12 @@ behind. Saved presets are unchanged.
 
 On arrival, startup waits for the local player and account ID before it
 opens the window or reads the saved session. The destination consumes a
-local transfer once, for the same account and a different server, within five
-minutes. An invalid transfer, conflicting spending history or unresolved
-charge prevents automatic resumption. A fresh launch still starts paused.
+local transfer once for the same account within five minutes. If a regular
+hop returns to the original server, Auto hop rechecks listings and retries
+after the delay and cooldown. It prefers a different destination on retry.
+Unrelated same-server reloads stay paused. An invalid transfer, conflicting
+spending history or unresolved charge prevents automatic resumption. A fresh
+launch still starts paused.
 If your preset has Auto hop on and no transfer arrives, a notification
 explains why the switch is off.
 
