@@ -23,8 +23,8 @@ local function load(path)
         task = {
             spawn = function(fn)
                 local worker = coroutine.create(fn)
-                table.insert(workers, worker)
                 local ok, delay = coroutine.resume(worker)
+                if coroutine.status(worker) == "suspended" then table.insert(workers, worker) end
                 assert(ok, delay)
                 waits[worker] = delay
             end,
@@ -50,7 +50,9 @@ local function offer(id, cost)
     return { uid = id, id = "Cat", amount = 1, diamondCost = cost }
 end
 local rows, balance, charges, hops, outcome, suspend
-local function readRows() return rows end
+local function readRows()
+    return rows, { ready = 1, total = 1, complete = true, owners = { stall = 1 } }
+end
 Booths.readyListings = readRows
 Wallet.read = function() return balance end
 Purchase.purchase = function()
@@ -462,3 +464,115 @@ for _, stop in ipairs({ true, false }) do
     if not stop then assert(scanner:cycle().purchases == 1) end
 end
 print("Stop and late matches during destination lookup passed")
+
+-- An empty timer requires continuous, complete coverage, including replacement owners.
+do
+    scanner = fresh()
+    scanner.state.AutoBuy, scanner.state.HopEnabled, scanner.state.HopDelay = false, true, 7
+    rows = {}
+    local ready, owner = false, 1
+    Booths.readyListings = function()
+        return rows, { ready = ready and 1 or 0, total = 1, complete = ready, owners = { stall = owner } }
+    end
+    Plaza.find = function() return "other" end
+    assert(scanner:cycle().incomplete and not scanner.idleSince)
+    clock += 30
+    ready = true
+    scanner:cycle()
+    assert(scanner.idleSince == clock and hops == 0)
+    clock += 6.5
+    scanner:cycle()
+    assert(scanner.pendingHop)
+    ready = false
+    clock += 0.5
+    scanner:cycle()
+    assert(hops == 0 and not scanner.idleSince and not scanner.pendingHop)
+    rows = { offer("visible", 10) }
+    assert(scanner:cycle().present, "a partial pass still reports visible matches")
+    ready, rows = true, {}
+    scanner:cycle()
+    clock += 7
+    owner = 2
+    scanner:cycle()
+    assert(scanner.idleSince == clock and hops == 0)
+    clock += 7
+    scanner:cycle()
+    assert(hops == 1)
+end
+
+-- A lower matching maximum applies in either order. The preview limit never limits scans.
+for _, reverse in ipairs({ false, true }) do
+    scanner = fresh()
+    local strict, loose = { name = "Cat", maxGems = 30 }, { name = "Cat", maxGems = 70 }
+    scanner.state.Items = reverse and { strict, loose } or { loose, strict }
+    Booths.readyListings = readRows
+    assert(not scanner:cycle().present and charges == 0)
+    for i = 1, 20 do rows[i] = { id = "Other", amount = 1, diamondCost = 1, uid = tostring(i) } end
+    rows[21] = offer("last", 30)
+    local result = scanner:cycle()
+    assert(#scanner.preview == 8 and result.scanned == 21 and result.purchases == 1 and charges == 1)
+end
+print("Coverage resets, replacement owners, cap order and full watchlist scans passed")
+
+-- Both successful lookups require a fresh pass, even after the timer expired.
+for _, single in ipairs({ false, true }) do
+    for _, arrival in ipairs({ "late", "partial", "clear" }) do
+        scanner = fresh()
+        scanner.state.HopEnabled, scanner.state.HopDelay = true, 7
+        scanner.state.Mode = single and "Single" or "List"
+        scanner.state.Single = { name = "Dog", class = "Pet", maxGems = 90 }
+        scanner.state.IncludeWatchlist = true
+        rows = {}
+        local ready, lookups = true, 0
+        Booths.readyListings = function()
+            return rows, { ready = ready and 1 or 0, total = 1, complete = ready, owners = { stall = 1 } }
+        end
+        local function lookup()
+            lookups += 1
+            if arrival == "late" then rows = { offer("late", 30) } end
+            if arrival == "partial" then ready = false end
+        end
+        Plaza.find = function() lookup() return "other" end
+        Purchase.terminalSearch = function() lookup() return true, { place_id = 1, job_id = "other" } end
+        Purchase.joinInstance = function() hops += 1 return true end
+        scanner:cycle()
+        clock += 7
+        scanner:cycle()
+        assert(lookups == 1 and hops == (arrival == "clear" and 1 or 0))
+        assert(not scanner.idleSince and not scanner.pendingHop)
+        if arrival == "late" then assert(scanner:cycle().purchases == 1) end
+    end
+end
+print("Late matches and incomplete final scans cancel both hop routes")
+
+-- Exercise the periodic reader while the exclusive action is suspended.
+for _, buying in ipairs({ false, true }) do
+    scanner = fresh()
+    local reads = 0
+    Booths.readyListings = function() reads += 1 return readRows() end
+    scanner.state.HopEnabled, scanner.state.HopDelay = true, 7
+    scanner.state.AutoBuy, suspend = buying, buying
+    if not buying then rows = {} end
+    Plaza.find = function() coroutine.yield() return "other" end
+    scanner:start()
+    local timer = workers[#workers]
+    local function step()
+        clock += 0.5
+        local ok, wait = coroutine.resume(timer)
+        assert(ok and wait == 0.5)
+    end
+    if not buying then
+        for _ = 1, 14 do step() end
+        rows = { offer("transient", 30) }
+    end
+    assert(scanner.busy)
+    local action = buying and workers[#workers - 1] or workers[#workers]
+    local before = reads
+    for _ = 1, 4 do step() end
+    assert(reads == before + 4 and charges == (buying and 1 or 0))
+    rows = {}
+    assert(coroutine.resume(action) and coroutine.status(action) == "dead")
+    assert(not scanner.busy and not scanner.idleSince and hops == 0)
+    scanner:stop()
+end
+print("Half-second observation during slow actions without duplicate side effects passed")

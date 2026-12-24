@@ -277,6 +277,9 @@ do
     window:Toggle()
     assert(coroutine.resume(thread) and calls == 2)
     assert(first == label("Mock  •  2K"))
+    app.Scanner = { preview = { { name = "Shared", diamondCost = 3000, amount = 1 } } }
+    assert(coroutine.resume(thread) and calls == 2 and first == label("Shared  •  3K"))
+    app.Scanner = nil
     suspend = true
     assert(coroutine.resume(thread))
     click("Items")
@@ -720,9 +723,15 @@ do
     assert(app.Minimized and stop.Parent == gui and stop.Visible and stop.Position.X.Scale == 0.5)
     window:SetLowDetail(true, true)
     assert(window.Restore.Visible and stop.Visible and window.Backdrop.Visible)
-    assert(window.Restore.Position.Y.Offset >= stop.Position.Y.Offset + stop.Size.Y.Offset)
+    local status = window.ScanStatus
+    assert(status.Visible and status.Position.Y.Offset >= stop.Position.Y.Offset + stop.Size.Y.Offset)
+    assert(window.Restore.Position.Y.Offset >= status.Position.Y.Offset + status.Size.Y.Offset)
+    window:ShowCoverage({ ready = 3, total = 4, complete = false, offers = 19 })
+    assert(status.Text == "3/4 booths  •  Loading" and status.Text == window.ScanLabel.Text)
+    window:ShowCoverage({ ready = 4, total = 4, complete = true, offers = 21 })
+    assert(status.Text == "4/4 booths  •  21 offers" and status.Text == window.ScanLabel.Text)
     stop.Activated.fire()
-    assert(app.Minimized and not stop.Visible and not app.State.HopEnabled and window.Dirty)
+    assert(app.Minimized and not stop.Visible and not status.Visible and not app.State.HopEnabled and window.Dirty)
     assert(not app.Scanner.pendingHop and not app.Scanner.idleSince and app.Scanner.generation > before)
     assert(app.State.AutoBuy == autoBuy and app.Scanner.sessionSpend == spent and app.State.Reserve == reserve)
     local after = app.Scanner.generation
@@ -926,7 +935,9 @@ do
         assert(active.Minimized == enabled and snowflake.Visible == enabled)
         assert(panel.Visible == not enabled and showedIntro == not enabled)
         local stop = find("TextButton", "Stop auto hop", active.Window.Root)
-        assert(stop.Visible == enabled)
+        assert(stop.Visible == enabled and active.Window.ScanStatus.Visible == enabled)
+        active.Scanner.onCoverage({ ready = 1, total = 3, complete = false, offers = 10 })
+        assert(active.Window.ScanStatus.Text == "1/3 booths  •  Loading")
         if index == 3 then
             stop.Activated.fire()
             assert(not active.State.HopEnabled and not stop.Visible and snowflake.Visible and not panel.Visible)
@@ -941,6 +952,7 @@ do
             assert(active.State.HopEnabled and not active.Window.Dirty and not stop.Visible)
         end
         active.Destroy()
+        assert(not active.Scanner.onCoverage)
     end
     print("Normal startup, delayed player, repeated minimized arrivals and tap to reopen passed")
 end

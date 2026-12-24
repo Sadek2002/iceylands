@@ -164,7 +164,7 @@ assert(Presets.Validate({ Items = {}, HopRoute = "Plaza" }).HopRoute == "Plaza")
 assert(not Presets.Validate({ Items = {}, HopRoute = "Random" }))
 assert(not Presets.Validate({ Items = {}, HopRoute = 1 }))
 assert(Presets.Validate({ Items = {}, HopDelay = 10 }).HopDelay == 10)
-assert(Presets.Validate({ Items = {} }).HopDelay == 48)
+assert(Presets.Validate({ Items = {} }).HopDelay == 7 and Presets.Defaults().ScanInterval == 0.5)
 local previous = { HopScanInterval = 45, HopDelay = 7, ScanInterval = 0.5, HopCooldown = 10 }
 local converted = assert(Presets.Validate(previous))
 assert(converted.HopDelay == 7 and converted.HopScanInterval == nil and previous.HopScanInterval == 45)
