@@ -16,6 +16,7 @@ local Wallet = Runtime.LoadModule("src/core/Wallet.lua")
 local Booths = Runtime.LoadModule("src/core/Booths.lua")
 local Purchase = Runtime.LoadModule("src/core/Purchase.lua")
 
+local Targets = Runtime.LoadModule("src/core/Targets.lua")
 local Scanner = {}
 Scanner.__index = Scanner
 
@@ -306,18 +307,9 @@ local function run(self, version)
     local state = self.state
     local result = { scanned = 0, purchases = 0, sessionSpend = self.session.spent,
         exhausted = 0, budgetDenied = 0, eligible = 0, invalid = 0 }
-    if not state then return result end
-    if state.Mode == "Single" then
-        if not state.Single or (state.Single.partial and state.AutoBuy) then return result end
-    else
-        local enabled = false
-        for _, rule in ipairs(state.Items or {}) do
-            if rule.enabled ~= false and not (state.AutoBuy and rule.partial) then
-                enabled = true
-                break
-            end
-        end
-        if not enabled then return result end
+    if not state or Targets.blockReason(state) then
+        self.idleSince, self.pendingHop = nil, nil
+        return result
     end
     if state.AutoBuy then result.blocked = self.session:blocked(state.SessionCap) end
     if not result.blocked then

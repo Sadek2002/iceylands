@@ -46,12 +46,12 @@ function Picker.identity(parent, app, draft, change)
 end
 
 function Picker.mount(list, app, choose, options)
-    local exact = options and options.exactOnly
-    local search = Components.StackedField(list, "Item name", exact and "" or app.PickerQuery or "",
-        exact and "Search by item name or ID" or "Search items or pet tiers")
+    local independent = options and options.independent
+    local search = Components.StackedField(list, "Item name", independent and "" or app.PickerQuery or "",
+        "Search by item name, ID or pet tier")
     search.Name = "CatalogSearch"
     local pool, generation = {}, 0
-    local tiersHeading = not exact and Layout.Section(list, "Pet tiers").Parent
+    local tiersHeading = Layout.Section(list, "Pet tiers").Parent
     local itemsHeading = Layout.Section(list, "Items").Parent
     itemsHeading.LayoutOrder = 5
     local empty = Layout.Section(list, "No matching items.")
@@ -104,7 +104,7 @@ function Picker.mount(list, app, choose, options)
         if not list.Parent then return end
         generation += 1
         local job = generation
-        if not exact then app.PickerQuery = search.Text end
+        if not independent then app.PickerQuery = search.Text end
         local query = search.Text:lower():match("^%s*(.-)%s*$")
         local function current()
             return job == generation and list.Parent ~= nil
@@ -118,15 +118,13 @@ function Picker.mount(list, app, choose, options)
             if not current() then return end
             list.CanvasPosition = Vector2.zero
             local count = 0
-            if tiersHeading then
-                for _, tier in ipairs({ "Titanic", "Huge", "Gargantuan" }) do
-                    if tiers[tier]:lower():find(query, 1, true) then
-                        count += 1
-                        option(count, tiers[tier], "Pet", nil, { tier = tier, class = "Pet", finish = "Normal" })
-                    end
+            for _, tier in ipairs({ "Titanic", "Huge", "Gargantuan" }) do
+                if tiers[tier]:lower():find(query, 1, true) then
+                    count += 1
+                    option(count, tiers[tier], "Pet", nil, { tier = tier, class = "Pet", finish = "Normal" })
                 end
-                tiersHeading.Visible = count > 0
             end
+            tiersHeading.Visible = count > 0
             itemsHeading.Visible = #hits > 0
             empty.Text = app.Catalog and app.Catalog.isLoading() and "Loading catalog..." or "No matching items."
             empty.Parent.Visible = count == 0 and #hits == 0

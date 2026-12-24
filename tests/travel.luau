@@ -151,11 +151,18 @@ transfer = earlier
 local changed = open("g", pro)
 paused(changed)
 assert(changed.Scanner.sessionSpend == 35000)
+local empty = open("empty", normal, 84, true)
+empty.State.AutoBuy, empty.State.HopEnabled = true, true
+depart(empty, normal)
+local guarded = open("empty2", normal, 84, true)
+assert(not guarded.warning and guarded.State.AutoBuy and not guarded.State.HopEnabled)
 local memory = open("h", normal, 84, true)
+memory.State.Mode = "Single"
+memory.State.Single = { tier = "Titanic", class = "Pet", finish = "Normal", maxGems = 100 }
 memory.State.AutoBuy, memory.State.HopEnabled = true, true
 assert(memory.Scanner.session:reserve(800) and memory.Scanner.session:settle(true, 1000))
 depart(memory, normal)
 local continued = open("i", normal, 84, true)
-assert(continued.State.AutoBuy and continued.State.HopEnabled)
+assert(continued.State.AutoBuy and continued.State.HopEnabled and continued.State.Single.tier == "Titanic")
 assert(continued.Scanner.sessionSpend == 800 and continued.Scanner.session.ceiling == 200)
 print("Pending outcomes, newer accounting and in-memory continuity passed")

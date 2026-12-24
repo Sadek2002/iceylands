@@ -60,7 +60,7 @@ function SingleTarget.mount(page, list, app, commit)
             stack.SortOrder = Enum.SortOrder.LayoutOrder
             Picker.identity(preview, app, draft, openCatalog)
             local height = 58
-            if (draft.class or ""):lower() == "pet" and not draft.uid and not draft.tier then
+            if not draft.uid and (draft.tier or (draft.class or ""):lower() == "pet") then
                 local variant = PetFinish(preview, app, draft, draft.finish == nil)
                 height += 8 + variant.Size.Y.Offset
             end
@@ -92,9 +92,9 @@ function SingleTarget.mount(page, list, app, commit)
             close()
             -- A price and finish belong to one precise catalog identity.
             if draft and draft.name == item.name and draft.class == item.class
-                and not (draft.uid or draft.tier or draft.partial) then return end
+                and draft.tier == item.tier and not (draft.uid or draft.partial) then return end
             display(item)
-        end, { exactOnly = true })
+        end, { independent = true })
     end
 
     selectItem = Layout.Action(actions, "Select item", 134, 166, openCatalog, "primary")
@@ -102,9 +102,10 @@ function SingleTarget.mount(page, list, app, commit)
         local choices = open("Copy from Items")
         local count = 0
         for _, rule in ipairs(state.Items) do
-            if rule.name and not rule.uid and not rule.partial and not rule.tier then
+            if (rule.name or rule.tier) and not rule.uid and not rule.partial then
                 count += 1
-                Components.Button(choices, rule.name, Layout.Amount(rule.maxGems) .. "  " .. detail(rule),
+                local title = rule.name or Picker.describe(app, rule)
+                Components.Button(choices, title, Layout.Amount(rule.maxGems) .. "  " .. detail(rule),
                     "Choose", function()
                         local copy = Presets.Draft(rule)
                         copy.enabled, copy.rap = nil, nil
@@ -113,7 +114,7 @@ function SingleTarget.mount(page, list, app, commit)
                     end)
             end
         end
-        if count == 0 then Layout.Section(choices, "No exact named items saved.") end
+        if count == 0 then Layout.Section(choices, "No items or tiers available to copy.") end
     end)
     price:GetPropertyChangedSignal("Text"):Connect(function()
         if draft then draft.maxGems = price.Text end
