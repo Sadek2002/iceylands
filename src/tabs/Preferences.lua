@@ -14,10 +14,11 @@ local function sessionSummary(list, services)
     local scanner = services.Scanner
     local status = Layout.Text(Layout.Row(list, 40), "", 12, colors.Warning)
     status.TextWrapped = true
-    local function refreshBalance()
+    local function renderBalance(current)
         status.Text = scanner.session:blocked(state.SessionCap) or ""
         status.Parent.Visible = status.Text ~= ""
         local ok, value = pcall(services.Wallet.read)
+        if not current() then return end
         local sessionSpend = scanner.sessionSpend or 0
         if ok and value then
             balance.Text = ("Balance: %s • session spend: %s"):format(gems(value), gems(sessionSpend))
@@ -25,6 +26,7 @@ local function sessionSummary(list, services)
             balance.Text = "Balance unavailable  /  Spent " .. gems(sessionSpend)
         end
     end
+    local refreshBalance = services.Window:Poll(list, renderBalance)
     local reset = Layout.Row(list, 52)
     local hint = Layout.Text(reset, "Check your balance before clearing the session total.", 12, colors.Muted)
     hint.Size = UDim2.new(1, -148, 1, 0)
@@ -49,12 +51,6 @@ local function sessionSummary(list, services)
         refreshBalance()
     end)
 
-    task.spawn(function()
-        while balance.Parent do
-            pcall(refreshBalance)
-            task.wait(3)
-        end
-    end)
     return refreshBalance
 end
 
@@ -112,7 +108,7 @@ end
 function Preferences.Settings(page, app)
     local list = Layout.List(page, 0)
     Layout.Text(Layout.Row(list, 36), "Appearance", 21, nil, true)
-    Components.Toggle(list, "Low detail mode", "Reduce UI motion and disable the snow trail.", app.LowDetail, function(value)
+    Components.Toggle(list, "Low detail mode", "Black screen, quality 1, reduced effects.", app.LowDetail, function(value)
         app.Window:SetLowDetail(value)
     end, app)
     Layout.Section(list, "Notifications")

@@ -51,6 +51,7 @@ local function open(job, place, user, memoryOnly)
     local app = { Config = config, State = config:Load(config.Active), Scanner = scanner,
         Toasts = { Push = function(_, reason) error(reason) end }, Window = {},
         player = player, teleport = teleport }
+    function app.Window:SuspendGraphics(value) self.suspended = value end
     app.Window.Dirty, app.warning = travel.restore(app)
     scanner:setState(app.State)
     app.disconnect = travel.bind(app)
@@ -61,6 +62,7 @@ local normal, pro = constants.PlaceIds.Normal, constants.PlaceIds.Pro
 local phases = roblox.Enum.TeleportState
 local function depart(app, place)
     app.player.OnTeleport.fire(phases.Started, place)
+    assert(app.Window.suspended)
     assert(app.Scanner:cycle().blocked)
     app.player.OnTeleport.fire(phases.InProgress, place)
 end
@@ -109,10 +111,10 @@ print("Consecutive server changes, independent toggles, unsaved edits and spendi
 d.State.HopEnabled = true
 d.player.OnTeleport.fire(phases.Started, normal)
 d.player.OnTeleport.fire(phases.Failed, normal)
-assert(not d.Scanner.inTransit and transfer == "")
+assert(not d.Window.suspended and not d.Scanner.inTransit and transfer == "")
 d.player.OnTeleport.fire(phases.Started, normal)
 d.teleport.TeleportInitFailed.fire(d.player)
-assert(not d.Scanner.inTransit and transfer == "")
+assert(not d.Window.suspended and not d.Scanner.inTransit and transfer == "")
 assert(d.State.AutoBuy and d.State.HopEnabled)
 depart(d, normal)
 local valid = transfer

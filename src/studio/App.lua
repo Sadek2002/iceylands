@@ -22,7 +22,6 @@ function App.Mount(root)
         window:Destroy()
         root:Destroy()
     end
-    root.Destroying:Once(function() window:Destroy() end)
     Workspace.mount(app)
     window:SetHotkey(app.State.ToggleKey)
     return app

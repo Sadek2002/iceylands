@@ -36,6 +36,7 @@ local function signal(object, event)
 end
 
 for event, class in pairs({
+    ChildAdded = "Instance", ChildRemoved = "Instance",
     MouseEnter = "GuiObject", MouseLeave = "GuiObject",
     Activated = "GuiButton", InputBegan = "GuiObject", MouseButton1Down = "GuiButton", Destroying = "Instance",
 }) do
@@ -73,6 +74,8 @@ local function tween(_, object, info, goal)
     }
 end
 local services = {
+    Lighting = roblox.Instance.new("Lighting"),
+    Workspace = roblox.Instance.new("Workspace"),
     GuiService = { ReducedMotionEnabled = false },
     RunService = { PreRender = {} },
     UserInputService = {
@@ -113,7 +116,10 @@ local gui = roblox.Instance.new("ScreenGui")
 gui.AbsoluteSize = roblox.Vector2.new(1280, 720)
 local cache = {}
 local delayed = {}
+local latestThread
+local graphicsSettings = { SavedQualityLevel = roblox.Enum.SavedQualitySetting.Automatic }
 local environment = {
+    UserSettings = function() return { GameSettings = graphicsSettings } end,
     os = { clock = function() return clock end },
     task = { delay = function(seconds, callback)
         table.insert(delayed, { seconds = seconds, run = callback })
@@ -122,6 +128,7 @@ local environment = {
         local thread = coroutine.create(callback)
         local ok, err = coroutine.resume(thread, ...)
         if not ok then error(err, 0) end
+        latestThread = thread
         return thread
     end,
     wait = function() if coroutine.isyieldable() then return coroutine.yield() end end },
@@ -243,14 +250,58 @@ end
 local function pick(query, title)
     click("+ Add item")
     typeText(assert(gui:FindFirstChild("CatalogSearch", true)), query)
+    assert(delayed[#delayed].seconds == 0.12)
+    delayed[#delayed].run()
     find("TextLabel", title, gui:FindFirstChild("Inspector", true)).Parent.Activated.fire()
 end
 local function edit(title)
     label(title).Parent:FindFirstChild("EditItem").Activated.fire()
 end
 
+-- Keep rows across display refreshes, skip minimized work and abandon stale reads.
+do
+    local previous = cache["src/core/Booths.lua"]
+    local calls, suspend = 0, false
+    cache["src/core/Booths.lua"] = { readyListings = function()
+        calls += 1
+        if suspend then coroutine.yield() end
+        return { { name = "Mock", diamondCost = calls * 1000, amount = 1 } }
+    end }
+    click("Sniping")
+    local thread = latestThread
+    local first = label("Mock  •  1K")
+    window:Toggle()
+    assert(coroutine.resume(thread) and calls == 1)
+    window:Toggle()
+    assert(coroutine.resume(thread) and calls == 2)
+    assert(first == label("Mock  •  2K"))
+    suspend = true
+    assert(coroutine.resume(thread))
+    click("Items")
+    assert(coroutine.resume(thread))
+    assert(coroutine.resume(thread) and coroutine.status(thread) == "dead")
+    cache["src/core/Booths.lua"] = previous
+end
 label("RAP")
 label("No RAP")
+do
+    click("+ Add item")
+    local box = gui:FindFirstChild("CatalogSearch", true)
+    typeText(box, "robot")
+    local old = delayed[#delayed]
+    typeText(box, "test")
+    delayed[#delayed].run()
+    old.run()
+    local current = label("Luminous Test Egg").Parent
+    assert(current.Visible)
+    typeText(box, "robot")
+    delayed[#delayed].run()
+    assert(label("Robot").Parent == current)
+    typeText(box, "gourd")
+    click("Close")
+    delayed[#delayed].run()
+    assert(not app.ItemDraft)
+end
 assert(window.Limit.Text == "None")
 pick("robot", "Robot")
 fill("Max price", "21M")
@@ -357,6 +408,18 @@ click("Scan now")
 assert(delayed[#delayed].seconds == 12)
 delayed[#delayed].run()
 app.State.ToastDuration = 6
+-- Copy a specific saved finish, then edit its independent price.
+table.insert(app.State.Items, { name = "Robot", finish = "Rainbow", class = "Pet", maxGems = 7e6 })
+click("Single Item")
+click("Copy from Items")
+click("Choose", label("7M  Pet / Rainbow").Parent)
+assert(not app.State.Single)
+fill("Max price", "8M")
+click("Set target")
+assert(app.State.Single.finish == "Rainbow" and app.State.Single.maxGems == 8e6)
+assert(app.State.Items[3].maxGems == 7e6)
+table.remove(app.State.Items)
+click("Clear")
 -- Single Item target controls.
 click("Single Item")
 fill("Item name", "Robot")
@@ -578,6 +641,19 @@ local function requireChild(module)
     return packaged[module]
 end
 local App = requireChild(entry:FindFirstChild("src/studio/App.lua"))
+do
+    local root = roblox.Instance.new("ScreenGui")
+    root.Parent = screen
+    root.AbsoluteSize = roblox.Vector2.new(390, 844)
+    local testApp = App.Mount(root)
+    assert(testApp.Window.Compact)
+    testApp.Window:SetLowDetail(true)
+    assert(graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.QualityLevel1)
+    root.Destroying.fire()
+    assert(graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.Automatic)
+    assert(not testApp.Window.Backdrop.Visible)
+    root:Destroy()
+end
 local studio = App.Mount(gui)
 local function editField(title, text)
     local inspector = gui:FindFirstChild("Inspector", true) or studio.Window.Content
@@ -630,7 +706,21 @@ click("Save preset")
 assert(studio.Config.Profiles.Default.Items[1].rap == 105e6)
 click("Settings")
 click("", label("Low detail mode").Parent)
-assert(studio.LowDetail)
+assert(studio.LowDetail and studio.Window.Backdrop.Visible and gui:GetAttribute("LowDetailActive"))
+assert(studio.Toasts:_reducedMotion() and graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.QualityLevel1)
+studio.Window:Toggle()
+assert(studio.Window.Restore.Visible and studio.Window.Backdrop.Visible)
+click("Restore graphics")
+assert(not studio.LowDetail and not studio.Window.Backdrop.Visible and not gui:GetAttribute("LowDetailActive"))
+assert(graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.Automatic)
+studio.Window:Toggle()
+click("Low detail: Off")
+studio.Window:SuspendGraphics(true)
+assert(not studio.Window.Backdrop.Visible and studio.State.LowDetail and gui:GetAttribute("LowDetailActive") == nil)
+assert(graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.Automatic)
+studio.Window:SuspendGraphics(false)
+assert(studio.Window.Backdrop.Visible)
+
 click("Items")
 click("+ Add item")
 fill("Item name", "Second")
@@ -642,6 +732,7 @@ find("TextBox", "Second")
 click("Close")
 click("Presets")
 click("Load")
+assert(not studio.LowDetail and not studio.Window.Backdrop.Visible)
 click("Items")
 assert(#studio.State.Items == 1 and studio.State.Items[1].rap == 105e6)
 print("Glacier empty state, editor, confirmations, search, budget, motion, resizing and reload passed")
@@ -696,7 +787,9 @@ click("Save anyway")
 assert(studio.State.Items[2].enabled and not studio.State.Items[2].rap)
 studio.Toasts:Push("Preview")
 assert(#studio.Toasts.Visible > 0)
+studio.Window:SetLowDetail(true)
 studio.Destroy()
+assert(graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.Automatic)
 
 -- Run the actual packaged entry point, including its Studio and duplicate guards.
 local isStudio = false

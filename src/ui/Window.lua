@@ -9,14 +9,41 @@ local GuiService = game:GetService("GuiService")
 local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 local SnowflakeSymbol = utf8.char(0x2744)
 
+local LowDetail = Runtime.LoadModule("src/core/LowDetail.lua")
 local Window = {}
 Window.__index = Window
 
 function Window.new(root, services)
     local self = setmetatable({}, Window)
-    services.LowDetail = services.State.LowDetail == true
+    services.LowDetail = false
+    local ok, settings = pcall(function() return UserSettings().GameSettings end)
+    self.Graphics = LowDetail.new(game:GetService("Lighting"), game:GetService("Workspace"), function(err)
+        self:_graphicsFailure(err)
+    end, ok and settings or nil)
+    self.Root = root
     self.Services = services
     self.Tabs = {}
+
+    local backdrop = Layout.Row(root, 0)
+    backdrop.Name = "LowDetailBackdrop"
+    backdrop.BackgroundColor3 = Color3.new(0, 0, 0)
+    backdrop.BackgroundTransparency = 0
+    backdrop.BorderSizePixel = 0
+    backdrop.ZIndex = 0
+    backdrop.Active = true
+    backdrop.Size = UDim2.new(1, 200, 1, 200)
+    backdrop.Position = UDim2.fromOffset(-100, -100)
+    backdrop.Visible = false
+    self.Backdrop = backdrop
+    local restore = Layout.Action(root, "Restore graphics", 162, 0, function()
+        self:SetLowDetail(false)
+        if self.Selected == "Settings" then self:SelectTab("Settings") end
+    end)
+    restore.Name = "RestoreGraphics"
+    restore.AnchorPoint = Vector2.new(0.5, 0)
+    restore.Position = UDim2.new(0.5, 0, 0, 12)
+    restore.Visible = false
+    self.Restore = restore
 
     local frame = Instance.new("Frame")
     frame.Name = "MainWindow"
@@ -91,7 +118,7 @@ function Window.new(root, services)
     self.Summary = Layout.Text(footer, "", 12, colors.Muted)
     self.Summary.Size = UDim2.new(1, -170, 1, 0)
     self.Detail = Layout.Action(footer, "Low detail: Off", 135, 0, function()
-        self:SetLowDetail(not services.LowDetail)
+        self:SetLowDetail(not self.Graphics:Pending() and not services.LowDetail)
         if self.Selected == "Settings" then self:SelectTab("Settings") end
     end)
     self.Detail.BackgroundTransparency = 1
@@ -144,9 +171,10 @@ function Window.new(root, services)
     local minimizeButton = Layout.Action(header, "—", 34, 20, self.Toggle)
     minimizeButton.TextSize = 17
 
-    self.Root = root
     self.TabArea = tabArea
-    self:Refresh()
+    root.Destroying:Once(function() self:Destroy() end)
+    frame.Destroying:Once(function() self:Destroy() end)
+    self:SetLowDetail(services.State.LowDetail == true, true)
     self.HotkeyConnection = nil
     self.HotkeyCapture = false
     return self
@@ -205,6 +233,22 @@ function Window:SetHotkeyCapture(enabled)
 end
 
 function Window:Destroy()
+    if self.Destroyed then return end
+    self.Destroyed = true
+    local ok, reason = self.Graphics:Stop()
+    if not ok then
+        local graphics = self.Graphics
+        warn("Low detail cleanup will retry", reason)
+        task.defer(function()
+            local restored, err = graphics:Stop()
+            if not restored then warn("Low detail cleanup incomplete", err) end
+        end)
+    end
+    if self.Root.Parent then
+        self.Backdrop.Visible, self.Restore.Visible = false, false
+        if self.Root.DisplayOrder == self.Raised then self.Root.DisplayOrder = self.NormalOrder end
+        self.Root:SetAttribute("LowDetailActive", nil)
+    end
     if self.HotkeyConnection then
         self.HotkeyConnection:Disconnect()
         self.HotkeyConnection = nil
@@ -226,11 +270,43 @@ function Window:RulesChanged()
     self:Refresh()
 end
 
-function Window:SetLowDetail(value)
+function Window:_graphicsFailure(err)
+    self.Services.LowDetail, self.Services.State.LowDetail = false, false
+    warn("Low detail change failed", err)
+    self:Refresh()
+    if self.Selected == "Settings" then self:SelectTab("Settings") end
+    self.Services.Toasts:Push(self.Graphics:Pending()
+        and "Some effects could not be restored. Select Retry restore."
+        or "Low detail unavailable. Changes rolled back.")
+end
+
+function Window:SuspendGraphics(suspended)
+    if self.Destroyed or self.Suspended == suspended then return end
+    self.Suspended = suspended
+    self:SetLowDetail(self.Services.State.LowDetail, true)
+end
+
+function Window:SetLowDetail(value, loading)
+    if self.Destroyed then return end
+    local ok, reason = self.Graphics:Set(value and not self.Suspended)
+    if not ok then
+        self:_graphicsFailure(reason)
+        return
+    end
     self.Services.LowDetail = value
     self.Services.State.LowDetail = value
-    self:SetDirty(true)
+    if not loading then self:SetDirty(true) end
     self:Refresh()
+    if not loading and not self.Suspended then
+        if value then
+            local effects, shadows, lowest = self.Graphics:Status()
+            self.Services.Toasts:Push(("%s / %d effects paused / %s"):format(
+                lowest and "Quality 1" or "Quality unavailable", effects,
+                shadows and "Shadows paused" or "Shadows already off"))
+        else
+            self.Services.Toasts:Push("Low detail off. Graphics restored.")
+        end
+    end
 end
 
 function Window:Refresh()
@@ -249,12 +325,28 @@ function Window:Refresh()
     elseif not self.Budget.Visible then
         self.Summary.Text ..= "    /    Session limit: " .. cap
     end
+    local active = self.Services.LowDetail and not self.Suspended
+    self.Backdrop.Visible = active
+    self.Restore.Visible = active and self.Services.Minimized == true
+    if active and not self.Raised then
+        self.NormalOrder = self.Root.DisplayOrder
+        self.Raised = math.max(100, self.NormalOrder)
+        self.Root.DisplayOrder = self.Raised
+    elseif not active and self.Raised then
+        if self.Root.DisplayOrder == self.Raised then self.Root.DisplayOrder = self.NormalOrder end
+        self.Raised = nil
+    end
+    if self.Graphics:Pending() or self.Suspended then
+        self.Root:SetAttribute("LowDetailActive", nil)
+    else
+        self.Root:SetAttribute("LowDetailActive", active)
+    end
     self.Frame.BackgroundTransparency = self.Services.LowDetail and 0 or 0.045
     self.Summary.TextSize = self.Compact and 11 or 12
     self.Summary.Size = UDim2.new(1, self.Compact and -112 or -148, 1, 0)
     self.Detail.Size = UDim2.fromOffset(self.Compact and 108 or 135, 34)
     self.Detail.TextSize = self.Compact and 11 or 13
-    self.Detail.Text = self.Services.LowDetail and "Low detail: On" or "Low detail: Off"
+    self.Detail.Text = self.Graphics:Pending() and "Retry restore" or self.Services.LowDetail and "Low detail: On" or "Low detail: Off"
     self.Detail.TextColor3 = self.Services.LowDetail and colors.Success or colors.Muted
 end
 
@@ -301,6 +393,29 @@ function Window:AddTab(name, _, mount)
     end)
     self.Tabs[name] = { Button = button, Icon = icon, Line = line, Padding = padding, Mount = mount }
     self:Arrange()
+end
+
+-- UI polling is scoped to the current view. A read may yield across a tab
+-- change, so the callback must check current() again before touching widgets.
+function Window:Poll(view, refresh)
+    local function current()
+        return not self.Destroyed and view.Parent ~= nil and not self.Services.Minimized
+    end
+    local busy = false
+    local function tick()
+        if busy or not current() then return end
+        busy = true
+        local ok, err = pcall(refresh, current)
+        busy = false
+        if not ok then warn("Could not refresh view", err) end
+    end
+    task.spawn(function()
+        while view.Parent and not self.Destroyed do
+            tick()
+            task.wait(3)
+        end
+    end)
+    return tick
 end
 
 function Window:SelectTab(name)

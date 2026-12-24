@@ -4,9 +4,17 @@
 -- Every require is guarded; a failed refresh keeps the previous cache.
 local LiveCatalog = {}
 
-local CLASS_NAMES = { "Pet", "Egg", "Currency" }
+local CLASS_NAMES = {
+    "Pet", "Egg", "Currency", "Card", "Charm", "Potion", "XPPotion", "Enchant",
+    "Consumable", "Fruit", "Seed", "Tool", "Pickaxe", "Hoverboard", "Ultimate",
+    "Lootbox", "Box", "Misc", "ToolEnchant", "PickaxeEnchant", "CropSeed", "GardenCrop",
+}
+local background, revision = false, 0
+local listeners = {}
+local SLICE = 0.0015
 local cache, loading, retryAt
 local RETRY_SECONDS = 3
+local retryDelay = RETRY_SECONDS
 
 local function fetch(root, ...)
     local node = root
@@ -37,7 +45,56 @@ local function fetch(root, ...)
     return node
 end
 
-local function build(retry)
+-- Yield between batches. Readers continue using the last complete snapshot.
+local function slicer(current)
+    local deadline = os.clock() + SLICE
+    return function()
+        if os.clock() >= deadline then
+            task.wait()
+            if not current() then return false end
+            deadline = os.clock() + SLICE
+        end
+        return true
+    end
+end
+
+-- table.sort cannot yield. Sort small runs, then merge with checkpoints.
+local function sortIds(ids, step)
+    local width, count = 512, #ids
+    if not step or count <= width then
+        table.sort(ids)
+        return ids
+    end
+    for first = 1, count, width do
+        local run = table.move(ids, first, math.min(count, first + width - 1), 1, {})
+        table.sort(run)
+        table.move(run, 1, #run, first, ids)
+        if not step() then return nil end
+    end
+    local output = table.create(count)
+    while width < count do
+        for first = 1, count, width * 2 do
+            local middle = math.min(count, first + width - 1)
+            local last = math.min(count, middle + width)
+            local left, right = first, middle + 1
+            for i = first, last do
+                if right > last or (left <= middle and ids[left] < ids[right]) then
+                    output[i] = ids[left]
+                    left += 1
+                else
+                    output[i] = ids[right]
+                    right += 1
+                end
+                if i % 256 == 0 and not step() then return nil end
+            end
+        end
+        ids, output = output, ids
+        width *= 2
+    end
+    return ids
+end
+
+local function build(retry, step)
     local ok, types = pcall(function()
         local RS = game:GetService("ReplicatedStorage")
         local module = fetch(RS, "Library", "Items", "Types")
@@ -67,18 +124,20 @@ local function build(retry)
     -- A missing optional directory should not rebuild a large index on each retry.
     if retry and cache and not gained then return cache end
     local byClass, unique, ids = {}, {}, {}
-    local incomplete = false
+    local incomplete, visited = false, 0
     for _, className in ipairs(CLASS_NAMES) do
         local directory = directories[className]
         local entries = {}
         if directory then
             for id, record in pairs(directory) do
+                visited += 1
+                if step and visited % 128 == 0 and not step() then return nil end
                 if type(id) == "string" and type(record) == "table" then
                     local name = record.DisplayName or record.Name or record.name or record.Title or record.title
                     entries[id] = {
                         id = id, class = className,
                         name = type(name) == "string" and name or nil,
-                        icon = record.Icon or record.icon or record.thumbnail,
+                        icon = record.Icon or record.icon or record.thumbnail or record.goldenThumbnail,
                     }
                 end
             end
@@ -89,6 +148,8 @@ local function build(retry)
         else
             byClass[className] = entries
             for id, entry in pairs(entries) do
+                visited += 1
+                if step and visited % 128 == 0 and not step() then return nil end
                 if unique[id] == nil then
                     unique[id] = entry
                     table.insert(ids, id)
@@ -100,7 +161,8 @@ local function build(retry)
     end
     if #ids == 0 then return nil end
 
-    table.sort(ids)
+    ids = sortIds(ids, step)
+    if not ids then return nil end
     local ordered, keys, labels = table.create(#ids), table.create(#ids), table.create(#ids)
     local i = 0
     local function add(entry)
@@ -109,7 +171,8 @@ local function build(retry)
         keys[i] = entry.id:lower()
         labels[i] = entry.name and entry.name:lower() or ""
     end
-    for _, id in ipairs(ids) do
+    for index, id in ipairs(ids) do
+        if step and index % 128 == 0 and not step() then return nil end
         if unique[id] then
             add(unique[id])
         else
@@ -127,24 +190,63 @@ end
 function LiveCatalog.refresh(retry)
     if loading then return false end
     loading = true
-    local ok, snapshot = pcall(build, retry)
+    local job = revision
+    local step = background and slicer(function() return job == revision end) or nil
+    local ok, snapshot = pcall(build, retry, step)
+    if job ~= revision then return false end
     loading = false
+    local previous = cache
     if ok and snapshot then cache = snapshot end
     if not ok or not snapshot or snapshot.incomplete then
-        retryAt = os.clock() + RETRY_SECONDS
+        if background and retry and previous and previous == cache then
+            retryDelay = math.min(retryDelay * 2, 60)
+        else
+            retryDelay = RETRY_SECONDS
+        end
+        retryAt = os.clock() + retryDelay
     else
         retryAt = nil
+    end
+    if previous ~= cache or (not retry and not cache) then
+        for callback in pairs(listeners) do task.defer(callback) end
     end
     return ok and snapshot ~= nil
 end
 
+function LiveCatalog.isLoading()
+    return background and not cache and (loading or not retryAt)
+end
+
+function LiveCatalog.observe(view, callback)
+    listeners[callback] = true
+    view.Destroying:Once(function() listeners[callback] = nil end)
+end
+
+function LiveCatalog.start()
+    background = true
+    retryDelay = RETRY_SECONDS
+    local job = revision
+    task.defer(function()
+        if job == revision then LiveCatalog.refresh() end
+    end)
+end
+
+function LiveCatalog.stop()
+    revision += 1
+    table.clear(listeners)
+    background, loading, cache, retryAt = false, false, nil, nil
+end
+
 local function current()
-    if not loading and not cache and not retryAt then
+    if not background and not loading and not cache and not retryAt then
         LiveCatalog.refresh()
     elseif not loading and retryAt and os.clock() >= retryAt then
         retryAt = os.clock() + RETRY_SECONDS
         if task and task.defer then
-            task.defer(LiveCatalog.refresh, true)
+            local job = revision
+            task.defer(function()
+                if job == revision then LiveCatalog.refresh(true) end
+            end)
         else
             LiveCatalog.refresh(true)
         end
@@ -191,14 +293,16 @@ function LiveCatalog.suggestions(limit)
     return hits
 end
 
-function LiveCatalog.search(query, limit)
+function LiveCatalog.search(query, limit, currentQuery)
     query = (query or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
     local hits = {}
     if query == "" or (limit and limit < 1) then return hits end
     local snapshot = current()
     if not snapshot then return hits end
     local keys, labels, ordered = snapshot.keys, snapshot.labels, snapshot.ordered
+    local step = currentQuery and slicer(currentQuery)
     for i = 1, #ordered do
+        if step and i % 256 == 0 and not step() then return {} end
         if keys[i]:find(query, 1, true) or labels[i]:find(query, 1, true) then
             table.insert(hits, table.clone(ordered[i]))
             if limit and #hits >= limit then break end

@@ -26,6 +26,31 @@ The icon is drawn locally. The small white snow trail only appears during a drag
 Reduced motion disables the trail and skips the window and tab transitions.
 Use **Settings** for low detail mode, alerts, the toggle key and UI removal.
 
+## Low detail
+
+Use the footer or **Settings** to turn low detail on and off. Iceylands stays
+visible over a black background. When minimized, the snowflake and **Restore
+graphics** remain available. The backdrop covers the scene. The 3D renderer
+can still run behind it.
+
+The toggle requests graphics quality 1 and reports whether the saved quality
+changed or was already at level 1. Some clients do not allow this preference to
+be changed. It pauses global shadows, enabled post effects on Lighting and the
+current camera, and extra UI motion. It leaves Atmosphere and world objects alone.
+The balance and offers displays stop polling while minimized.
+
+Turning the mode off, removing the UI or starting a server change restores
+the previous settings, including Automatic. A quality change made separately
+in Roblox takes precedence. **Retry restore** appears if a write fails.
+A forced client shutdown can prevent cleanup. Check Roblox graphics settings
+if that happens.
+
+To measure the effect, run `tools/PerformanceCheck.client.luau` as a separate
+LocalScript alongside the updated Studio preview. Follow the OFF, ON, OFF
+prompts in Output and keep the view and frame cap fixed. The sampler checks
+the active mode and backdrop before and during each interval. Render times
+are per frame. They do not measure total CPU utilization or power consumption.
+
 ## Items
 
 - Use **+ Add item** to search the catalog by display name or ID. Pick a result
@@ -40,7 +65,8 @@ Use **Settings** for low detail mode, alerts, the toggle key and UI removal.
   to sort by name, price or enabled status. Use the switch to pause a rule.
 - Watchlist names usually hold the directory id, so matching accepts the id or
   the resolved display name. Partial rules are for manual alerts only.
-- Catalog searches use a sorted, case-insensitive index. Entries with the
+- Catalog searches use a sorted, case-insensitive index built across frames.
+  Typed searches wait 120 ms for a pause in typing. Entries with the
   same ID in different classes remain separate. A missing directory can
   become available later without a restart.
 - Select a row to edit it. Wide windows open a side panel. You can switch tabs without losing the draft.
@@ -56,6 +82,8 @@ They close after the configured duration or when you select **×**.
 New installations start with an empty list. Cold starts, loading a preset and
 importing JSON all pause Auto buy and Auto hop. Review the current rules and
 budget before enabling either setting. Single Item mode uses its own target.
+**Copy from Items** fills the draft from a specific class, finish and price.
+Select **Set target** to apply it. Later watchlist edits leave the target alone.
 Item List mode uses enabled rules. Partial rules never authorize a purchase.
 
 Only one scan or manual action can run at a time. The scan interval has a
@@ -136,6 +164,9 @@ same selection as `"variants": ["Golden"]`. Omit both fields for any finish.
 A UID is unique across rows regardless of finish.
 
 ## Tests
+
+Run `lune run tests/lowdetail.luau` for restoration, failure handling and camera swaps.
+Run `lune run tests/performance.luau` to check the sampler with synthetic frame data.
 
 Run `lune run tests/presets.luau` for JSON, persistence and validation tests.
 Run `lune run tests/ui.luau` to exercise the UI with simulated input and local
