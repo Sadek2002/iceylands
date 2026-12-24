@@ -45,6 +45,30 @@ function Window.new(root, services)
     restore.Visible = false
     self.Restore = restore
 
+    local stop = Layout.Action(root, "Stop auto hop", 150, 0, function()
+        if self.Destroyed or not services.Minimized or not services.State.HopEnabled then return end
+        services.State.HopEnabled = false
+        self:RulesChanged()
+        if self.OnHopStopped then self.OnHopStopped() end
+        services.Toasts:Push("Auto hop stopped.")
+    end)
+    stop.Name = "StopAutoHop"
+    stop.Visible = false
+    stop.AnchorPoint = Vector2.new(0.5, 0)
+    stop.Size = UDim2.fromOffset(150, 44)
+    stop.BackgroundColor3 = colors.Danger
+    stop.TextColor3 = colors.Black
+    stop.ZIndex = 5
+    Instance.new("UIPadding", stop).PaddingLeft = UDim.new(0, 12)
+    local square = Layout.Row(stop, 10)
+    square.Size = UDim2.fromOffset(10, 10)
+    square.BackgroundColor3 = colors.Black
+    square.BackgroundTransparency = 0
+    square.BorderSizePixel = 0
+    square.Position = UDim2.new(0, 4, 0.5, -5)
+    Layout.Round(square, 2)
+    self.StopHop = stop
+
     local frame = Instance.new("Frame")
     frame.Name = "MainWindow"
     frame.Visible = not services.Minimized
@@ -65,44 +89,6 @@ function Window.new(root, services)
     local title = Layout.Text(header, Constants.Name, 18, colors.Text, true)
     title.Position = UDim2.fromOffset(50, 0)
     title.Size = UDim2.new(0, 101, 1, 0)
-
-    local stop = Layout.Action(header, "Stop auto hop", 150, 0, function()
-        if self.Destroyed or not services.State.HopEnabled then return end
-        services.State.HopEnabled = false
-        self:RulesChanged()
-        if self.OnHopStopped then self.OnHopStopped() end
-        services.Toasts:Push("Auto hop stopped.")
-    end)
-    stop.Name = "StopAutoHop"
-    stop.Visible = false
-    stop.BackgroundColor3 = colors.Danger
-    stop.TextColor3 = colors.Black
-    stop.ZIndex = 5
-    Instance.new("UIPadding", stop).PaddingLeft = UDim.new(0, 12)
-    local square = Layout.Row(stop, 10)
-    square.Size = UDim2.fromOffset(10, 10)
-    square.BackgroundColor3 = colors.Black
-    square.BackgroundTransparency = 0
-    square.BorderSizePixel = 0
-    square.Position = UDim2.new(0, 4, 0.5, -5)
-    Layout.Round(square, 2)
-    self.StopHop = stop
-
-    -- Share one action between the title slot and the minimized overlay.
-    function self:RefreshShortcuts()
-        local floating = services.Minimized == true
-        local enabled = services.State.HopEnabled == true
-        local top = self.Compact and 60 or 12
-        logo.Visible, title.Visible = not enabled, not enabled
-        local parent = floating and root or header
-        if stop.Parent ~= parent then stop.Parent = parent end
-        stop.AnchorPoint = floating and Vector2.new(0.5, 0) or Vector2.new(0, 0.5)
-        stop.Position = floating and UDim2.new(0.5, 0, 0, top) or UDim2.new(0, 12, 0.5, 0)
-        stop.Size = UDim2.fromOffset(150, floating and 44 or 38)
-        stop.Visible = enabled
-        restore.Position = UDim2.new(0.5, 0, 0, top + (enabled and 52 or 0))
-    end
-
     self.PageName = Layout.Text(header, "", 16, colors.Text, true)
     self.PageName.Position = UDim2.fromOffset(216, 0)
     self.PageName.Size = UDim2.new(1, -520, 1, 0)
@@ -369,7 +355,10 @@ function Window:Refresh()
     local active = self.Services.LowDetail and not self.Suspended
     self.Backdrop.Visible = active
     self.Restore.Visible = active and self.Services.Minimized == true
-    self:RefreshShortcuts()
+    local top = self.Compact and 60 or 12
+    self.StopHop.Visible = state.HopEnabled and self.Services.Minimized == true
+    self.StopHop.Position = UDim2.new(0.5, 0, 0, top)
+    self.Restore.Position = UDim2.new(0.5, 0, 0, top + (self.StopHop.Visible and 52 or 0))
     if active and not self.Raised then
         self.NormalOrder = self.Root.DisplayOrder
         self.Raised = math.max(100, self.NormalOrder)

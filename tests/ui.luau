@@ -703,7 +703,7 @@ click("", label("Auto hop").Parent)
 assert(app.State.HopEnabled)
 do
     local stop = find("TextButton", "Stop auto hop")
-    assert(stop.Visible and stop.Parent.Name == "WindowHeader")
+    assert(not stop.Visible and stop.Parent == gui)
     local before = app.Scanner.generation
     local autoBuy, spent, reserve = app.State.AutoBuy, app.Scanner.sessionSpend, app.State.Reserve
     app.Scanner.pendingHop, app.Scanner.idleSince = 123, 116
@@ -725,11 +725,7 @@ do
     window:Toggle()
     assert(not label("Hop delay (s)").Parent.Parent.Visible)
     click("", label("Auto hop").Parent)
-    assert(app.State.HopEnabled and stop.Visible and stop.Parent.Name == "WindowHeader")
-    stop.Activated.fire()
-    assert(not app.State.HopEnabled and not stop.Visible and not app.Minimized)
-    click("", label("Auto hop").Parent)
-    assert(app.State.HopEnabled)
+    assert(app.State.HopEnabled and not stop.Visible and not app.Minimized)
 end
 app.Scanner.pendingHop = 123
 click("Items")
@@ -934,7 +930,7 @@ do
             snowflake.InputBegan.fire(tapIcon)
             release(tapIcon)
             assert(panel.Visible and not active.Minimized and not snowflake.Visible)
-            assert(active.State.HopEnabled and not active.Window.Dirty)
+            assert(active.State.HopEnabled and not active.Window.Dirty and not stop.Visible)
         end
         active.Destroy()
     end
