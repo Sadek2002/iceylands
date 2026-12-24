@@ -58,7 +58,10 @@ are per frame. They do not measure total CPU utilization or power consumption.
 - Choose **All Huges**, **All Titanics** or **All Gargantuan** for an entire
   pet tier. These rules require the `Pet` category and look for the tier text
   in the display name (or ID if the name is missing). They skip other and
-  unknown categories. Select Normal, Gold or Rainbow and toggle Shiny independently.
+  unknown categories. Choose **Any** in Items or Single Item to include Normal,
+  Gold, Rainbow, Shiny, Shiny Gold and Shiny Rainbow under one maximum price.
+  **Any** clears individual finishes and hides Shiny. Choosing a specific finish
+  turns **Any** off. New tier rules still start at Normal.
   **Multiple** groups finishes under one price. **Add another finish** starts a
   separate rule for the next unused finish with blank price and RAP.
 - Enter whole gems or shorthand like `20.3M`. RAP is an optional reference

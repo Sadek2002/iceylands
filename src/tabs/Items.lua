@@ -155,7 +155,7 @@ function Watchlist.Mount(page, app)
         row.BackgroundColor3 = selected and colors.PanelLight or colors.Panel
         Layout.Round(row, 6)
         local titleText, icon = Picker.describe(app, item)
-        local finish = item.variants and table.concat(item.variants, ", ") or item.finish
+        local finish = Picker.finishLabel(item)
         local meta = item.class or item.tier or "Item"
         if finish then meta ..= "  /  " .. finish:gsub("Golden", "Gold") end
         if item.partial then meta ..= "  /  Partial (manual only)" end

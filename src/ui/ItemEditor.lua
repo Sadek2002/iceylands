@@ -62,7 +62,7 @@ function Editor.Mount(parent, app)
         Layout.Action(Layout.Row(list, 36), "Choose pet tier", 140, 0, pick)
     end
 
-    local multi = app.MultiFinish or draft.variants ~= nil or (index ~= nil and not draft.finish)
+    local multi = app.MultiFinish or draft.variants ~= nil or (index ~= nil and not draft.finish and not draft.tier)
     local variant, refreshFinish = PetFinish(list, app, draft, multi, function() invalidate() end)
 
     local function duplicate(candidate, except)

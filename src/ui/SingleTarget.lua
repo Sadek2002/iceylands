@@ -8,7 +8,7 @@ local colors = Runtime.LoadModule("src/shared/Theme.lua").Colors
 local SingleTarget = {}
 
 local function detail(item)
-    local finish = item.finish or (item.variants and table.concat(item.variants, ", "))
+    local finish = Picker.finishLabel(item)
     if item.class and finish then return item.class .. " / " .. finish end
     return item.class or finish or ""
 end
@@ -61,7 +61,8 @@ function SingleTarget.mount(page, list, app, commit)
             Picker.identity(preview, app, draft, openCatalog)
             local height = 58
             if not draft.uid and (draft.tier or (draft.class or ""):lower() == "pet") then
-                local variant = PetFinish(preview, app, draft, draft.finish == nil)
+                local multi = draft.variants ~= nil or (not draft.tier and not draft.finish)
+                local variant = PetFinish(preview, app, draft, multi)
                 height += 8 + variant.Size.Y.Offset
             end
             preview.Size = UDim2.new(1, 0, 0, height)
