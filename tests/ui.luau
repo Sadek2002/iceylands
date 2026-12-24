@@ -96,12 +96,14 @@ local services = {
                     Types = {
                         Pet = {
                             Directory = {
+                                ["Shared Identifier"] = { name = "Matching Name" },
                                 ["Gourd Piggy"] = { name = "Gourd Piggy", thumbnail = "rbxassetid://100" },
                                 ["Robot"] = { name = "Robot", thumbnail = "rbxassetid://50" },
                             },
                         },
                         Egg = {
                             Directory = {
+                                ["Shared Identifier"] = { name = "Matching Name" },
                                 ["Exclusive Egg 75"] = { name = "Exclusive Egg 75", icon = "rbxassetid://75" },
                                 ["Test Egg Alpha"] = { name = "Luminous Test Egg", icon = "rbxassetid://900" },
                             },
@@ -420,15 +422,54 @@ assert(app.State.Single.finish == "Rainbow" and app.State.Single.maxGems == 8e6)
 assert(app.State.Items[3].maxGems == 7e6)
 table.remove(app.State.Items)
 click("Clear")
--- Single Item target controls.
-click("Single Item")
-fill("Item name", "Robot")
-fill("Max price", "20.3M")
-click("Set target")
-assert(app.State.Single and app.State.Single.name == "Robot")
-find("TextLabel", "Target: Robot • max 20.3M")
-click("Clear")
-assert(not app.State.Single)
+-- Single Item must distinguish identical IDs and labels across categories.
+do
+    app.PickerQuery = "Robot"
+    local function matchingResult(action, class)
+        click(action)
+        local dialog = assert(gui:FindFirstChild("SingleItemPicker", true))
+        local box = assert(dialog:FindFirstChild("CatalogSearch", true))
+        assert(box.Text == "" and not pcall(find, "TextLabel", "Pet tiers", dialog))
+        typeText(box, "Matching Name")
+        assert(delayed[#delayed].seconds == 0.12)
+        delayed[#delayed].run()
+        local row = find("TextLabel", class, dialog).Parent
+        find("TextLabel", "Matching Name", row)
+        find("TextLabel", "Shared Identifier", row)
+        return row, box
+    end
+    local pet = matchingResult("Select item", "Pet")
+    pet.Activated.fire()
+    label("Pet  /  Shared Identifier")
+    click("Gold")
+    click("", label("Shiny").Parent)
+    fill("Max price", "20.3M")
+    click("Set target")
+    local target = app.State.Single
+    assert(target.name == "Shared Identifier" and target.class == "Pet")
+    assert(target.finish == "Shiny Golden" and target.maxGems == 20.3e6)
+    local stale, box = matchingResult("Change", "Egg")
+    typeText(box, "Robot")
+    stale.Activated.fire()
+    click("Cancel")
+    assert(app.State.Single == target and app.SingleDraft.class == "Pet")
+    local egg = matchingResult("Change", "Egg")
+    egg.Activated.fire()
+    label("Egg  /  Shared Identifier")
+    assert(not app.SingleDraft.finish and not pcall(label, "Shiny"))
+    assert(find("TextBox", nil, label("Max price").Parent).Text == "")
+    click("Set target")
+    assert(app.State.Single == target)
+    fill("Max price", "50M")
+    click("Set target")
+    assert(app.State.Single.class == "Egg" and app.State.Single.name == "Shared Identifier")
+    assert(app.State.Single.maxGems == 50e6 and not app.State.Single.finish)
+    label("Target: Matching Name / Egg • max 50M")
+    assert(app.PickerQuery == "Robot" and #app.State.Items == 2)
+    app.PickerQuery = nil
+    click("Clear")
+    assert(not app.State.Single and not app.SingleDraft)
+end
 click("Item List")
 -- The hop route follows the mode; there is no separate selector any more.
 find("TextLabel", "Random plaza hop • joins any Trading Plaza server (Item List mode)")

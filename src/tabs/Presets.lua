@@ -17,6 +17,7 @@ function PresetTab.Mount(page, services)
             message ..= " Auto buy and auto hop paused."
         end
         services.State = state
+        services.SingleDraft = nil
         services.ItemDraft, services.ItemIndex, services.ItemSource = nil, nil, nil
         window:SetLowDetail(state.LowDetail, true)
         services.Picking, services.PickerQuery, services.MultiFinish = nil, nil, nil

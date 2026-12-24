@@ -96,6 +96,11 @@ do
     end
 
     local scanner = Scanner.new({ Push = function() end })
+    for _, class in ipairs({ "Pet", "Egg" }) do
+        local choices = scanner:stackCandidates({ name = "Shared Identifier", class = class })
+        assert(#choices == 1 and choices[1].className == class, "Single keeps the chosen category")
+    end
+    assert(#scanner:stackCandidates({ name = "Shared Identifier" }) == 2, "legacy targets keep both categories")
     local state = { Mode = "Single", Single = { name = "Titanic Dragon", class = "Pet" } }
     scanner:hop(state)
     assert(calls[1] == "terminal:Pet:Titanic Dragon:1", "hop: Single targets the terminal search with the raw id")
@@ -151,6 +156,15 @@ do
     assert(Booths.itemMatch({ tier = "Titanic" }, titanicPet) == true, "match: tier rule hits a titanic pet")
     assert(Booths.itemMatch({ tier = "Titanic" }, offer("u2", "Huge Dragon", "Pet", 50)) == false, "match: tier rule rejects other tiers")
     assert(Booths.itemMatch({ tier = "Titanic" }, offer("u3", "Titanic Present", "Egg", 50)) == false, "match: tier rule rejects non-pets")
+    local allTitanics = { Items = { { tier = "Titanic", class = "Pet" } }, AutoBuy = true }
+    assert(Booths.ruleMatch(allTitanics, titanicPet) == allTitanics.Items[1])
+    for _, class in ipairs({ "Lootbox", "Gift", "Misc", "Egg" }) do
+        local gift = Booths.normalizeItem({ class = class, data = { id = "Titanic Gift" } })
+        gift.name = "Titanic Gift"
+        assert(not Booths.ruleMatch(allTitanics, gift), "All Titanics rejects " .. class)
+    end
+    assert(not Booths.ruleMatch(allTitanics, offer("missing", "Titanic Gift", nil, 50)),
+        "All Titanics requires a known Pet category")
     assert(Booths.itemMatch({ tier = "Huge" }, offer("u4", "Huge Sloth", "Pet", 50)) == true, "match: huge tier rule")
     assert(Booths.itemMatch({ tier = "Gargantuan" }, offer("u5", "Gargantuan Whale", "Pet", 50)) == true, "match: gargantuan tier rule")
     -- Combined tier + finish rules still apply the finish.
