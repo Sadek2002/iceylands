@@ -6,7 +6,6 @@ local Presets = Runtime.LoadModule("src/core/Presets.lua")
 local Wallet = Runtime.LoadModule("src/core/Wallet.lua")
 local Http = game:GetService("HttpService")
 local Teleport = game:GetService("TeleportService")
-local player = game:GetService("Players").LocalPlayer
 local Targets = Runtime.LoadModule("src/core/Targets.lua")
 local TravelState = {}
 
@@ -28,7 +27,7 @@ local function save(services, destination)
     local state = assert(Config.snapshot(services.State))
     state.LowDetail = services.LowDetail == true
     local data = {
-        source = game.JobId, destination = destination, user = player.UserId, time = os.time(),
+        source = game.JobId, destination = destination, user = services.Player.UserId, time = os.time(),
         active = services.Config.Active, state = state, dirty = services.Window.Dirty == true,
         lowDetail = services.LowDetail == true, spent = session.spent, ceiling = session.ceiling,
         files = session.files, revision = session.revision,
@@ -42,7 +41,7 @@ local function take(services)
     clear()
     local data = Http:JSONDecode(text)
     assert(type(data.source) == "string" and data.source ~= "" and data.source ~= game.JobId)
-    assert(data.user == player.UserId and data.destination == game.PlaceId and game.GameId == Constants.GameId)
+    assert(data.user == services.Player.UserId and data.destination == game.PlaceId and game.GameId == Constants.GameId)
     local age = os.time() - data.time
     assert(age >= 0 and age <= MAX_AGE)
     local config, session = services.Config, services.Scanner.session
@@ -51,6 +50,10 @@ local function take(services)
     assert(type(data.state) == "table" and data.state.Items ~= nil)
     -- Older sessions carried this appearance preference outside the preset.
     if data.state.LowDetail == nil then data.state.LowDetail = data.lowDetail == true end
+    -- An in-progress Single Item session from before the toggle was target-only.
+    if data.state.IncludeWatchlist == nil then
+        data.state.IncludeWatchlist = data.state.Mode ~= "Single"
+    end
     -- A partial copy must never silently inherit zero spending limits.
     for key in pairs(Presets.Defaults()) do
         assert(data.state[key] ~= nil)
@@ -82,6 +85,7 @@ function TravelState.restore(services)
 end
 
 function TravelState.bind(services)
+    local player = services.Player
     local scanner = services.Scanner
     local function suspend(value)
         if services.Window.SuspendGraphics then services.Window:SuspendGraphics(value) end
@@ -91,9 +95,16 @@ function TravelState.bind(services)
         scanner:setInTransit(false)
         pcall(clear)
     end
+    local function onFailure()
+        local resume = scanner.inTransit and not scanner.stopped and services.State.HopEnabled
+        cancel()
+        if resume then
+            services.Toasts:Push("Teleport failed. Auto hop is checking listings again.")
+        end
+    end
     local changed = player.OnTeleport:Connect(function(phase, destination)
         if phase == Enum.TeleportState.Failed then
-            cancel()
+            onFailure()
         elseif phase == Enum.TeleportState.Started or phase == Enum.TeleportState.InProgress then
             suspend(true)
             if destination ~= Constants.PlaceIds.Normal and destination ~= Constants.PlaceIds.Pro then
@@ -109,7 +120,7 @@ function TravelState.bind(services)
         end
     end)
     local failed = Teleport.TeleportInitFailed:Connect(function(who)
-        if who == player then cancel() end
+        if who == player then onFailure() end
     end)
     return function()
         changed:Disconnect()

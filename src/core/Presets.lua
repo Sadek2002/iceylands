@@ -31,6 +31,7 @@ function Presets.Defaults()
         ToastSounds = false,
         LowDetail = false,
         Mode = "List",
+        IncludeWatchlist = true,
         AutoBuy = false,
         Reserve = 0,
         SessionCap = 0,

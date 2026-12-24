@@ -168,24 +168,6 @@ function Scanner:hop(state)
     return Purchase.hop()
 end
 
-local function targetFor(state, offer)
-    if state.Mode == "Single" then
-        local target = state.Single
-        if not target or (state.AutoBuy and target.partial) then
-            return nil, nil
-        end
-        if not Booths.itemMatch(target, offer) then
-            return nil, nil
-        end
-        return target, target.maxGems
-    end
-    local rule = Booths.ruleMatch(state, offer)
-    if not rule then
-        return nil, nil
-    end
-    return rule, rule.maxGems
-end
-
 local function notify(self, message, tone)
     if self.notifier and not self.stopped then self.notifier:Push(message, tone) end
 end
@@ -291,14 +273,14 @@ end
 local function process(self, version, offer, result)
     local state = self.state
     result.scanned += 1
-    local target, maximum = targetFor(state, offer)
+    local target = Booths.ruleMatch(state, offer)
     if not target then return end
     local cost = Wallet.cost(offer.diamondCost, offer.amount)
     if not cost or not offer.uid then
         result.invalid += 1
         return
     end
-    if cost > maximum then return end
+    if cost > target.maxGems then return end
     -- A matching listing stays present until a later scan sees it gone.
     -- Retry limits, wallet checks and prior notifications do not remove it.
     result.present = true

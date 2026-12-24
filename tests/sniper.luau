@@ -102,6 +102,8 @@ do
     end
     assert(#scanner:stackCandidates({ name = "Shared Identifier" }) == 2, "legacy targets keep both categories")
     local state = { Mode = "Single", Single = { name = "Titanic Dragon", class = "Pet" } }
+    state.IncludeWatchlist = true
+    state.Items = { { name = "Other", class = "Egg", maxGems = 10 } }
     scanner:hop(state)
     assert(calls[1] == "terminal:Pet:Titanic Dragon:1", "hop: Single targets the terminal search with the raw id")
     assert(calls[2] == "join:15588442388:job-1", "hop: Single joins the terminal server")

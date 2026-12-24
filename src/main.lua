@@ -142,9 +142,21 @@ local function confirmReinject(parent)
 end
 
 function Main.Start()
+    if (game.GameId == 0 or game.PlaceId == 0) and not game:IsLoaded() then
+        game.Loaded:Wait()
+    end
     if not Guard.IsAllowed() then
         warn(Constants.Name .. " is not enabled for this experience.")
         return
+    end
+
+    -- Arrival can precede player creation. Wait before reading account data,
+    -- consuming the transfer or mounting a partial window.
+    local players = game:GetService("Players")
+    local player = players.LocalPlayer
+    while not player or not player.UserId or player.UserId <= 0 do
+        task.wait(0.25)
+        player = players.LocalPlayer
     end
 
     local parent = getParent()
@@ -171,6 +183,7 @@ function Main.Start()
     local toasts = Notifications.new(root)
 
     local services = {
+        Player = player,
         Config = config,
         Catalog = Runtime.LoadModule("src/core/LiveCatalog.lua"),
         Wallet = Runtime.LoadModule("src/core/Wallet.lua"),
@@ -191,9 +204,8 @@ function Main.Start()
     services.Minimized = services.State.HopEnabled == true
     local app = Window.new(root, services)
     services.Window = app
-    local players = game:GetService("Players")
-    local leaving = players.PlayerRemoving:Connect(function(player)
-        if player == players.LocalPlayer then app:SuspendGraphics(true) end
+    local leaving = players.PlayerRemoving:Connect(function(leavingPlayer)
+        if leavingPlayer == player then app:SuspendGraphics(true) end
     end)
     root.Destroying:Once(function() leaving:Disconnect() end)
     app:SetDirty(dirty)

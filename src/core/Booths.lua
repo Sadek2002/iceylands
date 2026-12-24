@@ -7,6 +7,7 @@
 -- Broadcast item shape (remote captures): { uid, data = {id, _am, tn}, class }.
 -- Both shapes are accepted by normalizeItem below.
 local Runtime = _G.IceylandsLoader
+local Targets = Runtime.LoadModule("src/core/Targets.lua")
 local LiveCatalog = Runtime.LoadModule("src/core/LiveCatalog.lua")
 
 local Booths = {}
@@ -242,18 +243,26 @@ function Booths.itemMatch(target, offer)
     return true
 end
 
--- First enabled watchlist rule that matches, or nil.
+-- Resolve one rule per listing. Item List retains its existing first-match
+-- order. In Single Item, combining sources must never raise a matching cap.
 function Booths.ruleMatch(state, offer)
-    if type(state) ~= "table" then
-        return nil
+    if type(state) ~= "table" then return nil end
+    local single = state.Mode == "Single"
+    local best
+    if single then
+        local target = state.Single
+        if not Targets.usable(target, state.AutoBuy) then return nil end
+        if Booths.itemMatch(target, offer) then best = target end
+        if state.IncludeWatchlist == false then return best end
     end
     for _, rule in ipairs(state.Items or {}) do
-        if rule.enabled ~= false and not (state.AutoBuy and rule.partial)
+        if Targets.usable(rule, state.AutoBuy) and (not best or rule.maxGems < best.maxGems)
             and Booths.itemMatch(rule, offer) then
-            return rule
+            if not single then return rule end
+            best = rule
         end
     end
-    return nil
+    return best
 end
 
 return Booths

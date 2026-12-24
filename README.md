@@ -99,6 +99,15 @@ select **All Huges**, **All Titanics** or **All Gargantuan** here or copy a
 saved tier from Items. A whole tier uses random plazas because there is no
 single item ID to look up.
 
+**Include watchlist** is on by default in Single Item. The selected target
+determines the hop destination. In each server, both the target and enabled
+watchlist rules count for Manual alerts, Auto buy and the Auto hop countdown.
+A listing that matches several rules uses the lowest matching maximum and
+is processed once. Turn this switch off for target-only checks. An applied
+target is still required. Item List mode keeps its usual first-match order.
+An older Single Item session already in transit keeps target-only checks
+until you turn on **Include watchlist**.
+
 **Copy from Items** fills the draft with a saved rule's class, finish and price.
 Only **Set target** applies the draft. Changing the watchlist leaves the target
 alone. **Clear** removes the target.
@@ -135,10 +144,15 @@ you set them. It carries the active preset name, applied edits, watchlist,
 Single Item target, limits and session total. Unapplied editor drafts and
 server-specific listing counters stay behind. Saved presets are unchanged.
 
-The destination consumes a local transfer once, for the same account and
-a different server, within five minutes. A failed transfer, conflicting
-spending history or unresolved charge prevents automatic resumption.
-A fresh launch still starts paused.
+On arrival, startup waits for the local player and account ID before it
+opens the window or reads the saved session. The destination consumes a
+local transfer once, for the same account and a different server, within five
+minutes. An invalid transfer, conflicting spending history or unresolved
+charge prevents automatic resumption. A fresh launch still starts paused.
+
+If a teleport fails and you stay in the current server, Auto hop resumes
+checking listings. It waits for the normal empty interval and cooldown before
+trying again.
 
 ## Budget
 

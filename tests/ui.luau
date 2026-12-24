@@ -412,7 +412,15 @@ delayed[#delayed].run()
 app.State.ToastDuration = 6
 -- Copy a specific saved finish, then edit its independent price.
 table.insert(app.State.Items, { name = "Robot", finish = "Rainbow", class = "Pet", maxGems = 7e6 })
+assert(not label("Include watchlist").Parent.Visible)
 click("Single Item")
+assert(app.State.IncludeWatchlist and label("Include watchlist").Parent.Visible)
+click("", label("Include watchlist").Parent)
+assert(app.State.IncludeWatchlist == false)
+local savedSelection = assert(config.Import(assert(config.Export(app.State)), app.State))
+assert(savedSelection.IncludeWatchlist == false)
+click("", label("Include watchlist").Parent)
+assert(app.State.IncludeWatchlist and not app.State.Single)
 click("Copy from Items")
 click("Choose", label("7M  Pet / Rainbow").Parent)
 assert(not app.State.Single)
@@ -831,16 +839,18 @@ do
     }
     env.game = { GetService = function(_, name) return startup[name] or assert(services[name]) end }
     local resumed, active, showedIntro
+    local starts = 0
     local function noop() end
     local mocks = {
         ["src/core/Guard.lua"] = { IsAllowed = function() return true end },
         ["src/core/LiveCatalog.lua"] = { start = noop, stop = noop, observe = noop },
         ["src/core/Scanner.lua"] = { new = function()
-            return { session = {}, setState = noop, start = noop, stop = noop }
+            return { session = {}, setState = noop, start = function() starts += 1 end, stop = noop }
         end },
         ["src/core/TravelState.lua"] = {
             restore = function(session)
                 active = session
+                assert(active.Player == startup.Players.LocalPlayer and active.Player.UserId > 0)
                 session.State.HopEnabled = resumed
                 session.State.Mode = "Single"
                 session.State.Single = { name = "Test", class = "Pet", maxGems = 1 }
@@ -852,9 +862,30 @@ do
     }
     env._G = { IceylandsLoader = { LoadModule = function(path) return mocks[path] or loadModule(path) end } }
     local main = luau.load(fs.readFile("src/main.lua"), { environment = env })()
-    for _, enabled in ipairs({ false, true, true }) do
-        resumed, showedIntro = enabled, false
-        main.Start()
+    for index, enabled in ipairs({ false, true, true }) do
+        resumed, showedIntro, active = enabled, false, nil
+        local player = { UserId = 42 }
+        startup.Players.LocalPlayer = player
+        if index == 2 then
+            startup.Players.LocalPlayer = nil
+            local thread = coroutine.create(main.Start)
+            local function stillWaiting()
+                assert(coroutine.resume(thread))
+                assert(coroutine.status(thread) == "suspended" and not active and starts == index - 1)
+                assert(#container:GetChildren() == 0, "No half-built UI while the player is missing")
+            end
+            stillWaiting()
+            stillWaiting()
+            startup.Players.LocalPlayer = player
+            player.UserId = 0
+            stillWaiting()
+            player.UserId = 42
+            assert(coroutine.resume(thread))
+            assert(coroutine.status(thread) == "dead")
+        else
+            main.Start()
+        end
+        assert(starts == index and active.Window.Tabs.Items and active.Window.Tabs.Sniping)
         local panel = active.Window.Frame
         local snowflake = assert(active.Window.Root:FindFirstChild("MinimizedIcon"))
         assert(active.Minimized == enabled and snowflake.Visible == enabled)
@@ -871,7 +902,7 @@ do
         end
         active.Destroy()
     end
-    print("Normal startup, repeated minimized arrivals and tap to reopen passed")
+    print("Normal startup, delayed player, repeated minimized arrivals and tap to reopen passed")
 end
 
 -- Exercise the UI-only model in a separate ScreenGui with no directory or wallet.
