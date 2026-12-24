@@ -112,22 +112,35 @@ local function listingFromBuy(buy)
 end
 
 local function readBooth(scroll, owner, now, results, readListing)
-    local complete = true
+    local reason
     for _, frame in ipairs(scroll:GetChildren()) do
         local buy = frame:FindFirstChild("Buy")
         if not buy then
             -- Layout and padding objects are not offers. A row can arrive before its button.
-            if frame:IsA("Frame") then complete = false end
+            if frame:IsA("Frame") then reason = reason or "Row loading" end
             continue
         end
-        local listing = readListing(buy)
-        if not listing or type(listing.ReadyTimestamp) ~= "number" or not (listing.ReadyTimestamp <= now) then
-            complete = false
+        -- A single row can disappear during a refresh. Keep the others readable.
+        local ok, listing = pcall(readListing, buy)
+        if not ok or not isListing(listing) then
+            reason = reason or "No listing data"
+            continue
+        end
+        if type(listing.ReadyTimestamp) ~= "number" then
+            reason = reason or "No ready time"
+            continue
+        end
+        if not (listing.ReadyTimestamp <= now) then
+            reason = reason or "Not ready yet"
             continue
         end
         local item = Booths.normalizeItem(listing.Item)
-        if not item or not item.id or not item.className or item.className == "" then
-            complete = false
+        if not item or not item.id then
+            reason = reason or "Item missing"
+            continue
+        end
+        if not item.className or item.className == "" then
+            reason = reason or "Category missing"
             continue
         end
         item.uid = item.uid or frame.Name
@@ -137,23 +150,30 @@ local function readBooth(scroll, owner, now, results, readListing)
         item.raw = listing
         table.insert(results, item)
     end
-    return complete
+    return reason
 end
 
 -- Keep readable offers from partial passes, but never treat missing data as empty.
 function Booths.scan(folder, now, readListing, limit)
     local results = {}
-    local coverage = { ready = 0, total = 0, complete = false, owners = {} }
-    if not folder then return results, coverage end
+    local coverage = { ready = 0, readable = 0, total = 0, complete = false, owners = {} }
+    if not folder then
+        coverage.missingFolder, coverage.reason = true, "Booths missing"
+        return results, coverage
+    end
     for _, booth in ipairs(folder:GetChildren()) do
         local owner = booth:GetAttribute("Owner")
         if booth:IsA("Model") and owner then
             coverage.total += 1
             coverage.owners[booth] = owner
             local scroll = booth:FindFirstChild("PetScroll", true)
-            if scroll and readBooth(scroll, owner, now, results, readListing) then
-                coverage.ready += 1
-            end
+            local before = #results
+            local reason = "Panel missing"
+            if scroll then reason = readBooth(scroll, owner, now, results, readListing) end
+            if not reason then coverage.ready += 1 end
+            -- A fully read empty panel also counts. A partial panel needs a real offer.
+            if not reason or #results > before then coverage.readable += 1 end
+            coverage.reason = coverage.reason or reason
         end
     end
     coverage.complete = coverage.total > 0 and coverage.ready == coverage.total

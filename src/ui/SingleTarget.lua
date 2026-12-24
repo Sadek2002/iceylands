@@ -21,7 +21,7 @@ function SingleTarget.mount(page, list, app, commit)
     summary.TextWrapped = true
     local actions = Layout.Row(list, 38)
     local preview = Layout.Row(list, 0)
-    local price = Components.Field(list, "Max price", "", "e.g. 20.3M")
+    local price = Components.Field(list, "Max per item", "", "e.g. 20.3M")
     local buttons = Layout.Row(list, 42)
     local draft = app.SingleDraft or (state.Single and Presets.Draft(state.Single))
     local dialog
