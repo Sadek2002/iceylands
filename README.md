@@ -133,6 +133,13 @@ The count includes booths with at least one readable listing and completely
 loaded empty booths. A partial read shows the number of offers checked.
 Sniping shows the first loading issue seen in that pass.
 
+When a listing lacks a category, the scanner waits for the Pet and Egg
+directories and checks the exact item ID against the loaded catalog.
+**Ambiguous ID** means multiple categories share the ID. **Unknown item ID**
+means no loaded category contains it. Those listings stay unreadable until
+the catalog or listing supplies enough information. A display name or
+watchlist selection alone never supplies a missing category.
+
 If a booth stalls, Auto hop allows **10 seconds** for loading when there
 are readable offers. A loaded plaza with no claimed booths also uses that
 timeout. The timeout overlaps the hop delay and cooldown. A longer configured
