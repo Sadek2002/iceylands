@@ -2,6 +2,8 @@ local Runtime = _G.IceylandsLoader
 local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 
 local files = {
+    Frost = "frost-v1.png",
+    Radial = "radial-v1.png",
     Gem = "gem-v1.png",
     ["Huge"] = "Huge-v1.png",
     ["Titanic"] = "Titanic-v1.png",

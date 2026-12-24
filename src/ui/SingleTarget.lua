@@ -13,7 +13,7 @@ local function detail(item)
     return item.class or finish or ""
 end
 
-function SingleTarget.mount(page, list, app, commit)
+function SingleTarget.mount(page, list, app, commit, scroll)
     local state = app.State
     local heading = Layout.Section(list, "Single item target").Parent
     local summary = Layout.Text(list, "", 12, colors.Muted)
@@ -73,11 +73,11 @@ function SingleTarget.mount(page, list, app, commit)
     local function close()
         if dialog then dialog:Destroy() end
         dialog = nil
-        list.Visible = true
+        scroll.Visible = true
     end
 
     local function open(title)
-        list.Visible = false
+        scroll.Visible = false
         dialog = Layout.Row(page, 0)
         dialog.Name = "SingleItemPicker"
         dialog.Size = UDim2.fromScale(1, 1)
@@ -98,8 +98,8 @@ function SingleTarget.mount(page, list, app, commit)
         end, { independent = true })
     end
 
-    selectItem = Layout.Action(actions, "Select item", 134, 166, openCatalog, "primary")
-    Layout.Action(actions, "Copy from Items", 158, 0, function()
+    selectItem = Layout.Action(actions, "Select item", 116, 144, openCatalog, "primary")
+    Layout.Action(actions, "Copy from Items", 140, 0, function()
         local choices = open("Copy from Items")
         local count = 0
         for _, rule in ipairs(state.Items) do

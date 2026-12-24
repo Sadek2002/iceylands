@@ -30,6 +30,7 @@ function Presets.Defaults()
         ToastDuration = 6,
         ToastSounds = false,
         LowDetail = false,
+        Motion = true,
         Mode = "List",
         IncludeWatchlist = true,
         AutoBuy = false,

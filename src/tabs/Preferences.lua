@@ -3,6 +3,8 @@ local Components = Runtime.LoadModule("src/ui/Components.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local Presets = Runtime.LoadModule("src/core/Presets.lua")
 local AlertSettings = Runtime.LoadModule("src/ui/AlertSettings.lua")
+local Frost = Runtime.LoadModule("src/ui/Frost.lua")
+local Badges = Runtime.LoadModule("src/ui/Badges.lua")
 local Preferences = {}
 
 local colors = Runtime.LoadModule("src/shared/Theme.lua").Colors
@@ -10,24 +12,45 @@ local gems = Layout.Amount
 
 local function sessionSummary(list, services)
     local state = services.State
-    local balance = Layout.Text(Layout.Row(list, 32), "", 13, colors.AccentSoft, true)
-    balance.TextWrapped = true
+    local function amount(label, big)
+        local row = Layout.Row(list, big and 46 or 42)
+        local title = Layout.Text(row, label, 14, colors.Text, true)
+        title.Size = UDim2.new(1, -130, 1, 0)
+        local gem = Layout.Row(row, big and 30 or 20)
+        gem.Size = UDim2.fromOffset(big and 32 or 20, big and 30 or 20)
+        gem.Position = big and UDim2.fromOffset(0, 8) or UDim2.new(1, -122, 0, 11)
+        Badges.mount(gem, "Gem")
+        local value = Layout.Text(row, "—", big and 31 or 15, colors.Text, true)
+        value.Position = big and UDim2.fromOffset(42, 0) or UDim2.new(1, -96, 0, 0)
+        value.Size = big and UDim2.new(1, -42, 1, 0) or UDim2.new(0, 96, 1, 0)
+        return value
+    end
+    local balance = amount("", true)
+    Layout.Text(Layout.Row(list, 22), "Gem balance", 13, colors.Muted, true)
+    local meter = Layout.Round(Layout.Row(list, 7), 4)
+    meter.BackgroundColor3, meter.BackgroundTransparency = colors.Stroke, 0
+    local fill = Layout.Round(Layout.Row(meter, 7), 4)
+    fill.BackgroundColor3, fill.BackgroundTransparency = colors.Accent, 0
+    local spent = amount("Spent")
+    Frost.line(list, 0)
+    local available = amount("Available to spend")
     local scanner = services.Scanner
     local status = Layout.Text(Layout.Row(list, 40), "", 12, colors.Warning)
     status.TextWrapped = true
     local function renderBalance(current)
-        status.Text = scanner.session:blocked(state.SessionCap) or ""
+        status.Text = scanner and scanner.session:blocked(state.SessionCap) or ""
         status.Parent.Visible = status.Text ~= ""
-        local ok, value = pcall(services.Wallet.read)
+        local ok, value = pcall(function() return services.Wallet and services.Wallet.read() end)
         if not current() then return end
-        local sessionSpend = scanner.sessionSpend or 0
-        if ok and value then
-            balance.Text = ("Balance: %s • session spend: %s"):format(gems(value), gems(sessionSpend))
-        else
-            balance.Text = "Balance unavailable  /  Spent " .. gems(sessionSpend)
-        end
+        local sessionSpend = scanner and scanner.sessionSpend or 0
+        local remaining = state.SessionCap > 0 and state.SessionCap - sessionSpend or math.huge
+        fill.Size = UDim2.new(state.SessionCap > 0 and math.clamp(sessionSpend / state.SessionCap, 0, 1) or 0, 0, 0, 7)
+        spent.Text = gems(sessionSpend)
+        balance.Text = ok and value and gems(value) or "—"
+        available.Text = ok and value and gems(math.max(0, math.min(remaining, value - state.Reserve))) or "—"
     end
     local refreshBalance = services.Window:Poll(list, renderBalance)
+    if not scanner then return refreshBalance end
     local reset = Layout.Row(list, 52)
     local hint = Layout.Text(reset, "Check your balance before clearing the session total.", 12, colors.Muted)
     hint.Size = UDim2.new(1, -148, 1, 0)
@@ -35,7 +58,7 @@ local function sessionSummary(list, services)
     local confirmUntil, button = 0, nil
     button = Layout.Action(reset, "New session", 140, 0, function()
         if state.AutoBuy then
-            services.Toasts:Push("Switch to Manual first.")
+            services.Toasts:Push("Turn off Auto buy first.")
             return
         end
         if os.clock() >= confirmUntil then
@@ -56,33 +79,23 @@ local function sessionSummary(list, services)
 end
 
 function Preferences.Budget(page, app)
-    local list = Layout.List(page, 0)
+    local _, left, right = Frost.page(page, app.Window, "Budget")
     local state = app.State
-    Layout.Text(Layout.Row(list, 40), "Session budget", 22, nil, true)
-    local refresh = app.Scanner and sessionSummary(list, app)
-    local limited = state.SessionCap > 0
-    local cap
-    local row = Layout.Row(list, 38)
-    Layout.Text(row, "Session limit", 14, nil, true).Size = UDim2.new(1, -175, 1, 0)
-    local mode = Components.Segments(row, { "No limit", "Set limit" }, limited and "Set limit" or "No limit", function(choice)
-        limited = choice == "Set limit"
-        cap.Parent.Visible = limited
-    end)
-    mode.Position = UDim2.new(1, -170, 0, 0)
-    mode.Size = UDim2.fromOffset(170, 38)
-    cap = Components.StackedField(list, "Session limit", limited and gems(state.SessionCap) or "", "Gems")
-    cap.Parent.Visible = limited
-    local reserve = Components.StackedField(list, "Stop at", gems(state.Reserve), "Minimum balance")
+    local refresh = sessionSummary(Frost.panel(left, "Current session", app.Window.Compact), app)
+    local list = Frost.panel(right, "Spending limits", app.Window.Compact)
+    local reserve = Components.StackedField(list, "Minimum gem reserve", gems(state.Reserve), "100M")
+    Layout.Text(Layout.Row(list, 26), "Always keep this much in your balance.", 12, colors.Muted)
+    local cap = Components.StackedField(list, "Maximum session spending", gems(state.SessionCap), "800M")
+    Layout.Text(Layout.Row(list, 26), "Use 0 for no session limit.", 12, colors.Muted)
     local function amount(text, key)
         local range = Presets.Limits[key]
         local value = text == "0" and 0 or Presets.Gems(text)
         if value and value <= range[2] and value % range[3] == 0 then return value end
     end
-    Components.Button(list, "Budget limits", "Amounts in multiples of 1,000 gems.", "Apply", function()
-        local limit = 0
-        if limited then limit = amount(cap.Text, "SessionCap") end
+    local apply = Layout.Action(Layout.Row(list, 42), "Apply limits", 1, 0, function()
+        local limit = amount(cap.Text, "SessionCap")
         local floor = amount(reserve.Text, "Reserve")
-        if not limit or (limited and limit == 0) or not floor then
+        if not limit or not floor then
             app.Toasts:Push("Check the limit and reserve. Use steps of 1,000 gems.")
             return
         end
@@ -91,11 +104,11 @@ function Preferences.Budget(page, app)
         if refresh then refresh() end
         app.Toasts:Push("Budget updated", "success")
     end, "primary")
+    apply.Size = UDim2.fromScale(1, 1)
 end
 
 local function windowControls(parent, services)
     local window = services.Window
-    Layout.Section(parent, "Window controls")
     Components.Keybind(parent, "Toggle UI key", "Open or minimize.", services.State.ToggleKey, function(value)
         services.State.ToggleKey = value
         window:SetHotkey(value)
@@ -107,12 +120,22 @@ local function windowControls(parent, services)
 end
 
 function Preferences.Settings(page, app)
-    local list = Layout.List(page, 0)
-    Layout.Text(Layout.Row(list, 36), "Appearance", 21, nil, true)
-    Components.Toggle(list, "Low detail mode", "Black screen, quality 1, reduced effects.", app.LowDetail, function(value)
+    local _, left, right = Frost.page(page, app.Window, "Settings")
+    local display = Frost.panel(left, "Display", app.Window.Compact)
+    Components.Toggle(display, "Low detail mode", "Hide scenery and reduce motion.", app.LowDetail, function(value)
         app.Window:SetLowDetail(value)
+        app.Window:SelectTab("Settings")
+        return false
     end, app)
-    Layout.Section(list, "Notifications")
+    Frost.line(display, 0)
+    Components.Toggle(display, "Motion", "Transitions and snow trail.", app.State.Motion ~= false, function(value)
+        app.State.Motion = value
+        app.Window:SetDirty(true)
+        app.Window:Refresh()
+    end, app)
+    Frost.line(display, 0)
+    windowControls(display, app)
+    local list = Frost.panel(right, "Notifications", app.Window.Compact)
     Components.Toggle(list, "Alert sounds", "Play a tone for notifications.", app.State.ToastSounds, function(value)
         app.State.ToastSounds = value
         app.Window:SetDirty(true)
@@ -123,7 +146,6 @@ function Preferences.Settings(page, app)
         app.Window:SetDirty(true)
     end)
     AlertSettings.mount(list, page, app)
-    windowControls(list, app)
 end
 
 return Preferences

@@ -51,7 +51,7 @@ function Notifications:_state()
 end
 
 function Notifications:_reducedMotion()
-    if self.Services and self.Services.LowDetail == true then return true end
+    if self.Services and (self.Services.LowDetail or (self:_state() and self:_state().Motion == false)) then return true end
     local ok, value = pcall(function()
         return GuiService.ReducedMotionEnabled
     end)

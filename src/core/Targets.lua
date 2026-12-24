@@ -16,12 +16,12 @@ function Targets.blockReason(state)
         end
         return nil
     end
-    if not state.Items or #state.Items == 0 then return "Add an item or tier in Items first." end
+    if not state.Items or #state.Items == 0 then return "Add an item or tier to the watchlist first." end
     for _, rule in ipairs(state.Items) do
         if Targets.usable(rule, state.AutoBuy) then return nil end
     end
     if state.AutoBuy then return "Enable an item or tier eligible for Auto buy." end
-    return "Add and enable an item or tier in Items."
+    return "Add and enable an item or tier in the watchlist."
 end
 
 function Targets.pauseIfInvalid(state)

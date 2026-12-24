@@ -9,7 +9,7 @@ local function visible(image)
     local node = image
     while node do
         if node:IsA("GuiObject") and not node.Visible then return false end
-        if node:IsA("ScreenGui") then return not node:GetAttribute("LowDetailActive") end
+        if node:IsA("ScreenGui") then return not node:GetAttribute("LowDetailActive") and not node:GetAttribute("MotionOff") end
         node = node.Parent
     end
     return false

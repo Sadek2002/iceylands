@@ -11,7 +11,7 @@ Run `lune run tools/studio.luau` from the repository root with Lune 0.11.
 Insert the generated `Iceylands/Iceylands.rbxm` under
 `StarterPlayer > StarterPlayerScripts` in a private Studio place and press Play.
 The model runs only in Studio. It starts with an empty watchlist, includes all
-its UI modules and stores presets for the session. Use **Items** to try edits
+its UI modules and stores presets for the session. Use **Watchlist** to try edits
 and price confirmations, **Budget** to edit limits, **Presets** to import or
 export JSON and **Settings** for window controls. No live catalog, scanner
 or purchase module is packaged.
@@ -36,7 +36,7 @@ Use **Settings** for low detail mode, alerts, the toggle key and UI removal.
 
 ## Low detail
 
-Use the footer or **Settings** to turn low detail on and off. Iceylands stays
+Use **Settings** to turn low detail on and off. Iceylands stays
 visible over a black background. When minimized, the snowflake and **Restore
 graphics** remain available. The backdrop covers the scene. The 3D renderer
 can still run behind it.
@@ -59,11 +59,16 @@ prompts in Output and keep the view and frame cap fixed. The sampler checks
 the active mode and backdrop before and during each interval. Render times
 are per frame. They do not measure total CPU utilization or power consumption.
 
-## Items
+## Watchlist
+
+The opaque window shows scan progress and gem balance above the watchlist.
+On desktop, use the sidebar for quick controls and saving the active preset.
+On phones, use the bottom navigation and open **Sniping** for the same switches.
+Turn off **Motion** in Settings to skip transitions and the snow trail.
 
 The watchlist has shortcut cards for Huges, Titanics and Gargantuans. Switch to
 **Exclusives** for the 85%, 90% and 95% groups. Each card uses its own 48-frame
-sprite sheet where local images are supported. The picker and selected-item
+sprite sheet where local images are supported. The Single Item picker and selected-item
 cards show the native tier badges, including one, two or three stars for
 Exclusives. Watchlist groups keep their animated artwork. Individual items
 use catalog thumbnails. A symbol remains visible if tier artwork cannot load.
@@ -73,14 +78,15 @@ finish a different maximum. A disabled price stays saved. Clear its field to
 remove it. The tier switch pauses the group and restores only the finishes
 that were on. Each separately priced finish counts toward the 100-rule limit.
 Named items keep their own rules. Overlapping legacy rules must be resolved
-in the list before editing their group.
+in the list before editing their group. Use **Show tier rules** in the sort menu
+beside search to see those rows. The default table only shows individual items.
 
 - Use **+ Add item** to search the catalog by display name or ID. Pick a result
   to fill in its class and identity. In Studio, enter the name and class manually.
 - Choose **All Huges**, **All Titanics** or **All Gargantuan** for an entire
   pet tier. These rules require the `Pet` category and look for the tier text
   in the display name (or ID if the name is missing). They skip other and
-  unknown categories. Choose **Any** in Items or Single Item to include Normal,
+  unknown categories. Choose **Any** in Watchlist or Single Item to include Normal,
   Gold, Rainbow, Shiny, Shiny Gold and Shiny Rainbow under one maximum price.
   **Any** clears individual finishes and hides Shiny. Choosing a specific finish
   turns **Any** off. New tier rules still start at Normal.
@@ -105,9 +111,9 @@ in the list before editing their group.
   Typed searches wait 120 ms for a pause in typing. Entries with the
   same ID in different classes remain separate. A missing directory can
   become available later without a restart.
-- Select a row to edit it. Wide windows open a side panel. You can switch tabs without losing the draft.
+- Select a row to edit it. Wide windows open a side panel. Phones open the editor full screen.
   Apply or cancel your changes, or confirm removal to delete an item.
-- **Save preset** in the header saves the current list and settings to the active
+- **Save preset** in the sidebar saves the current list and settings to the active
   preset. Unapplied drafts are excluded.
 
 ## Sniping
@@ -124,7 +130,7 @@ and choose the correct category. Results show the ID when it differs from
 the display name. Choose a finish for pets and enter a maximum price. Picking
 a different item or category resets the draft price and finish. You can also
 select **All Huges**, **All Titanics** or **All Gargantuan** here or copy a
-saved tier from Items. A whole tier uses regular hops because there is no
+saved tier from Watchlist. A whole tier uses regular hops because there is no
 single item ID to look up.
 
 **Include watchlist** is on by default in Single Item. The selected target
@@ -244,8 +250,8 @@ trying again.
 
 ## Budget
 
-**Stop at** sets the minimum remaining balance. **Session limit** caps spending
-across the session. Choose **No limit** to remove the cap. Select **Apply** to
+**Minimum gem reserve** sets the minimum remaining balance. **Maximum session spending** caps spending
+across the session. Enter **0** to remove the cap. Select **Apply limits** to
 commit both values.
 Budget denials do not count as attempts. Switching presets does not clear
 confirmed spending. Only an explicit positive confirmation counts as success.
@@ -256,8 +262,8 @@ starts a fresh total unless a charge is unresolved. A cap requires writable
 storage. Without file support, uncapped history lasts only in memory.
 
 An unknown outcome, interrupted write or unreadable history pauses spending.
-Check your balance and transaction history first. To start over, switch to
-**Manual**, select **New session** and confirm the reset. A legacy shared
+Check your balance and transaction history first. To start over, turn off
+**Auto buy**, select **New session** and confirm the reset. A legacy shared
 spending file requires the same confirmation because it has no account ID.
 If another window changed the file, reload before continuing.
 
@@ -299,7 +305,7 @@ use **Overwrite with current setup** on its row and confirm.
 
 The active card indicates unsaved changes. Load or reload a saved preset to
 switch setups with automation paused. Session spending carries over.
-**Export preset** produces JSON with `Name`, `Items` and `Settings`.
+**Export** produces JSON with `Name`, `Items` and `Settings`.
 Use **Copy JSON** when clipboard access is available. To import, paste JSON,
 select **Review** and check the name, item count and session limit before
 confirming. Import adds a saved copy without switching. Duplicate names get
