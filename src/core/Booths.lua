@@ -157,7 +157,7 @@ local function listingFromBuy(buy)
     return nil
 end
 
-local function readBooth(scroll, owner, now, results, readListing)
+local function readBooth(scroll, booth, owner, now, results, readListing)
     local reason
     for _, frame in ipairs(scroll:GetChildren()) do
         local buy = frame:FindFirstChild("Buy")
@@ -197,6 +197,7 @@ local function readBooth(scroll, owner, now, results, readListing)
             item.className, item.name = entry.class, entry.name
         end
         item.uid = item.uid or frame.Name
+        item.booth = booth
         item.sellerUserId = owner
         item.diamondCost = listing.DiamondCost
         item.raw = listing
@@ -221,7 +222,7 @@ function Booths.scan(folder, now, readListing, limit)
             local scroll = booth:FindFirstChild("PetScroll", true)
             local before = #results
             local reason = "Panel missing"
-            if scroll then reason = readBooth(scroll, owner, now, results, readListing) end
+            if scroll then reason = readBooth(scroll, booth, owner, now, results, readListing) end
             if not reason then coverage.ready += 1 end
             -- A fully read empty panel also counts. A partial panel needs a real offer.
             if not reason or #results > before then coverage.readable += 1 end

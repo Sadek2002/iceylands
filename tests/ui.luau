@@ -891,7 +891,7 @@ do
     local function noop() end
     local mocks = {
         ["src/core/Guard.lua"] = { IsAllowed = function() return true end },
-        ["src/core/LiveCatalog.lua"] = { start = noop, stop = noop, observe = noop },
+        ["src/core/LiveCatalog.lua"] = { start = noop, stop = noop, observe = noop, entry = noop },
         ["src/core/Scanner.lua"] = { new = function()
             return { session = {}, setState = noop, start = function() starts += 1 end, stop = noop }
         end },
@@ -940,7 +940,8 @@ do
         assert(panel.Visible == not enabled and showedIntro == not enabled)
         local stop = find("TextButton", "Stop auto hop", active.Window.Root)
         assert(stop.Visible == enabled and active.Window.ScanStatus.Visible == enabled)
-        active.Scanner.onCoverage({ ready = 1, total = 3, complete = false, offers = 10 })
+        active.Scanner.coverage = { ready = 1, total = 3, complete = false, offers = 10 }
+        active.Scanner.onCoverage(active.Scanner.coverage)
         assert(active.Window.ScanStatus.Text == "1/3 read  •  10 offers")
         if index == 3 then
             stop.Activated.fire()
@@ -955,8 +956,88 @@ do
             assert(panel.Visible and not active.Minimized and not snowflake.Visible)
             assert(active.State.HopEnabled and not active.Window.Dirty and not stop.Visible)
         end
+        -- Both open and minimized windows keep the booth markers in the scene.
+        local stall = roblox.Instance.new("Model")
+        local other = roblox.Instance.new("Model")
+        stall.Parent, other.Parent = services.Workspace, services.Workspace
+        local update = active.Scanner.onMatches
+        local matches = {}
+        for i = 1, 10 do
+            matches[i] = { cost = 624e6, offer = {
+                booth = i == 10 and other or stall, uid = tostring(i), sellerUserId = 21,
+                className = "Egg", name = "Glitter Egg", amount = 4, diamondCost = 156e6,
+            } }
+        end
+        matches[10].offer.name = "Last Egg"
+        update(matches)
+        local banner = assert(active.Window.Root:FindFirstChild("HopMatches"))
+        assert(not banner.Visible, "hide the banner while expanded or Auto hop is off")
+        if active.State.HopEnabled then
+            active.Window:SelectTab("Sniping")
+            assert(active.Window.ScanLabel.Text:find("Hop paused  •  10 matches", 1, true))
+            active.Window:Toggle()
+            assert(banner.Visible and stop.Visible and active.Minimized)
+            find("TextLabel", "Hop paused  •  10 matches", banner)
+            find("TextLabel", "Glitter Egg x4", banner)
+            find("TextLabel", "156M each", banner)
+            local status = active.Window.ScanStatus
+            assert(status.Text == "1/3 read  •  10 offers")
+            assert(banner.Position.Y.Offset >= status.Position.Y.Offset + status.Size.Y.Offset)
+            assert(active.Window.Restore.Position.Y.Offset >= banner.Position.Y.Offset + banner.Size.Y.Offset)
+        end
+        local mark = assert(stall:FindFirstChild("IceylandsMatch"))
+        assert(#stall:GetChildren() == 1 and mark.Adornee == stall and mark.FillTransparency == 1)
+        assert(other:FindFirstChild("IceylandsMatch").Adornee == other)
+        local holder = active.Toasts.Holder
+        local card = assert(holder:FindFirstChild("FoundOffers"))
+        find("TextLabel", "10 offers found", card)
+        find("TextLabel", "Glitter Egg x4", card)
+        find("TextLabel", "Egg  •  156M each  /  624M total", card)
+        local list = find("ScrollingFrame", nil, card)
+        assert(#list:GetChildren() == 4, "large batches only mount visible rows and a buffer")
+        list.CanvasPosition = roblox.Vector2.new(0, 7 * 47)
+        list:GetPropertyChangedSignal("CanvasPosition").fire()
+        find("TextLabel", "Last Egg x4", card)
+        local expiry = delayed[#delayed]
+        update(matches)
+        assert(delayed[#delayed] == expiry and stall:FindFirstChild("IceylandsMatch") == mark)
+        active.Toasts:Push("Bought first")
+        active.Toasts:Push("Bought second")
+        assert(card.Parent == holder and #active.Toasts.Visible == 2)
+        update({ matches[1] })
+        assert(not other:FindFirstChild("IceylandsMatch") and mark.Parent == stall)
+        expiry.run()
+        assert(not holder:FindFirstChild("FoundOffers") and mark.Parent == stall)
+        if active.State.HopEnabled then
+            assert(banner.Visible, "top summary outlives the timed alert")
+            find("TextLabel", "Hop paused  •  1 match", banner)
+            update({ matches[10] })
+            find("TextLabel", "Last Egg x4", banner)
+            click("×", holder:FindFirstChild("FoundOffers"))
+            banner.Activated.fire()
+            local reopened = assert(holder:FindFirstChild("FoundOffers"))
+            find("TextLabel", "1 offer found", reopened)
+            find("TextLabel", "Last Egg x4", reopened)
+        end
+        update({})
+        assert(not banner.Visible and not active.Window.Matches)
+        assert(not stall:FindFirstChild("IceylandsMatch"))
+        update({ matches[1] })
+        local single = assert(holder:FindFirstChild("FoundOffers"))
+        find("TextLabel", "1 offer found", single)
+        click("×", single)
+        update({ matches[1] })
+        assert(not holder:FindFirstChild("FoundOffers"), "dismissal lasts for this listing")
+        if active.State.HopEnabled then
+            assert(banner.Visible)
+            stop.Activated.fire()
+            assert(not banner.Visible and not stop.Visible)
+        end
         active.Destroy()
-        assert(not active.Scanner.onCoverage)
+        assert(not active.Scanner.onCoverage and not active.Scanner.onMatches)
+        assert(#stall:GetChildren() == 0)
+        stall:Destroy()
+        other:Destroy()
     end
     print("Normal startup, delayed player, repeated minimized arrivals and tap to reopen passed")
 end

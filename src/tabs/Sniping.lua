@@ -105,7 +105,7 @@ function Sniping.Mount(page, services)
     slider(listing, 0, "ScanInterval", "Scan interval (s)", "When Auto hop is off.")
     slider(listing, 1, "MaxTriesPerListing", "Attempt limit", "Attempts per listing.")
 
-    -- Buy mode: buying offers automatically or just toasting found ones.
+    -- Both modes show matches. Only Auto buy submits purchases.
     Layout.Section(list, "Buy mode")
     Components.Segments(list, { "Auto buy", "Manual" },
         state.AutoBuy == true and "Auto buy" or "Manual", function(name)
