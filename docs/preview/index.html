@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0d192c" />
+    <title>Iceylands · Interactive preview</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="sky" aria-hidden="true"></div>
+    <div id="stage">
+      <section id="app" aria-label="Iceylands preview">
+        <header id="top"></header>
+        <aside id="rail"></aside>
+        <main id="content"></main>
+        <nav id="mobile" aria-label="Navigation"></nav>
+        <div id="overlay" hidden>
+          <section id="drawer" role="dialog" aria-modal="true" aria-labelledby="modalTitle"></section>
+        </div>
+        <div id="notice" role="status" hidden></div>
+      </section>
+      <div id="mini" hidden></div>
+    </div>
+    <footer id="preview"></footer>
+    <script src="art.js"></script>
+    <script src="preview.js"></script>
+  </body>
+</html>
