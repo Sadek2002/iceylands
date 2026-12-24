@@ -179,6 +179,7 @@ function Sniping.Mount(page, services)
             routeLabel.Text = "Item hop • terminal search for the target, random plaza as fallback (Single Item mode)"
         end
     end
+    services.Window.OnHopStopped = refreshHop
     refreshHop()
 
     -- Live offers: cheapest ready listings, refreshed while this page exists.

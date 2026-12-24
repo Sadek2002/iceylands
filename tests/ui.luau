@@ -701,10 +701,41 @@ assert(not app.State.Single.finish and not app.State.Single.variants)
 click("Item List")
 click("", label("Auto hop").Parent)
 assert(app.State.HopEnabled)
+do
+    local stop = find("TextButton", "Stop auto hop")
+    assert(stop.Visible and stop.Parent.Name == "WindowHeader")
+    local before = app.Scanner.generation
+    local autoBuy, spent, reserve = app.State.AutoBuy, app.Scanner.sessionSpend, app.State.Reserve
+    app.Scanner.pendingHop, app.Scanner.idleSince = 123, 116
+    window:SetDirty(false)
+    window:Toggle()
+    assert(app.Minimized and stop.Parent == gui and stop.Visible and stop.Position.X.Scale == 0.5)
+    window:SetLowDetail(true, true)
+    assert(window.Restore.Visible and stop.Visible and window.Backdrop.Visible)
+    assert(window.Restore.Position.Y.Offset >= stop.Position.Y.Offset + stop.Size.Y.Offset)
+    stop.Activated.fire()
+    assert(app.Minimized and not stop.Visible and not app.State.HopEnabled and window.Dirty)
+    assert(not app.Scanner.pendingHop and not app.Scanner.idleSince and app.Scanner.generation > before)
+    assert(app.State.AutoBuy == autoBuy and app.Scanner.sessionSpend == spent and app.State.Reserve == reserve)
+    local after = app.Scanner.generation
+    stop.Activated.fire()
+    assert(app.Scanner.generation == after, "Repeated taps must leave the scanner alone")
+    assert(window.Restore.Visible and app.LowDetail)
+    window:SetLowDetail(false, true)
+    window:Toggle()
+    assert(not label("Hop delay (s)").Parent.Parent.Visible)
+    click("", label("Auto hop").Parent)
+    assert(app.State.HopEnabled and stop.Visible and stop.Parent.Name == "WindowHeader")
+    stop.Activated.fire()
+    assert(not app.State.HopEnabled and not stop.Visible and not app.Minimized)
+    click("", label("Auto hop").Parent)
+    assert(app.State.HopEnabled)
+end
 app.Scanner.pendingHop = 123
 click("Items")
 switch(label("All Titanics").Parent)
 assert(not app.State.HopEnabled and not app.Scanner.pendingHop)
+assert(not find("TextButton", "Stop auto hop").Visible)
 click("Sniping")
 click("", label("Auto hop").Parent)
 assert(not app.State.HopEnabled)
@@ -890,7 +921,12 @@ do
         local snowflake = assert(active.Window.Root:FindFirstChild("MinimizedIcon"))
         assert(active.Minimized == enabled and snowflake.Visible == enabled)
         assert(panel.Visible == not enabled and showedIntro == not enabled)
-        if enabled then
+        local stop = find("TextButton", "Stop auto hop", active.Window.Root)
+        assert(stop.Visible == enabled)
+        if index == 3 then
+            stop.Activated.fire()
+            assert(not active.State.HopEnabled and not stop.Visible and snowflake.Visible and not panel.Visible)
+        elseif enabled then
             local x, y = snowflake.Position.X.Offset, snowflake.Position.Y.Offset
             snowflake.AbsoluteSize = roblox.Vector2.new(64, 64)
             snowflake.AbsolutePosition = roblox.Vector2.new(x - 32, y - 32)

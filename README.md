@@ -22,6 +22,10 @@ When Auto hop resumes on another server, the draggable snowflake appears
 immediately. The intro is skipped and the full window stays hidden until you open it.
 Turning on Auto hop while editing keeps your current window open.
 
+Tap **Stop auto hop** at the top center of the screen while minimized or in
+the window header while open. It cancels the countdown and leaves Auto buy
+and your budget unchanged. It cannot recall a teleport already submitted.
+
 Press Right Shift or the minimize button to collapse the window into a floating
 snowflake. Drag the circle with a mouse or finger and tap it to restore the
 window. The window and icon remember their separate positions during the session.
