@@ -72,30 +72,52 @@ function Scanner:persistSessionSpend()
     end)
 end
 
--- Candidate {className, stackKey} pairs for a target name. The trading terminal
--- util (RS.Library.Util.TradingTerminalUtil) maps stack identities to item
--- instances, so matching identities by name yields the exact stack keys the
--- search indexes (e.g. {"id":"Angel Lamb","pt":1}). A bare {id = name} stack is
--- included as well because eggs are indexed that way. Cached per target.
+-- Candidate {className, stackKey} pairs for a target. The trading terminal util
+-- (RS.Library.Util.TradingTerminalUtil.ByClasses) returns a map keyed by stackKey
+-- STRINGS (e.g. {"id":"Angel Lamb","pt":1}) with item tables as values, so the
+-- keys are the exact stacks the search indexes. When the target carries a finish
+-- (Golden/Rainbow/Shiny), variant-matching keys come first; a bare {id = name}
+-- stack is always appended because eggs are indexed that way. Cached per target.
+local function stackKeyData(stackKey)
+    if type(stackKey) ~= "string" then
+        return nil
+    end
+    local ok, decoded = pcall(function()
+        return game:GetService("HttpService"):JSONDecode(stackKey)
+    end)
+    if ok and type(decoded) == "table" then
+        return decoded
+    end
+    return nil
+end
+
+-- Live ByClasses lookup; tests replace this on the instance.
+function Scanner:resolveByClasses(classes)
+    local ok, util = pcall(function()
+        return require(game:GetService("ReplicatedStorage").Library.Util.TradingTerminalUtil)
+    end)
+    if not ok or not util or not util.ByClasses then
+        return nil
+    end
+    local okClass, byClass = pcall(function()
+        return util.ByClasses(classes)
+    end)
+    if okClass and type(byClass) == "table" then
+        return byClass
+    end
+    return nil
+end
+
 function Scanner:stackCandidates(target)
-    local cacheKey = ("%s|%s"):format(tostring(target.name), tostring(target.class or ""))
+    local cacheKey = ("%s|%s|%s"):format(
+        tostring(target.name), tostring(target.class or ""), tostring(target.finish or ""))
     local cached = self.stackCache[cacheKey]
     if cached then
         return cached
     end
     local candidates, seen = {}, {}
-    local function add(className, data, item)
-        local stackKey
-        if item then
-            local ok, key = pcall(function()
-                return item:StackKey()
-            end)
-            if ok and type(key) == "string" then
-                stackKey = key
-            end
-        end
-        stackKey = stackKey or Purchase.stackKey(data)
-        if stackKey and not seen[className .. stackKey] then
+    local function add(className, stackKey)
+        if type(stackKey) == "string" and stackKey ~= "" and not seen[className .. stackKey] then
             seen[className .. stackKey] = true
             table.insert(candidates, { className = className, stackKey = stackKey })
         end
@@ -107,31 +129,43 @@ function Scanner:stackCandidates(target)
     for _, className in ipairs(TERMINAL_CLASSES) do
         table.insert(classes, className)
     end
+    local finish = target.finish
+    local byClassData = self:resolveByClasses(classes)
     for _, className in ipairs(classes) do
-        -- Direct stack from the name alone (how eggs are indexed).
-        add(className, { id = target.name })
-        -- Exact stacks from the terminal util, capped to keep hops fast.
-        local ok, util = pcall(function()
-            return require(game:GetService("ReplicatedStorage").Library.Util.TradingTerminalUtil)
-        end)
-        if ok and util and util.ByClasses then
-            local okClass, byClass = pcall(function()
-                return util.ByClasses({ className })
-            end)
-            if okClass and type(byClass) == "table" then
-                local found = 0
-                for identity, item in pairs(byClass) do
-                    if type(identity) == "table" and identity.id == target.name then
-                        add(className, identity, item)
-                        found += 1
-                        if found >= 8 then
-                            break
+        local map = byClassData
+        if type(map) == "table" then
+            -- ByClasses may return { [className] = { [stackKey] = item } } or a
+            -- flat stackKey map; handle both.
+            local inner = map[className]
+            map = type(inner) == "table" and inner or map
+            local matched, other = {}, {}
+            for key, item in pairs(map) do
+                if type(key) == "string" then
+                    local data = stackKeyData(key)
+                    if data and data.id == target.name then
+                        local stackKey = (type(item) == "table" and type(item._stackKey) == "string")
+                            and item._stackKey or key
+                        local wantFinish = finish ~= nil and finish ~= "" and finish ~= "Normal"
+                        if not wantFinish or Booths.finishOf({ pt = data.pt, sh = data.sh }) == finish then
+                            table.insert(matched, stackKey)
+                        else
+                            table.insert(other, stackKey)
                         end
                     end
                 end
             end
+            for _, stackKey in ipairs(matched) do
+                add(className, stackKey)
+            end
+            -- Other variants of the same name stay as fallbacks: a miss on the
+            -- wanted variant just means no listing sells it right now.
+            for index = 1, math.min(#other, 8) do
+                add(className, other[index])
+            end
         end
     end
+    -- Bare name stack last: eggs are indexed that way, pets are not.
+    add(classes[1] or "Pet", Purchase.stackKey({ id = target.name }))
     self.stackCache[cacheKey] = candidates
     return candidates
 end
@@ -223,6 +257,13 @@ function Scanner:cycle()
                     -- budget blocks this offer; keep scanning cheaper ones
                 else
                     local ok, err = Purchase.purchase(offer)
+                    -- Purchase log: one line per attempt, uid/name/amount/result.
+                    print(("[Iceylands] purchase uid=%s name=%s amount=%d result=%s%s"):format(
+                        tostring(offer.uid),
+                        tostring(offer.name or offer.id),
+                        tonumber(offer.amount) or 1,
+                        ok and "success" or "failed",
+                        ok and "" or (" (" .. tostring(err) .. ")")))
                     if not ok then
                         self.nextAttempt = os.clock() + ATTEMPT_COOLDOWN
                     end

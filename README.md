@@ -2,16 +2,20 @@
 
 Iceylands is a modular Roblox booth sniper for Iceylands (the PS99-style UGC
 booth game). It scans Trading Plaza booths against your watchlist, buys matching
-listings with diamonds and hops servers to find them. A 12-item sample catalog
-stays available offline for testing. The UI is scoped to the Iceylands universe
+listings with diamonds and hops servers to find them. The UI is scoped to the Iceylands universe
 and its Normal and Pro places; other games are ignored.
 
-## Studio preview
+## Glacier for Studio
 
 Run `lune run tools/studio.luau` from the repository root with Lune 0.11.
-Insert the generated `Iceylands/IceylandsPreview.rbxm` under
+Insert the generated `Iceylands/Iceylands.rbxm` under
 `StarterPlayer > StarterPlayerScripts` in a private Studio place and press Play.
-The model is Studio-only and includes the modules locally.
+The model is Studio-only and includes its UI modules locally. It starts with an
+empty watchlist. Use **Add item** or import JSON under **Presets**. The editor
+accepts an optional RAP for the exact selection. Changing the item or finish
+clears that price. Saving above RAP or without a price requires confirmation.
+The Budget tab records limits as preferences. There is no live balance, external
+messaging, scanning, purchasing or server hopping in this model.
 
 The intro shows the active preset and item count over falling pixel snow.
 The progress bar tracks the intro animation. Reduced motion skips the intro.
@@ -21,19 +25,19 @@ snowflake. Drag the circle with a mouse or finger and tap it to restore the
 window. The window and icon remember their separate positions during the session.
 The icon is drawn locally. The small white snow trail only appears during a drag.
 Reduced motion disables the trail and skips the window and tab transitions.
-Use Presets to rebind the key or remove the UI.
+Use Settings to rebind the key or remove the UI.
 
-## Items
+## Existing client
 
-- Search by name, class or UID. Use **New item** to create a rule or open
-  **Catalog** to start with one of 12 sample items. The list supports 100 rules.
+- Search by name, class or UID. Use **New item** to create a rule.
+  The list supports 100 rules.
 - The new-item editor has a **Catalog search** box that queries the game's live
   item directories (pets, eggs, currency). Click a result to adopt its id, class
   and icon; the editor previews the display name and image. List rows show the
   directory icon when the game provides one.
 - Each rule has its own gem cap. Enter whole gems or a shorthand like `20.3M`.
   The **RAP** column shows the game's pushed RAP value for the listing; it stays
-  `—` until the game sends one. Catalog rows show the sample gems price instead.
+  `—` when unavailable.
 - Watchlist names usually hold the directory id, so matching accepts the id or
   the resolved display name, exactly or as a substring for partial rules.
 - **Edit** opens a draft. You can switch tabs without losing the draft.
@@ -85,7 +89,7 @@ Import accepts an exported preset, a filter export with `Filters` containing
 
 An array replaces only the item list. Names are case-insensitive, exact by
 default, or substring matches with `"partial": true`. A UID takes priority over
-a name and is stored without hyphens. UID rows have no sample price comparison.
+a name and is stored without hyphens.
 Import edits the working copy. Save to update a named preset.
 
 ## Tests

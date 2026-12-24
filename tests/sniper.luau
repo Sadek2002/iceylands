@@ -7,7 +7,6 @@ local fs = require("@lune/fs")
 local roblox = require("@lune/roblox")
 local luau = require("@lune/luau")
 local constants = require("../src/shared/Constants")
-local catalog = require("../src/shared/Catalog")
 
 local json = {
     JSONDecode = function(_, text) return require("@lune/serde").decode("json", text) end,
@@ -19,7 +18,6 @@ local mockGame = {
 }
 local modules = {
     ["src/shared/Constants.lua"] = constants,
-    ["src/shared/Catalog.lua"] = catalog,
     -- Booths resolves display names through LiveCatalog; ids are already the
     -- directory keys the tests use, so identity is enough here.
     ["src/core/LiveCatalog.lua"] = { name = function(id) return id end },
@@ -110,6 +108,43 @@ do
     calls = {}
     scanner:hop({ Mode = "Single" })
     assert(#calls == 1 and calls[1] == "hop", "hop: Single without target falls back to a plain hop")
+end
+
+-- Terminal stack candidates: ByClasses keys are stackKey strings; variant keys
+-- for the target's finish come first, other variants and the bare name stack
+-- follow as fallbacks.
+do
+    local Purchase = modules["src/core/Purchase.lua"]
+    local scanner = Scanner.new({ Push = function() end })
+    Purchase.stackKey = function(data) return data.id end
+    scanner.resolveByClasses = function(_, classes)
+        assert(classes[1] == "Pet", "candidates: target class asked first")
+        return {
+            Pet = {
+                ['{"id":"Angel Lamb","pt":1}'] = { _stackKey = '{"id":"Angel Lamb","pt":1}' },
+                ['{"id":"Angel Lamb","sh":true}'] = { _stackKey = '{"id":"Angel Lamb","sh":true}' },
+                ['{"id":"Angel Lamb"}'] = { _stackKey = '{"id":"Angel Lamb"}' },
+                ['{"id":"Other Pet"}'] = { _stackKey = '{"id":"Other Pet"}' },
+            },
+        }
+    end
+
+    local golden = scanner:stackCandidates({ name = "Angel Lamb", class = "Pet", finish = "Golden" })
+    assert(golden[1].stackKey == '{"id":"Angel Lamb","pt":1}', "candidates: golden variant key first")
+    assert(#golden >= 3, "candidates: other variants kept as fallbacks")
+    assert(golden[#golden].stackKey == "Angel Lamb", "candidates: bare name stack is the last fallback")
+
+    local normal = scanner:stackCandidates({ name = "Angel Lamb", class = "Pet" })
+    local normalKeys = {}
+    for _, candidate in ipairs(normal) do
+        normalKeys[candidate.stackKey] = true
+    end
+    assert(normalKeys['{"id":"Angel Lamb","pt":1}'] and normalKeys['{"id":"Angel Lamb","sh":true}']
+        and normalKeys['{"id":"Angel Lamb"}'], "candidates: no finish means every variant of the name")
+
+    scanner.resolveByClasses = function() return nil end
+    local bare = scanner:stackCandidates({ name = "Egg", class = "Egg" })
+    assert(#bare == 1 and bare[1].stackKey == "Egg", "candidates: bare name stack when the util is unavailable")
 end
 
 -- Offer matching: exact identity, finish variants, pet tier categories.

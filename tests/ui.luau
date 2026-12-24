@@ -109,6 +109,12 @@ local gui = roblox.Instance.new("ScreenGui")
 gui.AbsoluteSize = roblox.Vector2.new(1280, 720)
 local cache = {}
 local delayed = {}
+local mockLogPath = "C:/Users/shark/AppData/Local/Temp/opencode/ui-mock.log"
+local mockLogLines = {}
+local function logLine(s)
+    table.insert(mockLogLines, s)
+    fs.writeFile(mockLogPath, table.concat(mockLogLines, "\n") .. "\n")
+end
 local environment = {
     os = { clock = function() return clock end },
     task = { delay = function(seconds, callback)
@@ -119,11 +125,30 @@ local environment = {
     _G = {},
     game = { GetService = function(_, name) return assert(services[name], name) end },
     Instance = { new = function(class, parent)
-        local object = roblox.Instance.new(class)
-        if object:IsA("GuiObject") then
-            object.AbsoluteSize = roblox.Vector2.new(gui.AbsoluteSize.X - 49, 60)
+        local traceLines = {}
+        for line in debug.traceback("", 2):gmatch("[^\r\n]+") do
+            table.insert(traceLines, line)
         end
-        object.Parent = parent
+        local trace = table.concat(traceLines, " | ", 1, math.min(#traceLines, 10))
+        logLine(tostring(class) .. "  from " .. trace)
+        local ok, object = xpcall(function() return roblox.Instance.new(class) end, tostring)
+        if not ok then
+            logLine("  NEW-FAIL " .. tostring(object))
+            error(object)
+        end
+        local aok, aerr = xpcall(function()
+            if object:IsA("GuiObject") then
+                object.AbsoluteSize = roblox.Vector2.new(gui.AbsoluteSize.X - 49, 60)
+            end
+        end, tostring)
+        if not aok then
+            logLine("  SIZE-FAIL child=" .. tostring(class) .. " err=" .. tostring(aerr))
+        end
+        local pok, err = xpcall(function() object.Parent = parent end, tostring)
+        if not pok then
+            logLine("  PARENT-FAIL child=" .. tostring(class) .. " parent=" .. tostring(parent and parent.Name or "nil") .. " err=" .. tostring(err))
+            error(err)
+        end
         return object
     end },
     TweenInfo = { new = function(duration) return { duration = duration } end },
@@ -137,7 +162,13 @@ local function loadModule(path)
     end
     return cache[path]
 end
-environment._G.IceylandsLoader = { LoadModule = loadModule }
+local function step(name)
+    logLine("STEP " .. name)
+end
+local mountLog = "C:/Users/shark/AppData/Local/Temp/opencode/studio-mount.log"
+fs.writeFile(mountLog, "")
+environment._G.IceylandsLoader = { LoadModule = loadModule, Mark = function(s) fs.writeFile(mountLog, fs.readFile(mountLog) .. s .. "\n"); logLine("MARK " .. s) end }
+environment._G.IceylandsMockLog = logLine
 
 local loading = loadModule("src/ui/LoadingScreen.lua")
 local screen = roblox.Instance.new("Folder")
@@ -193,12 +224,15 @@ local app = {
     Destroy = function() end,
 }
 local window = loadModule("src/ui/Window.lua").new(gui, app)
+app.Catalog = require("./catalog")
+app.State.Items = { {name = "Exclusive Egg 75", class = "Egg", maxGems = 160000000} }
 app.Window = window
 notifications:Configure(app)
 window:AddTab("Items", 76, loadModule("src/tabs/Items.lua").Mount)
 window:AddTab("Sniping settings", 154, loadModule("src/tabs/Sniping.lua").Mount)
 window:AddTab("Presets", 90, loadModule("src/tabs/Presets.lua").Mount)
 window:SelectTab("Items")
+step("mount-all-tabs")
 
 local function find(class, text, root)
     for _, object in ipairs((root or gui):GetDescendants()) do
@@ -211,10 +245,15 @@ end
 local function label(text)
     return find("TextLabel", text)
 end
+local function act(name)
+    logLine("ACT " .. name)
+end
 local function click(text, row)
+    act("click:" .. text)
     find("TextButton", text, row).Activated.fire()
 end
 local function typeText(box, text)
+    act("type:" .. text)
     box.Text = text
     local changed = box:GetPropertyChangedSignal("Text")
     if changed.fire then changed.fire() end
@@ -228,6 +267,7 @@ end
 label("RAP")
 assert(find("TextLabel", "—"))
 click("Catalog")
+step("catalog-tab")
 local search = find("TextBox")
 typeText(search, "robot")
 label("1 of 12 items")
@@ -235,7 +275,9 @@ assert(not label("Huge Jester Lion").Parent.Visible)
 click("Add", label("Huge Robot").Parent)
 fill("Max gems", "21M")
 click("Sniping settings")
+step("sniping-mount-1")
 click("Items")
+step("items-return-1")
 assert(not window.Save.Visible)
 find("TextBox", "21M")
 click("Add item")
@@ -278,6 +320,7 @@ assert(#app.State.Items == 2)
 typeText(find("TextBox"), "missing")
 assert(label("No items match your filters.").Parent.Visible)
 click("Sniping settings")
+step("sniping-mount-2")
 -- The harness has no Scanner, so both buttons report it via a toast.
 assert(#notifications.Visible == 0)
 click("Scan now")
@@ -301,14 +344,16 @@ click("Scan now")
 assert(delayed[#delayed].seconds == 12)
 delayed[#delayed].run()
 app.State.ToastDuration = 6
--- Single Item target controls.
+-- Single Item target: picked from the Items watchlist, inheriting its max price.
 click("Single Item")
-fill("Item name", "Robot")
-fill("Max price", "20.3M")
-click("Set target")
-assert(app.State.Single and app.State.Single.name == "Robot")
-find("TextLabel", "Target: Robot • max 20.3M")
-click("Clear")
+step("single-item-mode")
+find("TextButton", "From Items watchlist")
+click("Huge Robot  •  max 21M")
+step("picker-selected")
+assert(app.State.Single and app.State.Single.name == "Huge Robot")
+assert(app.State.Single.maxGems == 21000000)
+find("TextLabel", "Target: Huge Robot • max 21M")
+click("Clear target")
 assert(not app.State.Single)
 click("Item List")
 -- The hop route follows the mode; there is no separate selector any more.
@@ -363,7 +408,7 @@ for _, timer in ipairs(delayed) do timer.run() end
 assert(#notifications.Visible == 0)
 app.State.Items = {}
 click("Items")
-assert(label("Add your first item or browse the catalog.").Parent.Visible)
+assert(label("Your watchlist is empty.").Parent.Visible)
 click("+ New item")
 -- The search is the only picker: type a term, click the result row.
 typeText(find("TextBox", nil, label("Catalog search").Parent), "robot")
@@ -495,3 +540,80 @@ controls.InputChanged.fire(pointer(movement, 250, 160))
 release(pointer(mouse, 250, 160))
 assert(icon.Visible and pixels == 4)
 print("Dragging, snow cleanup, bounds, tap, focus loss, reversal and reduced motion passed")
+
+-- Exercise the UI-only model in a separate ScreenGui with no directory or wallet.
+gui = roblox.Instance.new("ScreenGui")
+gui.Parent = screen
+gui.AbsoluteSize = roblox.Vector2.new(1440, 900)
+services.ReplicatedStorage = nil
+services.GuiService.ReducedMotionEnabled = false
+pauseMotion = false
+print("STAGE mount")
+local studio = loadModule("src/studio/App.lua").Mount(gui)
+print("STAGE mounted")
+local function editField(title, text)
+    local inspector = gui:FindFirstChild("Inspector", true) or studio.Window.Content
+    typeText(find("TextBox", nil, find("TextLabel", title, inspector).Parent), text)
+end
+local function named(name)
+    return assert(gui:FindFirstChild(name, true), name)
+end
+assert(studio.Window.Split and #studio.State.Items == 0)
+label("Your watchlist is empty.")
+click("+ Add item")
+named("Inspector")
+editField("Item name", "Gargantuan")
+editField("Max price", "100M")
+editField("RAP", "90M")
+click("Add item")
+label("Price above RAP")
+click("Cancel")
+assert(#studio.State.Items == 0)
+click("Rainbow")
+click("", label("Shiny").Parent)
+assert(studio.ItemDraft.finish == "Shiny Rainbow" and studio.ItemDraft.rap == nil)
+editField("Class", "Egg")
+assert(not studio.ItemDraft.finish)
+editField("Class", "Pet")
+assert(studio.ItemDraft.finish == "Shiny Rainbow")
+click("Add item")
+label("No RAP available")
+click("Save anyway")
+assert(studio.State.Items[1].maxGems == 100e6)
+local row = label("Gargantuan").Parent
+assert(row.Visible)
+typeText(named("Search"), "missing")
+assert(not row.Visible)
+typeText(named("Search"), "garg")
+assert(row.Visible)
+click("Review")
+row:FindFirstChild("EditItem").Activated.fire()
+click("Gold")
+editField("RAP", "105M")
+click("Save changes")
+assert(studio.State.Items[1].rap == 105e6 and studio.State.Items[1].finish == "Shiny Golden")
+click("Budget")
+click("Set limit")
+fill("Session limit", "500M")
+fill("Stop at", "100M")
+click("Apply")
+assert(studio.State.SessionCap == 500e6 and studio.State.Reserve == 100e6)
+click("Save preset")
+assert(studio.Config.Profiles.Default.Items[1].rap == 105e6)
+click("Settings")
+click("", label("Low detail mode").Parent)
+assert(studio.LowDetail)
+click("Items")
+click("+ Add item")
+fill("Item name", "Second")
+gui.AbsoluteSize = roblox.Vector2.new(390, 844)
+gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+assert(not studio.Window.Wide and not studio.Window.Split)
+assert(not gui:FindFirstChild("Inspector", true))
+find("TextBox", "Second")
+click("Close")
+click("Presets")
+click("Load")
+click("Items")
+assert(#studio.State.Items == 1 and studio.State.Items[1].rap == 105e6)
+print("Glacier empty state, editor, confirmations, search, budget, motion, resizing and reload passed")

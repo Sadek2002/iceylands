@@ -1,10 +1,17 @@
 -- Live catalog provider: maps item ids to display names using the game's own
 -- type directories (RS.Library.Items.Types.Types.{Pet,Egg,Currency}.Directory).
--- The offline sample in src/shared/Catalog.lua stays available for testing.
 -- Every require is guarded; a failed refresh keeps the previous cache.
 local LiveCatalog = {}
 
-local CLASS_NAMES = { "Pet", "Egg", "Currency" }
+-- Every tradable item class the game's Types module exposes a Directory for.
+-- World-object classes (ArcadeUnit, Tower, Worker, ...) are excluded: they
+-- never appear in booth listings.
+local CLASS_NAMES = {
+    "Pet", "Egg", "Currency", "Card", "Charm", "Potion", "XPPotion", "Enchant",
+    "Consumable", "Fruit", "Seed", "Tool", "Pickaxe", "Hoverboard", "Ultimate",
+    "Lootbox", "Box", "Misc", "ToolEnchant", "PickaxeEnchant", "CropSeed",
+    "GardenCrop",
+}
 local cache
 
 local function fetch(root, ...)
@@ -66,11 +73,17 @@ local function build()
         if ok2 and type(directory) == "table" then
             for id, record in pairs(directory) do
                 if type(id) == "string" and type(record) == "table" then
+                    -- Field naming varies by class: Pets use name/thumbnail,
+                    -- most others use DisplayName/Icon, a few (Consumable,
+                    -- ToolEnchant, GardenCrop) use Name.
                     map[id] = {
-                        name = record.Name or record.name or record.Title or record.title,
+                        name = record.DisplayName or record.Name or record.name
+                            or record.Title or record.title,
                         class = className,
-                        -- Pets carry "thumbnail", eggs "icon"; currency has none.
-                        icon = record.icon or record.thumbnail,
+                        -- Pets carry "thumbnail"/"goldenThumbnail", most others
+                        -- "icon"; currency has none.
+                        icon = record.Icon or record.icon or record.thumbnail
+                            or record.goldenThumbnail,
                     }
                 end
             end

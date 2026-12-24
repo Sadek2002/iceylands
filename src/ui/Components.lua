@@ -42,9 +42,7 @@ local function caption(card, title, description, right)
     hint.Size = UDim2.new(1, -right, 0, 18)
 end
 
-function Components.Toggle(parent, title, description, initial, callback)
-    local card = Components.Card(parent, 56)
-    caption(card, title, description, 96)
+function Components.Switch(card, initial, callback, options)
     local button = Instance.new("TextButton")
     button.AnchorPoint = Vector2.new(1, 0.5)
     button.Position = UDim2.new(1, -14, 0.5, 0)
@@ -65,16 +63,152 @@ function Components.Toggle(parent, title, description, initial, callback)
     local enabled = initial
     button.Activated:Connect(function()
         enabled = not enabled
-        TweenService:Create(button, TweenInfo.new(0.16), {
+        local duration = (game:GetService("GuiService").ReducedMotionEnabled or (options and options.LowDetail)) and 0 or 0.16
+        TweenService:Create(button, TweenInfo.new(duration), {
             BackgroundColor3 = enabled and Theme.Colors.Accent or Theme.Colors.PanelLight,
         }):Play()
-        TweenService:Create(knob, TweenInfo.new(0.16), {
+        TweenService:Create(knob, TweenInfo.new(duration), {
             BackgroundColor3 = enabled and colors.Background or colors.Muted,
             Position = enabled and UDim2.new(1, -23, 0.5, -10) or UDim2.fromOffset(3, 3),
         }):Play()
         callback(enabled)
     end)
 
+    return button
+end
+
+-- Collapsing dropdown. options is a list of { title = string, detail = string,
+-- value = any }. The callback receives the selected option's value.
+function Components.Dropdown(card, title, options, initial, callback)
+    local button = Instance.new("TextButton")
+    button.AutoButtonColor = false
+    button.BackgroundTransparency = 1
+    button.Size = UDim2.new(1, 0, 0, 30)
+    button.Font = Theme.FontBold
+    button.TextSize = 13
+    button.TextColor3 = colors.Text
+    button.TextXAlignment = Enum.TextXAlignment.Left
+    button.Text = title
+    button.Parent = card
+
+    local arrow = Instance.new("TextButton")
+    arrow.AutoButtonColor = false
+    arrow.AnchorPoint = Vector2.new(1, 0)
+    arrow.BackgroundTransparency = 1
+    arrow.Position = UDim2.new(1, 0, 0, 0)
+    arrow.Size = UDim2.new(0, 30, 0, 30)
+    arrow.Font = Theme.FontBold
+    arrow.TextSize = 13
+    arrow.TextColor3 = colors.Muted
+    arrow.Text = "▸"
+    arrow.Parent = button
+
+    local panel = Instance.new("Frame")
+    panel.BackgroundTransparency = 1
+    panel.Position = UDim2.fromOffset(0, 30)
+    panel.Size = UDim2.new(1, 0, 0, 28)
+    panel.Visible = false
+    panel.Parent = card
+
+    local holder = Instance.new("UIListLayout")
+    holder.SortOrder = Enum.SortOrder.LayoutOrder
+    holder.Parent = panel
+
+    local rows = {}
+    local current = options or {}
+    local selected = initial
+
+    local function setOpen(visible)
+        panel.Visible = visible
+        arrow.Text = visible and "▾" or "▸"
+        card.Size = UDim2.new(1, 0, 0, visible and 30 + math.max(#current, 1) * 28 or 40)
+    end
+
+    local function setSelected(value)
+        selected = value
+        for index, row in ipairs(rows) do
+            row.Selected.ImageTransparency = rows[index].value == value and 0 or 1
+            row.Title.TextColor3 = rows[index].value == value and colors.Success or colors.Text
+        end
+    end
+
+    local function build()
+        -- The owning tab can be cleared while this dropdown's refresh loop is
+        -- suspended; reparenting rows into a destroyed panel panics the DOM
+        -- registry, so bail out once the panel has been detached.
+        if not panel.Parent then
+            return
+        end
+        for _, row in ipairs(rows) do
+            row.Title:Destroy()
+        end
+        rows = {}
+        for index, option in ipairs(current) do
+            local row = Instance.new("TextButton")
+            row.AutoButtonColor = false
+            row.BackgroundTransparency = 1
+            row.LayoutOrder = index
+            row.Size = UDim2.new(1, 0, 0, 28)
+            row.Font = Theme.Font
+            row.TextSize = 12
+            row.TextColor3 = colors.Text
+            row.TextXAlignment = Enum.TextXAlignment.Left
+            row.Text = option.title
+            row.Parent = panel
+
+            local selectedMark = Instance.new("ImageLabel")
+            selectedMark.AnchorPoint = Vector2.new(0, 0.5)
+            selectedMark.BackgroundTransparency = 1
+            selectedMark.Position = UDim2.new(1, -18, 0.5, 0)
+            selectedMark.Size = UDim2.fromOffset(12, 12)
+            selectedMark.ScaleType = Enum.ScaleType.Fit
+            selectedMark.ImageTransparency = 1
+            selectedMark.Image = "rbxassetid://13100013344"
+            selectedMark.Parent = row
+
+            rows[index] = { value = option.value, Title = row, Selected = selectedMark }
+
+            row.Activated:Connect(function()
+                setSelected(option.value)
+                if callback then
+                    callback(option.value, option)
+                end
+            end)
+        end
+        if panel.Visible then
+            setOpen(true)
+        end
+    end
+
+    build()
+    setSelected(initial)
+
+    arrow.Activated:Connect(function()
+        setOpen(not panel.Visible)
+    end)
+
+    return {
+        SetVisible = function(_, visible)
+            card.Visible = visible and true or false
+            if not visible then
+                setOpen(false)
+            end
+        end,
+        SetValue = function(_, value)
+            setSelected(value)
+        end,
+        SetOptions = function(_, nextOptions)
+            current = nextOptions or {}
+            build()
+            setSelected(selected)
+        end,
+    }
+end
+
+function Components.Toggle(parent, title, description, initial, callback, options)
+    local card = Components.Card(parent, 56)
+    caption(card, title, description, 96)
+    Components.Switch(card, initial, callback, options)
     return card
 end
 

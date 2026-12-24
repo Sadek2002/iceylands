@@ -35,7 +35,7 @@ function Presets.Defaults()
         AutoBuy = true,
         Reserve = 0,
         SessionCap = 0,
-        Items = { { name = "Exclusive Egg 75", class = "Egg", maxGems = 160000000 } },
+        Items = {},
     }
 end
 
@@ -204,13 +204,17 @@ function Presets.Items(rows)
         elseif tier then
             key = "tier:" .. tier .. "\0" .. (finish or "") .. "\0" .. table.concat(variants or {}, ",")
         else
-            key = (class or ""):lower() .. "\0" .. name:lower()
+            key = (class or ""):lower() .. "\0" .. name:lower() .. "\0" .. (finish or "")
         end
         if seen[key] then
             return nil, "Duplicate item " .. i
         end
         seen[key] = true
-        result[i] = { name = name, uid = uid, class = class, tier = tier, finish = finish,
+        local rap = Presets.Gems(row.rap)
+        if row.rap ~= nil and not rap then
+            return nil, "Invalid RAP for item " .. i
+        end
+        result[i] = { name = name, uid = uid, class = class, tier = tier, finish = finish, rap = rap,
             variants = variants, maxGems = gems, partial = row.partial or nil,
             enabled = row.enabled ~= false }
     end

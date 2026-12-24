@@ -4,7 +4,7 @@ local roblox = require("@lune/roblox")
 local luau = require("@lune/luau")
 
 local entry = roblox.Instance.new("LocalScript")
-entry.Name = "IceylandsPreview"
+entry.Name = "Iceylands"
 entry.Source = [[
 if not game:GetService("RunService"):IsStudio() then
     return
@@ -14,7 +14,7 @@ local function loadModule(path)
     return require(script:FindFirstChild(path))
 end
 
-loadModule("src/main.lua").Start()
+loadModule("src/studio/App.lua").Start()
 ]]
 luau.compile(entry.Source)
 
@@ -37,8 +37,12 @@ local function addModule(path)
     end
 end
 
-addModule("src/main.lua")
-local output = "Iceylands/IceylandsPreview.rbxm"
+addModule("src/studio/App.lua")
+for _, path in ipairs({ "src/core/Scanner.lua", "src/core/Purchase.lua", "src/core/LiveCatalog.lua",
+    "src/shared/Catalog.lua", "tests/catalog.luau" }) do
+    assert(not entry:FindFirstChild(path), "Unexpected Studio dependency: " .. path)
+end
+local output = "Iceylands/Iceylands.rbxm"
 if not fs.isDir("Iceylands") then
     fs.writeDir("Iceylands")
 end

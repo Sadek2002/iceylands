@@ -3,7 +3,6 @@ local Components = Runtime.LoadModule("src/ui/Components.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local Theme = Runtime.LoadModule("src/shared/Theme.lua")
 local Presets = Runtime.LoadModule("src/core/Presets.lua")
-local Catalog = Runtime.LoadModule("src/shared/Catalog.lua")
 local LiveCatalog = Runtime.LoadModule("src/core/LiveCatalog.lua")
 local colors = Theme.Colors
 local Items = {}
@@ -372,9 +371,10 @@ function Items.Mount(page, services)
         return
     end
     local items = services.State.Items
-    local catalog = services.CatalogOpen
+    local Catalog = services.Catalog or {}
+    local catalog = services.CatalogOpen and #Catalog > 0
     local queryKey = catalog and "CatalogQuery" or "ItemQuery"
-    local bar = header(page, catalog and "Sample catalog" or "Snipe list")
+    local bar = header(page, catalog and "Catalog" or "Watchlist")
     local function edit(item, index)
         services.ItemDraft = table.clone(item)
         services.ItemIndex = index
@@ -383,10 +383,12 @@ function Items.Mount(page, services)
         end
         services.Window:SelectTab("Items")
     end
-    Layout.Action(bar, catalog and "Back to list" or "Catalog", 101, 122, function()
-        services.CatalogOpen = not catalog
-        services.Window:SelectTab("Items")
-    end)
+    if #Catalog > 0 then
+        Layout.Action(bar, catalog and "Back to list" or "Catalog", 101, 122, function()
+            services.CatalogOpen = not catalog
+            services.Window:SelectTab("Items")
+        end)
+    end
     Layout.Action(bar, "+ New item", 114, 0, function() edit({}) end, "primary")
 
     local search = Instance.new("TextBox")
@@ -399,7 +401,7 @@ function Items.Mount(page, services)
     search.TextSize = 13
     search.TextColor3 = colors.Text
     search.PlaceholderColor3 = colors.Muted
-    search.PlaceholderText = catalog and "Search sample items" or "Search by name, class or UID"
+    search.PlaceholderText = catalog and "Search items" or "Search by name, class or UID"
     search.Text = services[queryKey] or ""
     search.Parent = page
     Layout.Round(search)
@@ -509,7 +511,7 @@ function Items.Mount(page, services)
             and ("%d item%s"):format(total, total == 1 and "" or "s")
             or ("%d of %d items"):format(visible, total)
         empty.Visible = visible == 0
-        message.Text = not catalog and #items == 0 and "Add your first item or browse the catalog."
+        message.Text = not catalog and #items == 0 and "Your watchlist is empty."
             or "No items match your filters."
         list.CanvasPosition = Vector2.zero
     end

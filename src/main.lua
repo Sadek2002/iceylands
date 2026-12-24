@@ -1,4 +1,7 @@
 local Runtime = _G.IceylandsLoader
+if game:GetService("RunService"):IsStudio() then
+    return Runtime.LoadModule("src/studio/App.lua")
+end
 
 local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 local Guard = Runtime.LoadModule("src/core/Guard.lua")
@@ -170,10 +173,13 @@ function Main.Start()
     local config = Config.new()
     local toasts = Notifications.new(root)
 
+    local LowDetail = Runtime.LoadModule("src/core/LowDetail.lua")
+
     local services = {
         Config = config,
         Toasts = toasts,
         State = config:Load(config.Active),
+        LowDetail = LowDetail,
     }
     toasts:Configure(services)
 

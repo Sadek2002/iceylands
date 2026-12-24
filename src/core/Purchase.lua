@@ -50,8 +50,10 @@ function Purchase.stackKey(data)
             clean[key] = value
         end
     end
+    -- FastJSON lives under RS.Library.Functions (verified live); the Universal
+    -- path the game's own modules sometimes use is a dead require here.
     local ok, encoded = pcall(function()
-        return require(replicated().Library.Universal.FastJSON).Encode(clean)
+        return require(replicated().Library.Functions.FastJSON).Encode(clean)
     end)
     if not ok then
         ok, encoded = pcall(function()
@@ -127,7 +129,12 @@ function Purchase.purchase(offer, quantity)
     if not ok then
         return false, tostring(result)
     end
-    return true
+    -- Verified live: the server returns true on success and a clean false on
+    -- rejection (no error thrown), so only a true result counts as Bought.
+    if result == true then
+        return true
+    end
+    return false, "server rejected purchase"
 end
 
 return Purchase

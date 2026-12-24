@@ -3,7 +3,6 @@ local serde = require("@lune/serde")
 local roblox = require("@lune/roblox")
 local luau = require("@lune/luau")
 local constants = require("../src/shared/Constants")
-local catalog = require("../src/shared/Catalog")
 
 local json = {
     JSONDecode = function(_, text) return serde.decode("json", text) end,
@@ -15,7 +14,6 @@ local mockGame = {
 }
 local modules = {
     ["src/shared/Constants.lua"] = constants,
-    ["src/shared/Catalog.lua"] = catalog,
 }
 local function loadModule(path, files)
     local environment = {
@@ -55,7 +53,7 @@ local files = {}
 local Config = loadModule("src/core/Config.lua", files)
 local store = Config.new()
 local state = assert(store:Load("Default"))
-assert(#catalog == 12 and #state.Items == 1)
+assert(#state.Items == 0)
 local items = [[
 [
     {"name":"Exclusive Egg 75","class":"Egg","maxGems":"160M"},
@@ -66,7 +64,7 @@ local items = [[
 local imported = assert(Config.Import(items, state))
 assert(imported.Items[2].maxGems == 20300000)
 assert(imported.Items[3].uid == "12345678123412341234123456789abc")
-assert(imported.Items[1].maxGems == 160000000 and #state.Items == 1)
+assert(imported.Items[1].maxGems == 160000000 and #state.Items == 0)
 imported.HopEnabled = false
 imported.PlaceId = "9223372036854775807"
 imported.ScanInterval = 2.4
@@ -80,7 +78,7 @@ local restored = assert(reopened:Load("Second"))
 assert(restored.Items[1].maxGems == 160000000 and not restored.HopEnabled)
 assert(restored.PlaceId == imported.PlaceId and restored.ToggleKey == "Insert")
 assert(restored.HopCooldown == 0 and restored.ScanInterval == 2.4)
-assert(#assert(reopened:Load("Default")).Items == 1)
+assert(#assert(reopened:Load("Default")).Items == 0)
 assert(not reopened:Load("Missing") and reopened.Active == "Default")
 local exported, copied = Config.Export(restored)
 assert(not copied and #assert(Config.Import(exported, state)).Items == 3)
@@ -96,7 +94,7 @@ for _, bad in ipairs({
 }) do
     assert(not Config.Import(bad, state), bad)
 end
-assert(#state.Items == 1 and state.HopEnabled)
+assert(#state.Items == 0 and state.HopEnabled)
 files.readOnly = true
 assert(not reopened:Save("Failed", state) and not reopened.Profiles.Failed)
 files[constants.ConfigFile] = "{broken"
@@ -110,7 +108,7 @@ print("Preset validation, JSON, snapshots, persistence and fallback passed")
 
 -- Preset management: rename, duplicate and delete.
 files.readOnly = false
-assert(store:Save("Manage", state))
+assert(store:Save("Manage", restored))
 local ok, renamed = store:Rename("Manage", "Renamed")
 assert(ok and renamed == "Renamed" and store.Profiles.Renamed and not store.Profiles.Manage)
 assert(store.Active == "Renamed")

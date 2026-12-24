@@ -1,4 +1,4 @@
--- Offline examples only. Repeated names use the lowest price in the sample.
+-- Test fixtures only. Do not ship with the interface.
 return {
     { name = "Exclusive Egg 75", class = "Egg", gems = 170000000 },
     { name = "Empyrean Dominus", class = "Pet", gems = 17000000 },

@@ -26,6 +26,7 @@ local function offerLabel(offer)
 end
 
 function Sniping.Mount(page, services)
+    if _G.IceylandsMockLog then _G.IceylandsMockLog("MOUNT Sniping") end
     local list = Layout.List(page, 0)
     local state = services.State
     local function change(key, value)
@@ -105,7 +106,8 @@ function Sniping.Mount(page, services)
             end
         end)
 
-    -- Single Item target: explicit selection, independent of the watchlist.
+    -- Single Item target: picked from the Items watchlist. The entry's max
+    -- price is inherited, so nothing is typed by hand.
     local singleControls = {}
     local refreshTargetSummary
     local singleHeading = Layout.Section(list, "Single item target")
@@ -113,37 +115,61 @@ function Sniping.Mount(page, services)
     local targetSummary = Layout.Text(list, "", 12, colors.Muted)
     targetSummary.Size = UDim2.new(1, 0, 0, 20)
     table.insert(singleControls, targetSummary)
-    local nameBox = Components.Field(list, "Item name", state.Single and state.Single.name or "",
-        "Exact or partial watchlist name", false)
-    table.insert(singleControls, nameBox.Parent)
-    local priceBox = Components.Field(list, "Max price", state.Single and tostring(state.Single.maxGems) or "",
-        "Diamonds, e.g. 20.3M", false)
-    table.insert(singleControls, priceBox.Parent)
-    local targetRow = Layout.Row(list, 44)
-    Layout.Action(targetRow, "Clear", 90, 128, function()
+    local pickerCard = Components.Card(list, 40)
+    local function watchlistRule(name)
+        for _, rule in ipairs(state.Items) do
+            if rule.name == name then
+                return rule
+            end
+        end
+    end
+    local function watchlistOptions()
+        local options = {}
+        for _, rule in ipairs(state.Items) do
+            if rule.name and rule.maxGems then
+                local finish = rule.finish and rule.finish ~= "Normal" and ("  •  " .. rule.finish) or ""
+                table.insert(options, {
+                    title = ("%s%s  •  max %s"):format(rule.name, finish, gems(rule.maxGems)),
+                    value = rule.name,
+                })
+            end
+        end
+        return options
+    end
+    local watchlistPicker = Components.Dropdown(pickerCard, "From Items watchlist", watchlistOptions(),
+        state.Single and state.Single.name, function(name)
+            local rule = watchlistRule(name)
+            if not rule then
+                services.Toasts:Push("That watchlist entry no longer exists")
+                return
+            end
+            local target, err = Presets.Target({ name = rule.name, class = rule.class,
+                finish = rule.finish, variants = rule.variants, maxGems = rule.maxGems })
+            if not target then
+                services.Toasts:Push(err or "Invalid target")
+                return
+            end
+            change("Single", target)
+            refreshTargetSummary()
+        end)
+    table.insert(singleControls, pickerCard)
+    local pickerHint = Layout.Text(list, "", 12, colors.Muted)
+    pickerHint.Size = UDim2.new(1, 0, 0, 18)
+    table.insert(singleControls, pickerHint)
+    local refreshPicker = function()
+        local options = watchlistOptions()
+        watchlistPicker:SetOptions(options)
+        pickerHint.Text = #options == 0 and "No watchlist items yet • add them in the Items tab" or ""
+        pickerHint.Visible = #options == 0
+    end
+    refreshPicker()
+    local clearRow = Layout.Row(list, 44)
+    Layout.Action(clearRow, "Clear target", 120, 0, function()
         change("Single", nil)
+        watchlistPicker:SetValue(nil)
         refreshTargetSummary()
     end)
-    Layout.Action(targetRow, "Set target", 120, 0, function()
-        local name = nameBox.Text:match("^%s*(.-)%s*$")
-        if name == "" then
-            services.Toasts:Push("Enter an item name first")
-            return
-        end
-        local maxGems = Presets.Gems(priceBox.Text)
-        if not maxGems then
-            services.Toasts:Push("Enter a valid max price, e.g. 20.3M")
-            return
-        end
-        local target, err = Presets.Target({ name = name, maxGems = maxGems })
-        if not target then
-            services.Toasts:Push(err or "Invalid target")
-            return
-        end
-        change("Single", target)
-        refreshTargetSummary()
-    end, "primary")
-    table.insert(singleControls, targetRow)
+    table.insert(singleControls, clearRow)
     refreshTargetSummary = function()
         local target = state.Single
         if target then
@@ -297,7 +323,16 @@ function Sniping.Mount(page, services)
     task.spawn(function()
         while offersBox.Parent do
             pcall(refreshOffers)
+            -- The tab can be switched away mid-iteration while a refresh is
+            -- suspended; stop before touching widgets that no longer exist.
+            if not offersBox.Parent then
+                break
+            end
             pcall(refreshBalance)
+            if not offersBox.Parent then
+                break
+            end
+            pcall(refreshPicker)
             task.wait(3)
         end
     end)
