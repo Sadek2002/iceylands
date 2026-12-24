@@ -10,9 +10,8 @@ Presets.Plazas = {
 
 Presets.Limits = {
     ScanInterval = { 0.5, 30, 0.1 },
-    HopScanInterval = { 1, 600, 1 },
     HopCooldown = { 0, 120, 1 },
-    HopDelay = { 0, 30, 0.5 },
+    HopDelay = { 0.5, 630, 0.5 },
     MaxTriesPerListing = { 1, 10, 1 },
     ToastDuration = { 2, 20, 1 },
     Reserve = { 0, 1e12, 1000 },
@@ -24,9 +23,8 @@ function Presets.Defaults()
         ToggleKey = "RightShift",
         HopEnabled = false,
         PlaceId = Presets.Plazas.Normal,
-        HopScanInterval = 45,
         HopCooldown = 10,
-        HopDelay = 3,
+        HopDelay = 48,
         ScanInterval = 1.5,
         MaxTriesPerListing = 6,
         ToastDuration = 6,
@@ -289,7 +287,7 @@ function Presets.ImportFilters(data, current)
         end
     end
     if data.HopInterval ~= nil then
-        copy.HopScanInterval = data.HopInterval
+        copy.HopDelay = data.HopInterval
     end
     return Presets.Validate(copy)
 end
@@ -305,6 +303,22 @@ function Presets.Validate(data)
     local state = Presets.Defaults()
     if type(data) ~= "table" then
         return nil, "Expected a preset"
+    end
+    -- Old profiles had a separate 45s idle gate and a 3s countdown.
+    -- Keep an explicitly adjusted delay when the gate was left at its default.
+    -- Otherwise preserve the old total, including custom long waits.
+    if data.HopScanInterval ~= nil then
+        local idle, delay = data.HopScanInterval, data.HopDelay
+        if type(idle) ~= "number" or idle < 1 or idle > 600 or idle % 1 ~= 0 then
+            return nil, "Invalid HopScanInterval"
+        end
+        if delay == nil then delay = 3 end
+        if type(delay) ~= "number" or delay < 0 or delay > 30 or delay % 0.5 ~= 0 then
+            return nil, "Invalid HopDelay"
+        end
+        data = table.clone(data)
+        data.HopScanInterval = nil
+        data.HopDelay = if idle == 45 and delay > 0 and delay ~= 3 then delay else idle + delay
     end
     for key, value in pairs(data) do
         local range = Presets.Limits[key]

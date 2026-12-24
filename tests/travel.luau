@@ -77,7 +77,7 @@ a.State.Mode = "Single"
 a.State.Single = { name = "Cat", class = "Pet", maxGems = 25000 }
 a.State.Items = { { name = "Egg", maxGems = 10000, enabled = false } }
 a.State.Reserve, a.State.SessionCap = 100000, 50000
-a.State.HopCooldown, a.State.HopDelay, a.State.HopScanInterval = 17, 4, 20
+a.State.HopCooldown, a.State.HopDelay = 17, 7
 a.Window.Dirty, a.LowDetail = true, true
 assert(a.Scanner.session:reserve(20000))
 assert(a.Scanner.session:settle(true, 150000))
@@ -86,6 +86,7 @@ depart(a, pro)
 -- Exercise the previous UI transfer format on the first change.
 local legacy = serde.decode("json", transfer)
 legacy.state.LowDetail = nil
+legacy.state.HopScanInterval = 45
 transfer = serde.encode("json", legacy)
 local b = open("b", pro)
 assert(not b.warning and b.State.AutoBuy and b.State.HopEnabled)
@@ -93,7 +94,7 @@ assert(b.Config.Active == "Watch" and b.Window.Dirty and b.LowDetail and b.State
 assert(b.State.Mode == "Single" and b.State.Single.maxGems == 25000)
 assert(b.State.Items[1].name == "Egg" and not b.State.Items[1].enabled)
 assert(b.State.Reserve == 100000 and b.State.SessionCap == 50000)
-assert(b.State.HopCooldown == 17 and b.State.HopDelay == 4 and b.State.HopScanInterval == 20)
+assert(b.State.HopCooldown == 17 and b.State.HopDelay == 7 and b.State.HopScanInterval == nil)
 assert(b.Scanner.sessionSpend == 20000 and b.Scanner.session:balance(150000) == 130000)
 assert(b.Scanner.state == b.State and disk[constants.ConfigFile] == saved)
 assert(b.Scanner.session:reserve(10000) and b.Scanner.session:settle(true, 130000))

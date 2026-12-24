@@ -102,9 +102,24 @@ rule in Item List, depending on the active mode. Partial rules count only in
 Manual mode. Clearing the last usable target or switching to a mode without
 one turns Auto hop off and cancels its countdown. Enable it again when ready.
 
-Only one scan or manual action can run at a time. The scan interval has a
-0.5-second minimum. Idle time must pass before the hop countdown starts.
-Turning off Auto hop cancels the countdown. Destination selection is automatic.
+**Hop delay** is the whole wait with zero matching listings. While Auto hop is
+on, checks run every 0.5 seconds, one at a time. Manual leaves matching listings
+for you. Auto buy uses the existing purchase, budget and retry checks. Both
+modes stay while any listing meets the active filter and maximum price, even
+if the remaining budget prevents a purchase. Above-limit listings do not count.
+
+When the last match sells or disappears, the next empty check starts a fresh
+wait. A match arriving before departure cancels the countdown. With a 7-second
+delay, the warning falls inside those 7 seconds. A named target may take
+additional time to find a server. Load times and long-running operations can
+also affect timing. Cooldown sets the minimum interval after an attempt in the
+same server and runs concurrently with the empty wait.
+
+Drag the slider or type seconds in half-second steps. When loading older
+profiles with the original 45-second idle setting and an edited, positive
+hop delay, the edited delay becomes the entire wait. Other older profiles
+keep the combined idle and countdown duration. Turning off Auto hop cancels
+the countdown and restores the regular scan interval.
 Older presets keep their place ID for compatibility.
 
 ### Server changes

@@ -36,8 +36,9 @@ function Sniping.Mount(page, services)
         local range = Presets.Limits[key]
         local card = Components.Slider(row, title, description, range[1], range[2], state[key], function(value)
             change(key, value)
-        end, range[3])
-        if services.Window.Compact or key == "HopDelay" then
+        end, range[3], nil, key == "HopDelay")
+        if side == nil then return end -- Full-width slider.
+        if services.Window.Compact then
             if side == 1 then row.Size = UDim2.new(1, 0, 0, 160) end
             card.Position = UDim2.fromOffset(0, side * 84)
         else
@@ -85,7 +86,7 @@ function Sniping.Mount(page, services)
         end
     end, "primary")
     local listing = Layout.Row(list, 76)
-    slider(listing, 0, "ScanInterval", "Scan interval (s)", "Time between checks.")
+    slider(listing, 0, "ScanInterval", "Scan interval (s)", "When Auto hop is off.")
     slider(listing, 1, "MaxTriesPerListing", "Attempt limit", "Attempts per listing.")
 
     -- Buy mode: buying offers automatically or just toasting found ones.
@@ -148,18 +149,19 @@ function Sniping.Mount(page, services)
     routeLabel.TextWrapped = true
     routeLabel.Size = UDim2.new(1, 0, 0, services.Window.Compact and 44 or 20)
     local delayRow = Layout.Row(list, 76)
-    slider(delayRow, 0, "HopDelay", "Hop delay (s)", "Wait before a hop starts.")
-    local destination = Layout.Row(list, 22)
-    Layout.Text(destination, "Destination is chosen automatically.", 12, colors.Muted)
+    slider(delayRow, nil, "HopDelay", "Hop delay (s)", "Wait with no matching items.")
+    local hintRow = Layout.Row(list, 22)
+    local timingHint = Layout.Text(hintRow, "Includes the countdown. Server search may take longer.", 12, colors.Muted)
+    timingHint.TextWrapped = true
+    if services.Window.Compact then hintRow.Size = UDim2.new(1, 0, 0, 40) end
     local timing = Layout.Row(list, 76)
-    slider(timing, 0, "HopScanInterval", "Idle time (s)", "Wait before a hop.")
-    slider(timing, 1, "HopCooldown", "Cooldown (s)", "Time between hops.")
+    slider(timing, nil, "HopCooldown", "Cooldown (s)", "Minimum wait after an attempt.")
     refreshHop = function()
         local reason = Targets.blockReason(state)
         setHop(state.HopEnabled)
-        hopHint.Text = reason or "Hops to the Trading Plaza when no eligible offers remain."
+        hopHint.Text = reason or "Checks every 0.5s and stays while any listing matches."
         hopHint.TextColor3 = reason and colors.Warning or colors.Muted
-        delayRow.Visible, destination.Visible, timing.Visible = state.HopEnabled, state.HopEnabled, state.HopEnabled
+        delayRow.Visible, hintRow.Visible, timing.Visible = state.HopEnabled, state.HopEnabled, state.HopEnabled
         if state.Mode ~= "Single" then
             routeLabel.Text = "Random plaza hop • joins any Trading Plaza server (Item List mode)"
         elseif not state.Single then

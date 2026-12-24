@@ -261,14 +261,15 @@ do
     scanner:cycle()
     assert(#toasts == 2, "cycle: manual toast is deduped per listing on the same server")
 
-    -- No plaza gate: cycle hops even with few players on the server. The first
-    -- cycle only arms the (zero second) delay; the next cycle fires the hop.
+    -- A single empty scan must start a wait, regardless of plaza population.
     local before = hops
     scanner:setState({
         Mode = "List", Items = { { name = "Nonexistent Pet", class = "Pet", maxGems = 9_999_999 } },
-        HopEnabled = true, HopDelay = 0, HopCooldown = 0, AutoBuy = true,
+        HopEnabled = true, HopDelay = 7, HopCooldown = 0, AutoBuy = true,
     })
     scanner:cycle()
+    assert(hops == before and scanner.idleSince)
+    scanner.idleSince -= 7
     scanner:cycle()
     assert(hops == before + 1, "cycle: List mode hops regardless of plaza size")
 
