@@ -123,7 +123,7 @@ local function build(retry, step)
     end
     -- A missing optional directory should not rebuild a large index on each retry.
     if retry and cache and not gained then return cache end
-    local byClass, unique, ids = {}, {}, {}
+    local byClass, unique, ambiguous, ids = {}, {}, {}, {}
     local incomplete, visited = false, 0
     for _, className in ipairs(CLASS_NAMES) do
         local directory = directories[className]
@@ -176,6 +176,7 @@ local function build(retry, step)
         if unique[id] then
             add(unique[id])
         else
+            ambiguous[id] = true
             unique[id] = nil
             for _, className in ipairs(CLASS_NAMES) do
                 local entries = byClass[className]
@@ -183,7 +184,7 @@ local function build(retry, step)
             end
         end
     end
-    return { byClass = byClass, unique = unique, ordered = ordered,
+    return { byClass = byClass, unique = unique, ambiguous = ambiguous, ordered = ordered,
         keys = keys, labels = labels, incomplete = incomplete }
 end
 
@@ -270,6 +271,24 @@ function LiveCatalog.entry(id, class)
         end
     end
     return entries and entries[id]
+end
+
+-- Only use exact directory keys for listings without a category. Pet and Egg
+-- can load separately, and a key that looks unique at startup may be shared.
+function LiveCatalog.resolveListing(id, label)
+    if label then
+        local entry = LiveCatalog.entry(id, label)
+        if not entry then return nil, "Unverified class" end
+        return entry
+    end
+    local snapshot = current()
+    if loading or not snapshot or not snapshot.byClass.Pet or not snapshot.byClass.Egg then
+        return nil, "Catalog loading"
+    end
+    if snapshot.ambiguous[id] then return nil, "Ambiguous ID" end
+    local entry = snapshot.unique[id]
+    if not entry then return nil, "Unknown item ID" end
+    return entry
 end
 
 function LiveCatalog.name(id, class)

@@ -46,6 +46,17 @@ function Booths.finishOf(offer)
     return color or "Normal"
 end
 
+local function classLabel(value)
+    if typeof(value) == "Instance" then value = value.Name end
+    if type(value) == "string" and value:find("%S") then return value end
+end
+
+local function descriptorLabel(value)
+    if type(value) == "table" then
+        return classLabel(value.Name) or classLabel(value.ClassName)
+    end
+end
+
 -- Accepts the live item shape and the broadcast item shape.
 function Booths.normalizeItem(item)
     if type(item) ~= "table" then
@@ -55,19 +66,12 @@ function Booths.normalizeItem(item)
     if type(data) ~= "table" then
         return nil
     end
-    local classField = item.Class or item.class
-    local className
-    if typeof(classField) == "Instance" then
-        className = classField.Name
-    elseif type(classField) == "string" then
-        className = classField
-    end
     return {
         uid = item._uid or item.uid,
         id = data.id,
         amount = data._am == nil and 1 or data._am,
         tier = type(data.tn) == "number" and data.tn or 0,
-        className = className,
+        className = classLabel(item.Class) or classLabel(item.class),
         pt = data.pt,
         sh = data.sh == true,
         finish = Booths.finishOf(data),
@@ -135,18 +139,24 @@ local function readBooth(scroll, owner, now, results, readListing)
             continue
         end
         local item = Booths.normalizeItem(listing.Item)
-        if not item or not item.id then
+        if not item or type(item.id) ~= "string" or item.id == "" then
             reason = reason or "Item missing"
             continue
         end
-        if not item.className or item.className == "" then
-            reason = reason or "Category missing"
-            continue
+        if item.className then
+            item.name = LiveCatalog.name(item.id, item.className)
+        else
+            local label = descriptorLabel(listing.Item.Class) or descriptorLabel(listing.Item.class)
+            local entry, issue = LiveCatalog.resolveListing(item.id, label)
+            if not entry then
+                reason = reason or issue
+                continue
+            end
+            item.className, item.name = entry.class, entry.name
         end
         item.uid = item.uid or frame.Name
         item.sellerUserId = owner
         item.diamondCost = listing.DiamondCost
-        item.name = LiveCatalog.name(item.id, item.className)
         item.raw = listing
         table.insert(results, item)
     end

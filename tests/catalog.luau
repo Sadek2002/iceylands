@@ -14,12 +14,16 @@ local catalog = luau.load(fs.readFile("src/core/LiveCatalog.lua"), { environment
 assert(not catalog.names() and not catalog.name("Late") and calls == 1)
 types.Pet = { Directory = { Late = { name = "Cat" } } }
 clock += 4
-assert(catalog.name("Late") == "Cat")
+local pending, issue = catalog.resolveListing("Late")
+assert(not pending and issue == "Catalog loading" and catalog.name("Late") == "Cat")
 local first = catalog.names()
 clock += 4
 assert(catalog.names() == first, "No full rebuild for missing optional classes")
 types.Egg = { Directory = { Late = { DisplayName = "Blue egg", Icon = "demo" } } }
 clock += 4
+local shared, reason = catalog.resolveListing("Late")
+assert(not shared and reason == "Ambiguous ID")
+assert(catalog.resolveListing("Late", "egg").name == "Blue egg")
 assert(not catalog.name("Late") and catalog.name("Late", "Pet") == "Cat")
 assert(catalog.icon("Late", "Egg") == "demo" and catalog.name("Late", "egg") == "Blue egg")
 local matches = catalog.search(" late ", 6)
@@ -54,6 +58,9 @@ local function reference(query)
     return result
 end
 local before = calls
+assert(catalog.resolveListing("Diamonds").class == "Currency")
+assert(not catalog.resolveListing("diamonds"), "the fallback needs an exact ID")
+assert(not catalog.resolveListing("Diamonds", "Pet"), "a conflicting label blocks fallback")
 for _, q in ipairs({ "item", "a", "pet 9999", "egg", "unmatched", "000", "late" }) do
     local expected = reference(q)
     for _, limit in ipairs({ 0, 1, 6, 25000 }) do
@@ -106,14 +113,21 @@ local all = async.search("item", 20000)
 assert(#all == 10000)
 for i, row in ipairs(all) do assert(row.id == ("Item %05d"):format(i)) end
 local old = async.names()
-types.ToolEnchant = { Directory = { Late = { Name = "Tool", goldenThumbnail = "gold" } } }
+assert(async.resolveListing("Item 00001").class == "Pet")
+types.ToolEnchant = { Directory = {
+    Late = { Name = "Tool", goldenThumbnail = "gold" },
+    ["Item 00001"] = { Name = "Shared" },
+} }
 local worker = coroutine.create(async.refresh)
 assert(coroutine.resume(worker) and coroutine.status(worker) == "suspended")
 assert(async.names() == old and async.name("Late", "ToolEnchant") == nil)
+assert(not async.resolveListing("Item 00001"), "do not infer a class while a directory is being indexed")
 table.insert(queue, worker)
 drain()
 assert(notifications == 2 and async.names() ~= old and async.icon("Late", "ToolEnchant") == "gold")
 assert(#async.search("late", 5) == 3)
+local collision, problem = async.resolveListing("Item 00001")
+assert(not collision and problem == "Ambiguous ID")
 view.Destroying.remove()
 local stopped = coroutine.create(async.refresh)
 assert(coroutine.resume(stopped) and coroutine.status(stopped) == "suspended")

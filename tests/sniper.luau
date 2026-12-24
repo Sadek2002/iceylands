@@ -14,9 +14,11 @@ local json = {
     JSONEncode = function(_, value) return require("@lune/serde").encode("json", value) end,
 }
 
+local types = {}
 local mockGame = {
     GetService = function(_, service)
         if service == "Players" then return { LocalPlayer = { UserId = 1 } } end
+        if service == "ReplicatedStorage" then return { Library = { Items = { Types = types } } } end
         assert(service == "HttpService")
         return json
     end,
@@ -25,9 +27,6 @@ local disk = {}
 local modules = {
     ["src/shared/Constants.lua"] = constants,
     ["src/shared/Catalog.lua"] = catalog,
-    -- Booths resolves display names through LiveCatalog; ids are already the
-    -- directory keys the tests use, so identity is enough here.
-    ["src/core/LiveCatalog.lua"] = { name = function(id) return id end },
 }
 local function loadModule(path)
     local environment = {
@@ -49,6 +48,8 @@ end
 
 -- Load the provider modules once and register them, so Scanner's internal
 -- LoadModule shares the very tables the tests stub.
+local liveCatalog = loadModule("src/core/LiveCatalog.lua")
+modules["src/core/LiveCatalog.lua"] = liveCatalog
 modules["src/core/Wallet.lua"] = loadModule("src/core/Wallet.lua")
 modules["src/core/Booths.lua"] = loadModule("src/core/Booths.lua")
 modules["src/core/Purchase.lua"] = loadModule("src/core/Purchase.lua")
@@ -199,6 +200,49 @@ do
     assert(#all == 23 and partials.ready == 0 and partials.readable == 3 and partials.total == 3)
     assert(not partials.complete and partials.reason == "Row loading")
     folder:Destroy()
+    -- Two empty panels plus twelve listings with no direct class field.
+    folder = child("Folder")
+    local egg = { _data = { id = "Exclusive Egg 75", _am = 4 } }
+    for i = 1, 14 do
+        local stall = child("Model", folder)
+        stall:SetAttribute("Owner", i + 10)
+        local panel = child("ScrollingFrame", stall)
+        panel.Name = "PetScroll"
+        if i <= 2 then continue end
+        local buy = child("TextButton", child("Frame", panel))
+        buy.Name = "Buy"
+        listings[buy:GetDebugId()] = { ReadyTimestamp = 90, DiamondCost = 156_000_000, Item = egg }
+    end
+    local none, stalled = scan()
+    assert(#none == 0 and stalled.readable == 2 and stalled.total == 14 and stalled.reason == "Catalog loading")
+    types.Pet = { Directory = { Shared = { name = "Cat" } } }
+    types.Egg = { Directory = {
+        ["Exclusive Egg 75"] = { name = "Exclusive Glitter Egg" },
+        Shared = { name = "Blue egg" },
+    } }
+    assert(liveCatalog.refresh())
+    local resolved, complete = scan()
+    assert(#resolved == 12 and complete.complete and complete.readable == 14)
+    local offer = resolved[1]
+    assert(offer.name == "Exclusive Glitter Egg" and offer.amount == 4 and offer.diamondCost == 156_000_000)
+    assert(Booths.itemMatch({ name = "Exclusive Egg 75", class = "Egg" }, offer))
+    assert(not Booths.itemMatch({ name = "Exclusive Egg 75", class = "Pet" }, offer))
+    egg._data.id = "Exclusive Glitter Egg"
+    local unknown, issue = scan()
+    assert(#unknown == 0 and issue.reason == "Unknown item ID", "display names cannot supply a category")
+    egg._data.id = "Shared"
+    local ambiguous, blocked = scan()
+    assert(#ambiguous == 0 and blocked.reason == "Ambiguous ID" and not blocked.complete)
+    egg.Class = { Name = "Egg" }
+    assert(scan()[1].name == "Blue egg")
+    egg.Class = { ClassName = "Tool" }
+    assert(#scan() == 0, "conflicting metadata must not select a different class")
+    egg.Class, egg.class = {}, "Pet"
+    assert(scan()[1].name == "Cat")
+    egg.Class = ""
+    assert(scan()[1].name == "Cat")
+    folder:Destroy()
+    print("Missing categories, late catalog recovery and ambiguous listing checks passed")
     print("Missing, incomplete, unclaimed and delayed booths and full listing coverage passed")
 end
 
