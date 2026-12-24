@@ -36,7 +36,6 @@ function Scanner.new(notifier)
         running = false,
         stopped = false,
         attempts = {},
-        found = {},
         nextAttempt = 0,
         stackCache = {},
     }, Scanner)
@@ -157,6 +156,13 @@ local function matchingCost(state, offer)
     return nil
 end
 
+-- Optional feedback must never interrupt a scan or an in-flight action.
+local function showMatches(self, matches)
+    if not self.onMatches then return end
+    local ok, err = pcall(self.onMatches, matches)
+    if not ok then warn("Could not display booth matches", err) end
+end
+
 -- Publish the same snapshot used for decisions. Only the preview is trimmed.
 local function capture(self, version)
     if self.reading then
@@ -170,6 +176,7 @@ local function capture(self, version)
     if not ok or not coverage then
         clearWait(self)
         self.coverage, self.preview = nil, nil
+        showMatches(self, nil)
         if self.onCoverage then self.onCoverage(nil) end
         error(ok and "Missing booth coverage" or offers, 0)
     end
@@ -204,7 +211,18 @@ local function capture(self, version)
         or previous.unreadable ~= coverage.unreadable) then
         self.onCoverage(coverage)
     end
-    return offers, coverage
+    local matches, invalid = {}, 0
+    for _, offer in ipairs(offers) do
+        local cost, malformed = matchingCost(self.state, offer)
+        if cost then
+            table.insert(matches, { offer = offer, cost = cost })
+        elseif malformed then
+            invalid += 1
+        end
+    end
+    if not self:current(version) then return nil end
+    showMatches(self, matches)
+    return matches, coverage, invalid
 end
 
 -- The loading timeout overlaps the configured wait and cooldown.
@@ -222,14 +240,11 @@ end
 local function allowDeparture(self, version, automatic)
     if not self:current(version) then return false, "Cancelled" end
     if not automatic then return true end
-    local offers, coverage = capture(self, version)
-    if not offers or coverage.unreadable then return false, "Waiting for readable booths." end
-    for _, offer in ipairs(offers) do
-        local cost, invalid = matchingCost(self.state, offer)
-        if cost or invalid then
-            clearWait(self)
-            return false, "Listing changed. Checking again."
-        end
+    local matches, coverage, invalid = capture(self, version)
+    if not matches or coverage.unreadable then return false, "Waiting for readable booths." end
+    if #matches > 0 or invalid > 0 then
+        clearWait(self)
+        return false, "Listing changed. Checking again."
     end
     if not self:current(version) or not self.idleSince or os.clock() < hopDeadline(self) then
         return false, "Scan changed. Checking again."
@@ -308,7 +323,10 @@ local function hopNow(self, version, automatic)
     local moved, err = self:hop(state, automatic)
     if not automatic or self.idleSince then self.lastHop = os.clock() end
     clearWait(self)
-    if moved then self.attempts, self.found = {}, {} end
+    if moved then
+        self.attempts = {}
+        showMatches(self, nil)
+    end
     return moved, err
 end
 
@@ -391,21 +409,11 @@ local function charge(self, version, offer, cost, balance, result)
     end
 end
 
-local function process(self, version, offer, result)
+local function process(self, version, match, result)
     local state = self.state
-    result.scanned += 1
-    local cost, invalid = matchingCost(state, offer)
-    if invalid then result.invalid += 1 end
-    if not cost then return end
-    -- A matching listing stays present until a later scan sees it gone.
-    -- Retry limits, wallet checks and prior notifications do not remove it.
-    result.present = true
+    local offer, cost = match.offer, match.cost
     if not state.AutoBuy then
         result.eligible += 1
-        if not self.found[offer.uid] then
-            self.found[offer.uid] = true
-            notify(self, "Found " .. offerSummary(offer, cost))
-        end
         return
     end
     if (self.attempts[offer.uid] or 0) >= (state.MaxTriesPerListing or 6) then
@@ -436,17 +444,22 @@ local function run(self, version)
     local result = { scanned = 0, purchases = 0, sessionSpend = self.session.spent,
         exhausted = 0, budgetDenied = 0, eligible = 0, invalid = 0 }
     if not state or Targets.blockReason(state) then
+        showMatches(self, nil)
         clearWait(self)
         return result
     end
     if state.AutoBuy then result.blocked = self.session:blocked(state.SessionCap) end
-    if not result.blocked then
-        local offers, coverage = capture(self, version)
-        if not offers then return result end
+    if result.blocked then
+        showMatches(self, nil)
+    else
+        local matches, coverage, invalid = capture(self, version)
+        if not matches then return result end
         result.coverage, result.incomplete = coverage, not coverage.complete
-        for _, offer in ipairs(offers) do
+        result.scanned, result.invalid = coverage.offers, invalid
+        if #matches > 0 then result.present = true end
+        for _, match in ipairs(matches) do
             if not self:current(version) then return result end
-            process(self, version, offer, result)
+            process(self, version, match, result)
             if result.blocked then break end
         end
     end
@@ -503,12 +516,14 @@ function Scanner:setInTransit(value)
     if self.inTransit == value then return end
     self.inTransit = value
     self.generation += 1
+    showMatches(self, nil)
     clearWait(self)
 end
 
 function Scanner:stop()
     self.running, self.stopped, self.worker = false, true, nil
     self.generation += 1
+    showMatches(self, nil)
     clearWait(self)
 end
 
@@ -516,7 +531,7 @@ function Scanner:setState(state)
     self.generation += 1
     self.state = state
     self.coverage, self.preview = nil, nil
-    self.found = {}
+    showMatches(self, nil)
     clearWait(self)
     self.lastWarning = nil
 end

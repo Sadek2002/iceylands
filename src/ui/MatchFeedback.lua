@@ -1,0 +1,79 @@
+local Runtime = _G.IceylandsLoader
+local colors = Runtime.LoadModule("src/shared/Theme.lua").Colors
+local Layout = Runtime.LoadModule("src/ui/Layout.lua")
+local MatchFeedback = {}
+
+-- Keep the reason for a paused hop visible after the timed alert expires.
+function MatchFeedback.banner(root, open)
+    local button = Layout.Action(root, "", 310, 0, open, "floating")
+    button.Name = "HopMatches"
+    button.AnchorPoint = Vector2.new(0.5, 0)
+    button.Size = UDim2.new(1, -24, 0, 54)
+    Instance.new("UISizeConstraint", button).MaxSize = Vector2.new(310, 54)
+    button.BackgroundTransparency = 0.14
+    button.Visible = false
+    button.ZIndex = 5
+
+    local function line(y, right, width, color)
+        local text = Layout.Text(button, "", 12, color, true)
+        text.Position = UDim2.new(right and 1 or 0, right and -width - 18 or 18, 0, y)
+        text.Size = right and UDim2.fromOffset(width, 20) or UDim2.new(1, -width - 40, 0, 20)
+        if right then text.TextXAlignment = Enum.TextXAlignment.Right end
+        return text
+    end
+    local heading = line(6, false, 64, colors.Accent)
+    local item = line(27, false, 98, colors.Text)
+    local price = line(27, true, 98, colors.AccentSoft)
+    line(6, true, 64, colors.Text).Text = "View all  ›"
+    local function update(summary, offer)
+        heading.Text = summary
+        item.Text = ("%s x%d"):format(offer.name or offer.id, offer.amount)
+        price.Text = Layout.Amount(offer.diamondCost) .. (offer.amount > 1 and " each" or "")
+    end
+    return button, update
+end
+
+local function outline(booth)
+    local mark = Instance.new("Highlight")
+    mark.Name = "IceylandsMatch"
+    mark.Adornee = booth
+    mark.OutlineColor = colors.Accent
+    mark.OutlineTransparency = 0
+    mark.FillTransparency = 1
+    mark.DepthMode = Enum.HighlightDepthMode.Occluded
+    mark.Parent = booth
+    return mark
+end
+
+-- Keep one outline per actual model, even when several rows or rules match.
+-- A nil snapshot means the old scan is no longer valid.
+function MatchFeedback.new(toasts)
+    local marks, seen = {}, {}
+    return function(matches)
+        local wanted, current = {}, {}
+        local fresh = false
+        if matches then
+            for _, match in ipairs(matches) do
+                local offer = match.offer
+                if offer.booth and offer.booth.Parent then wanted[offer.booth] = true end
+                local key = tostring(offer.sellerUserId) .. "/" .. tostring(offer.uid)
+                if seen[key] ~= offer.diamondCost then fresh = true end
+                current[key] = offer.diamondCost
+            end
+        end
+        for booth, mark in pairs(marks) do
+            if not wanted[booth] or mark.Parent ~= booth then
+                marks[booth] = nil
+                mark:Destroy()
+            end
+        end
+        for booth in pairs(wanted) do
+            if not marks[booth] then marks[booth] = outline(booth) end
+        end
+        seen = current
+        if fresh then toasts:Found(matches) end
+        if not matches then toasts:ClearFinds() end
+    end
+end
+
+return MatchFeedback

@@ -173,6 +173,7 @@ do
     local other = child("Model", folder)
     other:SetAttribute("Owner", 84)
     local readable, mixed = scan()
+    assert(readable[1].booth == booth, "retain the exact booth model for the outline")
     assert(#readable == 1 and readable[1].id == "Cat" and not mixed.complete and mixed.ready == 1 and mixed.total == 2)
     other:Destroy()
     for i = 1, 20 do
@@ -337,8 +338,7 @@ do
         "match: identity target with finish rejects normal")
 end
 
--- The cycle: budget-gated purchases in Single mode, one toast per found
--- listing in Manual mode, and the plaza gate never blocking a hop.
+-- Both modes publish all matching offers before any purchase response.
 do
     local Wallet = modules["src/core/Wallet.lua"]
     local Booths = modules["src/core/Booths.lua"]
@@ -349,6 +349,8 @@ do
     local hops = 0
     local scanner = Scanner.new({ Push = function(_, message) toasts[#toasts + 1] = message end })
 
+    local displayed
+    scanner.onMatches = function(matches) displayed = matches end
     Wallet.read = function() return 5_500_000 end
     Booths.readyListings = function()
         return {
@@ -373,10 +375,11 @@ do
         AutoBuy = true, HopEnabled = false,
     })
     scanner:cycle()
+    assert(displayed and #displayed == 2, "Auto buy shows both matching offers")
     assert(#purchases == 2 and purchases[1] == "aaa111" and purchases[2] == "bbb222", "cycle: both unit prices qualify")
     assert(scanner.sessionSpend == 5_000_000, "cycle: session spend includes every unit")
 
-    -- Manual mode toasts instead of buying, once per listing per server.
+    -- Manual feedback uses the same prices and quantities without buying.
     toasts, purchases = {}, {}
     scanner:setState({
         Mode = "Single", Single = { name = target.name, class = "Pet", maxGems = 3_500_000 },
@@ -385,11 +388,14 @@ do
     })
     scanner:cycle()
     assert(#purchases == 0, "cycle: manual mode buys nothing")
-    assert(#toasts == 2, "cycle: manual mode toasts every matching listing")
-    assert(toasts[1] == "Found Titanic Dragon x1  •  2M", "cycle: toast carries name, amount and price")
-    assert(toasts[2] == "Found Titanic Dragon x2  •  1.5M each  /  3M total", "cycle: toast uses the stacked cost")
+    assert(#displayed == 2 and #toasts == 0, "one snapshot instead of separate alerts")
+    assert(displayed[1].offer.uid == "aaa111" and displayed[1].cost == 2_000_000)
+    assert(displayed[2].offer.amount == 2 and displayed[2].cost == 3_000_000)
+    scanner:setInTransit(true)
+    assert(displayed == nil)
+    scanner:setInTransit(false)
     scanner:cycle()
-    assert(#toasts == 2, "cycle: manual toast is deduped per listing on the same server")
+    assert(#displayed == 2)
 
     -- A single empty scan must start a wait, regardless of plaza population.
     local before = hops
@@ -411,7 +417,9 @@ do
         AutoBuy = false, HopEnabled = false,
     })
     scanner:cycle()
-    assert(#toasts == 2, "cycle: fresh server toasts again after hop")
+    assert(#displayed == 2, "fresh server displays its own matches")
+    scanner:stop()
+    assert(displayed == nil)
 end
 
 -- Preset validation for the new fields: tiers, finishes, variant lists.
