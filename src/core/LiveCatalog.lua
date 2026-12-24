@@ -138,6 +138,7 @@ local function build(retry, step)
                         id = id, class = className,
                         name = type(name) == "string" and name or nil,
                         icon = record.Icon or record.icon or record.thumbnail or record.goldenThumbnail,
+                        goldenIcon = record.goldenThumbnail,
                     }
                 end
             end

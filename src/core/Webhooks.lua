@@ -1,10 +1,22 @@
 local Http = game:GetService("HttpService")
 local Runtime = _G.IceylandsLoader
 local Constants = Runtime.LoadModule("src/shared/Constants.lua")
+local Images = Runtime.LoadModule("src/core/WebhookImages.lua")
 
 local Webhooks = {}
 Webhooks.__index = Webhooks
 Webhooks.Types = { "Item found", "Purchases", "Warnings" }
+
+local function destination(value)
+    if type(value) ~= "string" or #value > 300 then return nil end
+    local url = value:match("^%s*(.-)%s*$")
+    url = url:gsub("^https://discord%.com/api/v10/webhooks/", "https://discord.com/api/webhooks/")
+    local path, query = url:match("^(https://discord%.com/api/webhooks/%d+/[%w_%-]+)/?(.*)$")
+    if not path then return nil end
+    if query == "" or query == "?wait=true" or query == "?wait=false" then return path end
+    if query:match("^%?thread_id=%d+$") then return path .. query end
+    return nil
+end
 
 local function validate(routes)
     if type(routes) ~= "table" then return nil end
@@ -12,8 +24,8 @@ local function validate(routes)
     for _, key in ipairs(Webhooks.Types) do
         local url = routes[key]
         if url ~= nil then
-            if type(url) ~= "string" or #url > 300
-                or not url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") then
+            url = destination(url)
+            if not url then
                 return nil, "Check the Discord webhook URL for " .. key .. "."
             end
             result[key] = url
@@ -25,7 +37,7 @@ end
 -- Keep private destinations out of presets, exports and travel state.
 function Webhooks.new(userId, transport)
     local self = setmetatable({
-        Routes = {}, Status = {}, Queue = {}, Recent = {},
+        Routes = {}, Status = {}, Queue = {}, Recent = {}, Revision = {},
         Send = transport or request,
     }, Webhooks)
     if userId and typeof(isfile) == "function" and typeof(readfile) == "function"
@@ -50,8 +62,13 @@ end
 function Webhooks:Save(routes, remember)
     local clean, err = validate(routes)
     if not clean then return false, err or "Invalid routes" end
-    if next(clean) and typeof(self.Send) ~= "function" then
-        return false, "HTTP delivery is unavailable in this client."
+    if self.Stopped then return false, "Webhook delivery has stopped." end
+    if typeof(self.Send) ~= "function" then
+        for key, url in pairs(clean) do
+            if self.Routes[key] ~= url then
+                return false, "HTTP delivery is unavailable in this client."
+            end
+        end
     end
     if remember and not self.Path then return false, "Local storage unavailable." end
     if self.Path and (remember or self.Remember or self.Warning) then
@@ -63,55 +80,163 @@ function Webhooks:Save(routes, remember)
         end)
         if not ok then return false, "Could not save webhook settings. Check local storage." end
     end
-    self.Remember = remember and next(clean) ~= nil
+    self.Remember = remember == true
+    -- An edit only invalidates events for the route that changed.
+    for _, key in ipairs(self.Types) do
+        if clean[key] ~= self.Routes[key] then
+            self.Revision[key] = (self.Revision[key] or 0) + 1
+            self.Status[key], self.Recent[key] = nil, nil
+            for i = #self.Queue, 1, -1 do
+                if self.Queue[i].key == key then table.remove(self.Queue, i) end
+            end
+        end
+    end
     self.Routes, self.Warning = clean, nil
-    self.Queue, self.Status, self.Recent = {}, {}, {}
     return true, next(clean) and "Webhook settings saved" or "Webhooks disabled"
 end
 
--- A single bounded worker keeps slow requests off the UI thread.
-function Webhooks:Emit(key, message)
-    local url = self.Routes[key]
-    if not url or self.Stopped then return end
-    local now = os.clock()
-    local last = self.Recent[key]
-    if key ~= "Purchases" and last and last.message == message and now - last.time < 20 then return end
-    self.Recent[key] = { message = message, time = now }
-    if #self.Queue >= 24 then
-        self.Status[key] = "Queue full. Update skipped."
+local function payload(send, event)
+    local title = (event.test and "[TEST] " or "") .. "Iceylands | " .. event.key
+    local body = { allowed_mentions = { parse = {} } }
+    local items = event.items
+    local urls
+    if items then
+        local ok, resolved = pcall(Images.resolve, send, items)
+        if ok then urls = resolved end
+    end
+    if urls and next(urls) then
+        body.embeds = {}
+        for i, item in ipairs(items) do
+            table.insert(body.embeds, {
+                title = i == 1 and title or nil,
+                description = item.text,
+                color = event.key == "Purchases" and 0x57E7B8 or 0x74DFFF,
+                thumbnail = urls[i] and { url = urls[i] } or nil,
+            })
+        end
+    else
+        body.content = "**" .. title .. "**\n" .. event.text
+    end
+    return Http:JSONEncode(body)
+end
+
+local function post(send, url, body)
+    local join = url:find("?", 1, true) and "&" or "?"
+    local response = send({
+        Url = url .. join .. "wait=true",
+        Method = "POST",
+        Headers = { ["Content-Type"] = "application/json" },
+        Body = body,
+    })
+    if type(response) ~= "table" then return "No HTTP response" end
+    local code = tonumber(response.StatusCode)
+    if code == 200 then
+        local ok, data = pcall(Http.JSONDecode, Http, response.Body)
+        if ok and type(data) == "table" and type(data.id) == "string" and data.id:match("^%d+$") then
+            return "Delivered"
+        end
+        return "Message not confirmed"
+    end
+    if code == 204 then return "Accepted without confirmation" end
+    if code == 429 then
+        local headers = response.Headers or {}
+        local ok, data = pcall(Http.JSONDecode, Http, response.Body)
+        local seconds = tonumber(headers["Retry-After"] or headers["retry-after"])
+        if not seconds and ok and type(data) == "table" then seconds = tonumber(data.retry_after) end
+        if seconds and seconds > 0 and seconds <= 60 then return "Rate limited", seconds end
+        return "Rate limited"
+    end
+    if code == 401 or code == 404 then return "Invalid or deleted webhook" end
+    if code == 403 then return "Discord denied access" end
+    return code and ("Delivery failed (HTTP %d)"):format(code) or "Delivery failed"
+end
+
+local function deliver(self, event)
+    local key = event.key
+    local revision, url = self.Revision[key], self.Routes[key]
+    local function current()
+        return not self.Stopped and self.Revision[key] == revision and self.Routes[key] == url
+    end
+    self.Status[key] = "Sending..."
+    local encoded, body = pcall(payload, self.Send, event)
+    if not current() then return end
+    if not encoded then
+        self.Status[key] = "Could not format message"
         return
     end
-    table.insert(self.Queue, { key = key, text = message })
-    if self.Busy then return end
-    self.Busy = true
-    task.spawn(function()
-        while not self.Stopped and #self.Queue > 0 do
-            local event = table.remove(self.Queue, 1)
-            local routes = self.Routes
-            local ok, response = pcall(function()
-                return self.Send({
-                    Url = routes[event.key], Method = "POST",
-                    Headers = { ["Content-Type"] = "application/json" },
-                    Body = Http:JSONEncode({
-                        content = "**Iceylands | " .. event.key .. "**\n" .. event.text,
-                        allowed_mentions = { parse = {} },
-                    }),
-                })
-            end)
-            if self.Routes == routes then
-                local code = ok and type(response) == "table" and tonumber(response.StatusCode)
-                self.Status[event.key] = if code and code >= 200 and code < 300 then "Delivered"
-                    elseif code == 429 then "Rate limited" else "Delivery failed"
-            end
-            task.wait(0.6)
+    for attempt = 1, 2 do
+        if not current() then return end
+        self.Status[key] = "Sending..."
+        local ok, status, delay = pcall(post, self.Send, url, body)
+        if not current() then return end
+        -- Only retry explicit rate limits. A lost response might already have posted.
+        if ok and delay and attempt == 1 then
+            self.Status[key] = ("Retrying in %ds"):format(math.ceil(delay))
+            task.wait(delay)
+        else
+            self.Status[key] = ok and status or "Delivery failed"
+            return
         end
-        self.Busy = false
-    end)
+    end
+end
+
+-- A bounded queue keeps HTTP off the UI thread.
+function Webhooks:Emit(key, message, items, test)
+    if not self.Routes[key] or self.Stopped then return false end
+    if typeof(self.Send) ~= "function" then
+        self.Status[key] = "HTTP unavailable"
+        return false
+    end
+    local now = os.clock()
+    local last = self.Recent[key]
+    if not test and key ~= "Purchases" and last and last.message == message and now - last.time < 20 then
+        return false
+    end
+    if #self.Queue >= 24 then
+        self.Status[key] = "Queue full. Update skipped."
+        return false
+    end
+    if not test then self.Recent[key] = { message = message, time = now } end
+    self.Status[key] = "Queued"
+    table.insert(self.Queue, { key = key, text = message, items = items, test = test })
+    if not self.Busy then
+        self.Busy = true
+        task.spawn(function()
+            while not self.Stopped and #self.Queue > 0 do
+                deliver(self, table.remove(self.Queue, 1))
+                task.wait(0.6)
+            end
+            self.Busy = false
+        end)
+    end
+    return true
+end
+
+function Webhooks.sample(key, catalog)
+    if key == "Warnings" then return "Hopping in 3s if no matches appear. Stop auto hop to stay." end
+    local entry = catalog and catalog.entry and catalog.entry("Exclusive Egg 75", "Egg")
+    local text, icon
+    if entry and entry.icon then
+        text = (entry.name or "Exclusive Glitter Egg") .. " x4  /  156M each  /  624M total"
+        icon = entry.icon
+    else
+        -- A native tier icon is available even before the catalog finishes loading.
+        text, icon = "Huge pet x1  /  25M", "rbxassetid://17846631169"
+    end
+    if key == "Purchases" then text = "Bought " .. text end
+    return text, { { text = text, icon = icon } }
+end
+
+function Webhooks:Test(key, catalog)
+    local status = self.Status[key] or ""
+    if status == "Queued" or status == "Sending..." or status:match("^Retrying") then return false end
+    local message, items = Webhooks.sample(key, catalog)
+    return self:Emit(key, message, items, true)
 end
 
 function Webhooks:Stop()
     self.Stopped = true
-    self.Queue, self.Routes = {}, {}
+    self.Queue, self.Routes, self.Status = {}, {}, {}
 end
 
 return Webhooks

@@ -985,8 +985,11 @@ do
         stall.Parent, other.Parent = services.Workspace, services.Workspace
         local sent = {}
         active.Webhooks.Send = function(data)
+            if data.Method == "GET" then
+                return { StatusCode = 200, Body = [[{"data":[{"targetId":75,"state":"Completed","imageUrl":"https://tr.rbxcdn.com/egg/Png"}]}]] }
+            end
             table.insert(sent, data)
-            return { StatusCode = 204 }
+            return { StatusCode = 200, Body = [[{"id":"456"}]] }
         end
         local hook = "https://discord.com/api/webhooks/123/fake-token"
         if index == 1 then
@@ -998,8 +1001,46 @@ do
             typeText(input, hook)
             input.FocusLost.fire()
             assert(input.Text == "")
-            click("Save webhooks", root)
             assert(active.Webhooks.Routes["Item found"] == hook)
+            assert(#sent == 0, "enabling a route should not send a test")
+            local show = root:FindFirstChild("Reveal_Item found", true)
+            show.Activated.fire()
+            assert(delayed[#delayed].seconds == 15)
+            delayed[#delayed].run()
+            assert(input.Text == "" and show.Text == "Show")
+            show.Activated.fire()
+            assert(input.Text == hook and show.Text == "Hide")
+            show.Activated.fire()
+            assert(input.Text == "" and show.Text == "Show")
+            show.Activated.fire()
+            active.Window:Toggle()
+            assert(input.Text == "" and show.Text == "Show")
+            active.Window:Toggle()
+            local purchases = find("TextBox", nil, find("TextLabel", "Purchases URL", root).Parent)
+            typeText(purchases, hook)
+            purchases.FocusLost.fire()
+            assert(not active.Webhooks.Routes.Purchases)
+            click("", find("TextLabel", "Purchases", root).Parent)
+            assert(active.Webhooks.Routes.Purchases == hook and not purchases.TextEditable)
+            active.Catalog.entry = function()
+                return { icon = "rbxassetid://77", goldenIcon = "https://tr.rbxcdn.com/gold/Png" }
+            end
+            active.Toasts:Push("Bought Golden Cat", "success", "Purchases", {
+                id = "Cat", className = "Pet", finish = "Golden",
+            })
+            local receipt = serde.decode("json", sent[1].Body).embeds[1]
+            assert(receipt.thumbnail.url == "https://tr.rbxcdn.com/gold/Png")
+            assert(receipt.description == "Bought Golden Cat")
+            assert(coroutine.resume(latestThread))
+            table.clear(sent)
+            click("", find("TextLabel", "Purchases", root).Parent)
+            assert(not active.Webhooks.Routes.Purchases and purchases.TextEditable)
+            root:FindFirstChild("Test_Item found", true).Activated.fire()
+            assert(#sent == 1 and sent[1].Body:find("[TEST]", 1, true))
+            assert(active.Webhooks.Status["Item found"] == "Delivered")
+            assert(coroutine.resume(latestThread))
+            table.clear(sent)
+            click("Done", root)
             assert(not active.Config.ExportPreset("Test", active.State):find("fake-token", 1, true))
             click("Items", root)
         end
@@ -1040,8 +1081,11 @@ do
         assert(card:FindFirstChild("ListingIcon", true))
         assert(card:FindFirstChild("CatalogImage", true).Image == "rbxassetid://75")
         if index == 1 then
-            assert(#sent == 1 and sent[1].Url == hook and sent[1].Body:find("624M total"))
+            assert(#sent == 1 and sent[1].Url == hook .. "?wait=true" and sent[1].Body:find("624M total"))
             assert(not sent[1].Body:find("fake-token", 1, true))
+            local embeds = serde.decode("json", sent[1].Body).embeds
+            assert(#embeds == 5 and embeds[1].thumbnail.url == "https://tr.rbxcdn.com/egg/Png")
+            assert(embeds[5].description:find("5 more listings"))
         else
             assert(#sent == 0)
         end

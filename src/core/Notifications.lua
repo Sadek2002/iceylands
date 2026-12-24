@@ -123,10 +123,17 @@ function Notifications:_record(title, message)
     if #self.History > 40 then table.remove(self.History) end
 end
 
-local function thumbnail(app, parent, offer)
+local function offerIcon(app, offer)
     local catalog = app and app.Catalog
     local entry = catalog and catalog.entry and offer.id and catalog.entry(offer.id, offer.className)
-    local url = entry and entry.icon
+    if entry and offer.finish and offer.finish:find("Golden", 1, true) and entry.goldenIcon then
+        return entry.goldenIcon
+    end
+    return entry and entry.icon
+end
+
+local function thumbnail(app, parent, offer)
+    local url = offerIcon(app, offer)
     local badge = Layout.Text(parent, ((offer.name or offer.id or "?"):match(utf8.charpattern) or "?"):upper(),
         14, colors.AccentSoft, true)
     badge.Name = "ListingIcon"
@@ -145,7 +152,8 @@ function Notifications:Push(message, tone, event, offer)
     self:_record(event or "Iceylands", message)
     if app and app.Webhooks and event then
         if event == "Purchases" then
-            app.Webhooks:Emit("Purchases", message)
+            local items = offer and { { text = message, icon = offerIcon(app, offer) } }
+            app.Webhooks:Emit("Purchases", message, items)
         else
             -- Only send known warning types. Internal error strings can contain private details.
             local public = event == "Hop pending" or event == "Over budget"
@@ -267,18 +275,25 @@ function Notifications:Found(matches, fresh)
     local count = #matches
     if count == 0 then return end
     if fresh then
-        local lines = {}
+        local lines, items = {}, {}
         for i = 1, math.min(40, #fresh) do
             local match = fresh[i]
             local offer = match.offer
             local text = ("%s x%d  /  %s"):format(offer.name or offer.id, offer.amount,
                 Prices.describe(offer.diamondCost, offer.amount, match.cost))
             self:_record("Item found", text)
-            if i <= 5 then table.insert(lines, text) end
+            if i <= 5 then
+                table.insert(lines, text)
+                table.insert(items, { text = text, icon = offerIcon(self.Services, offer) })
+            end
         end
-        if #fresh > 5 then table.insert(lines, ("+%d more listings"):format(#fresh - 5)) end
+        if #fresh > 5 then
+            local extra = ("+%d more listings"):format(#fresh - 5)
+            table.insert(lines, extra)
+            items[5].text ..= "\n" .. extra
+        end
         local hooks = self.Services and self.Services.Webhooks
-        if hooks then hooks:Emit("Item found", table.concat(lines, "\n")) end
+        if hooks then hooks:Emit("Item found", table.concat(lines, "\n"), items) end
     end
     local toast = Layout.Round(Layout.Row(nil, 42 + ROW_HEIGHT * math.min(count, 3)), 12)
     toast.BackgroundColor3 = colors.Background

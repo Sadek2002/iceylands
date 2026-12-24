@@ -29,58 +29,157 @@ function AlertSettings.history(page, app)
     end
 end
 
+local descriptions = {
+    ["Item found"] = "New matches and prices.",
+    Purchases = "Confirmed purchases and totals.",
+    Warnings = "Hop notices and spending limits.",
+}
+
+local function route(list, app, key)
+    local hooks = app.Webhooks
+    local url = hooks.Routes[key]
+    local input, status, test, reveal, sample
+    local pending, shown, revision = false, false, 0
+
+    local function hide()
+        revision += 1
+        if not input.Parent then return end
+        if shown then
+            input.Text = ""
+            input.TextWrapped = false
+            input.Size = UDim2.new(1, -74, 0, 38)
+            input.Parent.Size = UDim2.new(1, 0, 0, 62)
+            input.TextEditable = hooks.Routes[key] == nil
+        end
+        shown, reveal.Text = false, "Show"
+    end
+
+    local function refresh()
+        local active = hooks.Routes[key] ~= nil
+        local available = typeof(hooks.Send) == "function"
+        test.Visible = active and available
+        if test.Visible then sample.Text = "Sample  •  " .. hooks.sample(key, app.Catalog) end
+        sample.Parent.Visible = test.Visible
+        reveal.Visible = url ~= nil
+        if not reveal.Visible and shown then hide() end
+        input.TextEditable = not active and not shown
+        input.PlaceholderText = if active then "Configured  •  switch off to replace"
+            elseif url then "Entered  •  switch on to connect"
+            else "https://discord.com/api/webhooks/…"
+        local result = hooks.Status[key]
+        status.Text = if not available then "HTTP unavailable"
+            elseif active then result or "On  •  waiting for an event"
+            elseif pending then "Paste a URL to finish enabling"
+            elseif url then "Ready to enable" else "Off"
+        status.TextColor3 = if active and result == "Delivered" then colors.Success
+            elseif not available or pending then colors.Warning else colors.Muted
+    end
+
+    local function save(value)
+        local routes = table.clone(hooks.Routes)
+        routes[key] = value and url or nil
+        local ok, message = hooks:Save(routes, hooks.Remember)
+        pending = false
+        if not ok then
+            if value then url = nil end
+            app.Toasts:Push(message)
+        end
+        refresh()
+        return ok
+    end
+
+    local function readInput()
+        hide()
+        local text = input.Text:match("^%s*(.-)%s*$")
+        input.Text = ""
+        if text ~= "" then url = text end
+    end
+
+    local _, set = Components.Toggle(list, key, descriptions[key], url ~= nil, function(value)
+        if value and typeof(hooks.Send) ~= "function" then
+            app.Toasts:Push("HTTP delivery is unavailable in this client.")
+            return false
+        end
+        readInput()
+        if value and not url then
+            pending = true
+            refresh()
+            return true
+        end
+        return save(value)
+    end, app)
+    input = Components.StackedField(list, key .. " URL", "", "")
+    input.Size = UDim2.new(1, -74, 0, 38)
+    reveal = Layout.Action(input.Parent, "Show", 66, 0, function()
+        if shown then hide() return end
+        if not url then return end
+        shown, reveal.Text = true, "Hide"
+        input.TextEditable = false
+        input.TextWrapped = true
+        local height = 22 + 18 * math.ceil(#url / (app.Window.Compact and 23 or 42))
+        input.Size = UDim2.new(1, -74, 0, height)
+        input.Parent.Size = UDim2.new(1, 0, 0, height + 24)
+        input.Text = url
+        local current = revision
+        task.delay(15, function()
+            if revision == current and input.Parent then hide() end
+        end)
+    end)
+    reveal.Position = UDim2.new(1, 0, 0, 43)
+    reveal.Name = "Reveal_" .. key
+    input.FocusLost:Connect(function()
+        if shown or hooks.Routes[key] then return end
+        readInput()
+        if pending and url then
+            set(save(true))
+        else
+            refresh()
+        end
+    end)
+    sample = note(list, "", 46)
+    local row = Layout.Row(list, 38)
+    status = Layout.Text(row, "", 13, colors.Muted)
+    status.Size, status.TextWrapped = UDim2.new(1, -115, 1, 0), true
+    test = Layout.Action(row, "Send test", 102, 0, function()
+        hide()
+        hooks:Test(key, app.Catalog)
+        refresh()
+    end)
+    test.Name = "Test_" .. key
+    refresh()
+    return { refresh = refresh, hide = readInput }
+end
+
 local function editor(page, app)
     local hooks = app.Webhooks
     page:ClearAllChildren()
     local list = Layout.List(page, 0)
     Layout.Section(list, "Discord webhooks")
-    note(list, "Enable only the events you want to send. Destinations stay separate from shared presets.", 58)
+    note(list, "Paste a Discord webhook URL and switch on the events you want. Changes apply immediately. Send test posts a message to Discord.", 64)
     if hooks.Warning then note(list, hooks.Warning) end
     if typeof(hooks.Send) ~= "function" then note(list, "This client has no HTTP delivery support.") end
-    local descriptions = {
-        ["Item found"] = "New matches and prices.",
-        Purchases = "Confirmed purchases and totals.",
-        Warnings = "Hop notices and spending limits.",
-    }
-    local enabled, urls, fields = {}, table.clone(hooks.Routes), {}
+    local views = {}
     for _, key in ipairs(hooks.Types) do
-        enabled[key] = urls[key] ~= nil
-        local input
-        Components.Toggle(list, key, hooks.Status[key] or descriptions[key], enabled[key], function(value)
-            enabled[key], input.Parent.Visible = value, value
-        end, app)
-        input = Components.StackedField(list, key .. " URL", "", urls[key] and "Saved • paste to replace" or "https://discord.com/api/webhooks/…")
-        fields[key] = input
-        input.Parent.Visible = enabled[key]
-        input.FocusLost:Connect(function()
-            if input.Text ~= "" then
-                urls[key] = input.Text:match("^%s*(.-)%s*$")
-                input.Text = ""
-                input.PlaceholderText = "Entered • paste to replace"
-            end
-        end)
+        table.insert(views, route(list, app, key))
     end
-    local remember = hooks.Remember == true
+    app.Window.HideSecrets = function()
+        for _, view in ipairs(views) do view.hide() end
+    end
+    app.Window:Poll(list, function()
+        for _, view in ipairs(views) do view.refresh() end
+    end)
     if hooks.Path then
-        Components.Toggle(list, "Remember on device", "Stores URLs in a local plaintext file across hops.", remember,
-            function(value) remember = value end, app)
+        Components.Toggle(list, "Remember on device", "Stores enabled URLs in a local plaintext file across hops.",
+            hooks.Remember == true, function(value)
+                local ok, message = hooks:Save(hooks.Routes, value)
+                if not ok then app.Toasts:Push(message) end
+                return ok
+            end, app)
     else
         note(list, "Settings only last for this session.")
     end
-    local row = Layout.Row(list, 46)
-    local function back() app.Window:SelectTab("Settings") end
-    Layout.Action(row, "Cancel", 86, 145, back)
-    Layout.Action(row, "Save webhooks", 136, 0, function()
-        local routes = {}
-        for _, key in ipairs(hooks.Types) do
-            if enabled[key] then
-                local text = fields[key].Text:match("^%s*(.-)%s*$")
-                routes[key] = text ~= "" and text or urls[key] or ""
-            end
-        end
-        local ok, message = hooks:Save(routes, remember)
-        app.Toasts:Push(message, ok and "success" or nil)
-        if ok then back() end
+    Layout.Action(Layout.Row(list, 46), "Done", 105, 0, function()
+        app.Window:SelectTab("Settings")
     end, "primary")
 end
 
@@ -89,7 +188,9 @@ function AlertSettings.mount(list, page, app)
         AlertSettings.history(page, app)
     end)
     if app.Webhooks then
-        Components.Button(list, "Discord webhooks", next(app.Webhooks.Routes) and "Enabled" or "Off",
+        local state = if typeof(app.Webhooks.Send) ~= "function" then "HTTP unavailable"
+            elseif next(app.Webhooks.Routes) then "Enabled" else "Off"
+        Components.Button(list, "Discord webhooks", state,
             "Configure", function() editor(page, app) end)
     end
 end

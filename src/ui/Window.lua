@@ -299,6 +299,7 @@ function Window:SetHotkeyCapture(enabled)
 end
 
 function Window:Destroy()
+    self.HideSecrets = nil
     if self.Destroyed then return end
     self.Destroyed = true
     local scanner = self.Services.Scanner
@@ -446,6 +447,7 @@ function Window:_refreshHopStatus()
 end
 
 function Window:Refresh()
+    if self.Services.Minimized and self.HideSecrets then self.HideSecrets() end
     local items = self.Services.State.Items
     local enabled = 0
     for _, item in ipairs(items) do
@@ -556,6 +558,7 @@ function Window:Poll(view, refresh)
 end
 
 function Window:SelectTab(name)
+    self.HideSecrets = nil
     local tab = assert(self.Tabs[name], name)
     local switching = self.Selected and self.Selected ~= name
     self.OnHopStopped, self.ScanLabel = nil, nil

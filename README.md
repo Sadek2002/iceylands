@@ -263,16 +263,26 @@ Bottom-right notifications stay visible when the window is minimized. Tap the be
 **Settings → View alerts** for up to 40 recent updates in this plaza.
 
 **Settings → Discord webhooks → Configure** offers three independent routes.
-All start off. Paste a Discord webhook URL for each route you enable, then
-select **Save webhooks**. Item found sends up to five new listings per batch
-with prices. Purchases sends confirmed purchases. Warnings sends hop notices,
-budget issues and failures. Reopening Configure shows the last delivery result.
-No player, server or account identifiers are included. Delivery requires a
-client with an HTTP request function. Studio keeps network delivery disabled.
+All start off. Paste a Discord webhook URL and enable the event. You can also
+turn it on first and then paste the URL. Changes apply immediately. Switch the
+event off to replace its destination. **Show** reveals the current URL for 15
+seconds. **Hide** or minimizing the window conceals it immediately.
+
+**Send test** posts the displayed sample to the configured channel with a
+`[TEST]` label. It never triggers a purchase or changes a setting. **Delivered**
+means Discord returned a message ID. The status shows rejected URLs and
+connection errors. Delivery requires a client with HTTP request support.
+The Studio model stays offline.
+
+Item found sends up to five new listings per batch with prices. Purchases
+sends confirmed purchases. Both include catalog thumbnails when available.
+Only public asset IDs go to Roblox's thumbnail service. If the lookup fails,
+the listing text still goes to Discord. Warnings cover hop notices, budget
+issues and failures. No player, server or account identifiers are included.
 
 URLs are secrets. By default they last only until leaving the server. With
 file support, **Remember on device** stores URLs in plaintext in an account-specific
-file under `Iceylands/`. Turn it off and save to clear that file's contents.
+file under `Iceylands/`. Turn it off to clear that file's contents.
 URLs are excluded from presets, JSON exports and travel state.
 
 ## Presets
