@@ -35,7 +35,49 @@ end
 -- _data.pt 1 = Golden, 2 = Rainbow, nil/0 = Normal; _data.sh = Shiny.
 -- Observed combos: Golden Shiny (pt 1 + sh), Rainbow Shiny (pt 2 + sh), Shiny (sh only).
 Booths.Finishes = { "Normal", "Golden", "Rainbow", "Shiny", "Shiny Golden", "Shiny Rainbow" }
-Booths.Tiers = { "Titanic", "Huge", "Gargantuan" }
+Booths.Tiers = { "Titanic", "Huge", "Gargantuan", "Exclusive 85", "Exclusive 90", "Exclusive 95" }
+
+-- Exclusive tiers are not name-based: the game stores the perk on the pet
+-- directory entry (exclusiveLevel) and maps it through
+-- Balancing.Constants.ExclusiveLevelMultipliers (1 = 85%, 2 = 90%, 3 = 95%).
+-- Listings carry no percentage, so tiers resolve through the directory.
+local EXCLUSIVE_LEVELS = { ["Exclusive 85"] = 1, ["Exclusive 90"] = 2, ["Exclusive 95"] = 3 }
+local exclusiveLevels, exclusiveResolver
+
+function Booths.setExclusiveResolver(resolve)
+    exclusiveResolver = resolve
+    exclusiveLevels = nil
+end
+
+-- Resolves a listing id (or display name) to its exclusiveLevel. Cached from
+-- the live Pets directory; tests may inject a resolver instead.
+local function exclusiveLevelOf(id)
+    if type(id) ~= "string" or id == "" then
+        return nil
+    end
+    if exclusiveResolver then
+        return exclusiveResolver(id)
+    end
+    if not exclusiveLevels then
+        exclusiveLevels = {}
+        pcall(function()
+            local RS = game:GetService("ReplicatedStorage")
+            local pets = require(RS.Library.Directory.Pets)
+            for key, pet in pairs(pets) do
+                local level = type(pet) == "table" and tonumber(pet.exclusiveLevel)
+                if level then
+                    if type(key) == "string" and exclusiveLevels[key] == nil then
+                        exclusiveLevels[key] = level
+                    end
+                    if type(pet.name) == "string" and exclusiveLevels[pet.name] == nil then
+                        exclusiveLevels[pet.name] = level
+                    end
+                end
+            end
+        end)
+    end
+    return exclusiveLevels[id]
+end
 
 function Booths.finishOf(offer)
     local pt = tonumber(offer.pt) or 0
@@ -214,9 +256,10 @@ end
 -- Matching rules (references/catalog.md): UID rules match only their UID;
 -- name rules compare the directory id or display name exactly. Optional
 -- finish/variant filters require the offer's finish (pt/sh derived) to be
--- among the selected ones. Tier rules ("All Titanic Pets") match only actual
--- Pet class listings whose name carries the tier word, never items like
--- "Titanic Present" from other classes.
+-- among the selected ones. Name-based tier rules ("All Titanic Pets") match
+-- only actual Pet class listings whose name carries the tier word, never
+-- items like "Titanic Present" from other classes. Exclusive tiers instead
+-- require the pet's directory exclusiveLevel to match.
 function Booths.itemMatch(target, offer)
     if type(target) ~= "table" or type(offer) ~= "table" then
         return false
@@ -225,9 +268,16 @@ function Booths.itemMatch(target, offer)
         if offer.className ~= "Pet" then
             return false
         end
-        local name = offer.name or offer.id
-        if type(name) ~= "string" or not name:lower():find(string.lower(target.tier), 1, true) then
-            return false
+        local level = EXCLUSIVE_LEVELS[target.tier]
+        if level then
+            if exclusiveLevelOf(offer.id) ~= level and exclusiveLevelOf(offer.name) ~= level then
+                return false
+            end
+        else
+            local name = offer.name or offer.id
+            if type(name) ~= "string" or not name:lower():find(string.lower(target.tier), 1, true) then
+                return false
+            end
         end
     end
     if target.uid then

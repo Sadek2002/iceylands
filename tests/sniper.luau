@@ -330,6 +330,35 @@ do
     assert(Booths.itemMatch({ tier = "Titanic", variants = { "Normal", "Golden", "Shiny", "Shiny Golden", "Shiny Rainbow" } }, shinyTitanic) == true,
         "match: broad variant list")
 
+    -- Exclusive tiers: matched through the pet directory exclusiveLevel, not
+    -- the name. Resolvers are injectable for tests; live uses RS.Library.Directory.Pets.
+    Booths.setExclusiveResolver(function(id)
+        local levels = {
+            ["Tokusatsu Sabertooth"] = 1,
+            ["Sock Corgi"] = 2,
+            ["Anime Agony"] = 3,
+        }
+        return levels[id]
+    end)
+    local exclusive85 = { tier = "Exclusive 85", class = "Pet" }
+    assert(Booths.itemMatch(exclusive85, offer("x1", "Tokusatsu Sabertooth", "Pet", 50)) == true,
+        "match: exclusive 85 rule hits a level 1 pet")
+    assert(Booths.itemMatch({ tier = "Exclusive 90", class = "Pet" }, offer("x2", "Sock Corgi", "Pet", 50)) == true,
+        "match: exclusive 90 rule hits a level 2 pet")
+    assert(Booths.itemMatch({ tier = "Exclusive 95", class = "Pet" }, offer("x3", "Anime Agony", "Pet", 50)) == true,
+        "match: exclusive 95 rule hits a level 3 pet")
+    assert(not Booths.itemMatch(exclusive85, offer("x4", "Sock Corgi", "Pet", 50)),
+        "match: exclusive 85 rule rejects a level 2 pet")
+    assert(not Booths.itemMatch(exclusive85, offer("x5", "Titanic Dragon", "Pet", 50)),
+        "match: exclusive rule rejects a non-exclusive pet even in Pet class")
+    assert(not Booths.itemMatch(exclusive85, offer("x6", "Tokusatsu Sabertooth", "Egg", 50)),
+        "match: exclusive rule rejects non-pet classes")
+    -- Display-name fallback: a rule hits when only the resolved name is known.
+    assert(Booths.itemMatch({ tier = "Exclusive 95", class = "Pet" },
+        { uid = "x7", id = "unknown-id", name = "Anime Agony", className = "Pet", diamondCost = 50 }),
+        "match: exclusive rule accepts the display name when the id is unknown")
+    Booths.setExclusiveResolver(nil)
+
     -- Preset-shaped targets (name+uid identity) keep working with variants.
     assert(Booths.itemMatch({ name = "Titanic Dragon", uid = "u8", variants = { "Golden" } }, goldenTitanic) == true,
         "match: identity target with finish hit")

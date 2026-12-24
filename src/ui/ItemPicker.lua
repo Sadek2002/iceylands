@@ -3,7 +3,12 @@ local Components = Runtime.LoadModule("src/ui/Components.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local colors = Runtime.LoadModule("src/shared/Theme.lua").Colors
 local Picker = {}
-local tiers = { Titanic = "All Titanics", Huge = "All Huges", Gargantuan = "All Gargantuan" }
+local tiers = {
+    Titanic = "All Titanics", Huge = "All Huges", Gargantuan = "All Gargantuan",
+    ["Exclusive 85"] = "All 85% Exclusives", ["Exclusive 90"] = "All 90% Exclusives",
+    ["Exclusive 95"] = "All 95% Exclusives",
+}
+local tierOrder = { "Titanic", "Huge", "Gargantuan", "Exclusive 85", "Exclusive 90", "Exclusive 95" }
 
 function Picker.describe(app, item)
     local entry = app.Catalog and item.name and app.Catalog.entry(item.name, item.class)
@@ -125,7 +130,7 @@ function Picker.mount(list, app, choose, options)
             if not current() then return end
             list.CanvasPosition = Vector2.zero
             local count = 0
-            for _, tier in ipairs({ "Titanic", "Huge", "Gargantuan" }) do
+            for _, tier in ipairs(tierOrder) do
                 if tiers[tier]:lower():find(query, 1, true) then
                     count += 1
                     option(count, tiers[tier], "Pet", nil, { tier = tier, class = "Pet", finish = "Normal" })
