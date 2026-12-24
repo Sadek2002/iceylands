@@ -574,6 +574,7 @@ end
 for _, reverse in ipairs({ false, true }) do
     scanner = fresh()
     local strict, loose = { name = "Cat", maxGems = 30 }, { name = "Cat", maxGems = 70 }
+    strict.rap, loose.rap = 20, 90
     scanner.state.Items = reverse and { strict, loose } or { loose, strict }
     Booths.readyListings = readRows
     assert(not scanner:cycle().present and charges == 0)
@@ -581,6 +582,10 @@ for _, reverse in ipairs({ false, true }) do
     rows[21] = offer("last", 30)
     local result = scanner:cycle()
     assert(#scanner.preview == 8 and result.scanned == 21 and result.purchases == 1 and charges == 1)
+    assert(rows[21].rapOverride == 20, "only the matching price rule supplies the RAP override")
+    strict.rap = nil
+    scanner:cycle()
+    assert(rows[21].rapOverride == nil, "clearing an override restores live RAP")
 end
 print("Coverage resets, replacement owners, cap order and full watchlist scans passed")
 

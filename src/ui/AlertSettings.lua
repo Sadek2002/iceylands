@@ -30,8 +30,8 @@ function AlertSettings.history(page, app)
 end
 
 local descriptions = {
-    ["Item found"] = "New matches and prices.",
-    Purchases = "Confirmed purchases and totals.",
+    ["Item found"] = "Matches and estimated profit or loss at RAP.",
+    Purchases = "Receipts and estimated profit or loss at RAP.",
     Warnings = "Hop notices and spending limits.",
 }
 
@@ -136,7 +136,7 @@ local function route(list, app, key)
             refresh()
         end
     end)
-    sample = note(list, "", 46)
+    sample = note(list, "", key == "Warnings" and 46 or 96)
     local row = Layout.Row(list, 38)
     status = Layout.Text(row, "", 13, colors.Muted)
     status.Size, status.TextWrapped = UDim2.new(1, -115, 1, 0), true

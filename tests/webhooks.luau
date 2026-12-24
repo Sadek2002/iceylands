@@ -11,9 +11,16 @@ local http = {
 local images = luau.load(fs.readFile("src/core/WebhookImages.lua"), { environment = {
     game = { GetService = function() return http end },
 } })()
+local modules = {
+    ["src/shared/Constants.lua"] = constants,
+    ["src/shared/Prices.lua"] = require("../src/shared/Prices"),
+    ["src/core/Wallet.lua"] = require("../src/core/Wallet"),
+    ["src/core/Rap.lua"] = require("../src/core/Rap"),
+    ["src/core/WebhookImages.lua"] = images,
+}
 local hooks = luau.load(fs.readFile("src/core/Webhooks.lua"), { environment = {
     game = { GetService = function(_, name) assert(name == "HttpService") return http end },
-    _G = { IceylandsLoader = { LoadModule = function(path) return path == "src/core/WebhookImages.lua" and images or constants end } },
+    _G = { IceylandsLoader = { LoadModule = function(path) return assert(modules[path], path) end } },
     task = {
         spawn = function(fn) table.insert(threads, fn) end,
         wait = function() end,
@@ -156,6 +163,9 @@ for i, key in ipairs(hooks.Types) do
     else
         local embed = body.embeds[1]
         assert(embed.thumbnail.url == imageUrl and embed.description:find("624M total"))
+        assert(embed.description == hooks.sample(key, catalog))
+        assert(embed.description:find("RAP 170M each  /  680M total", 1, true))
+        assert(embed.description:find("+56M gems (+8.97% on cost)", 1, true))
         if key == "Purchases" then assert(embed.description:find("Bought")) end
     end
 end
@@ -197,3 +207,56 @@ canceled:Emit("Item found", "Canceled", { { icon = "rbxassetid://98765", text = 
 table.remove(threads, 1)()
 assert(not next(canceled.Status))
 print("Sample payloads, Discord confirmations, rate limits, image cache, fallback and cancellation passed")
+
+-- Check real queued events with simulated live RAP and no network.
+do
+    local reads, messages = 0, {}
+    local rap = modules["src/core/Rap.lua"]
+    local original = rap.reader
+    rap.reader = function(entry)
+        assert(entry.name == "Cat" and entry.class == "Pet" and entry.finish == "Shiny Golden")
+        return function()
+            reads += 1
+            if reads == 2 then error("no reference price") end
+            return 170e6
+        end
+    end
+    local client = hooks.new(nil, function(req)
+        assert(req.Method == "POST")
+        table.insert(messages, http:JSONDecode(req.Body))
+        return { StatusCode = 200, Body = [[{"id":"1234"}]] }
+    end)
+    assert(client:Save(routes))
+    local offer = { id = "Cat", className = "Pet", finish = "Shiny Golden", amount = 8, diamondCost = 156e6 }
+    local function receipt()
+        local item = hooks.item("Bought Cat", nil, offer)
+        assert(client:Emit("Purchases", item.text, { item }))
+    end
+    receipt()
+    receipt()
+    assert(reads == 0, "RAP reads belong to the delivery worker")
+    offer.amount, offer.diamondCost = 1, 200
+    table.remove(threads, 1)()
+    assert(reads == 2 and messages[1].content:find("RAP 170M each  /  1.36B total", 1, true))
+    assert(messages[1].content:find("Est. profit  /  +112M gems (+8.97% on cost)", 1, true))
+    assert(messages[2].content:find("P&L unavailable", 1, true) and not messages[2].content:find("profit"))
+
+    local function match(key, unit, reference)
+        return { key = key, offer = { diamondCost = unit, amount = 2, rapOverride = reference } }
+    end
+    local batch = { match("loss", 100, 75), match("even", 300, 300),
+        match("small", 100000, 100001), match("unsafe", 1, 2^52) }
+    assert(client:EmitFinds(batch, function(m) return m.key, imageUrl end))
+    table.remove(threads, 1)()
+    local embeds = messages[3].embeds
+    assert(#embeds == 4 and reads == 2)
+    assert(embeds[1].description:find("Custom RAP 75 each  /  150 total", 1, true))
+    assert(embeds[1].description:find("Est. loss  /  -50 gems (-25.00% on cost)", 1, true))
+    assert(embeds[1].color == 0xFF97A1 and embeds[1].thumbnail.url == imageUrl)
+    assert(embeds[2].description:find("Break-even at RAP  /  0 gems (0.00%)", 1, true))
+    assert(embeds[3].color == 0x57E7B8 and embeds[3].description:find("<0.01%", 1, true))
+    assert(embeds[4].description:find("RAP unavailable", 1, true))
+    assert(hooks.sample("Purchases"):find("-2M gems (-8.00% on cost)", 1, true))
+    rap.reader = original
+end
+print("RAP estimates, signed stack totals, missing prices and mixed listing batches passed")
