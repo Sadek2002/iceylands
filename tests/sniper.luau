@@ -145,14 +145,14 @@ do
         return Booths.scan(folder, 100, function(button) return listings[button:GetDebugId()] end, limit)
     end
     local _, missing = Booths.scan(nil, 100)
-    assert(not missing.complete and missing.total == 0)
+    assert(not missing.complete and missing.total == 0 and missing.missingFolder)
     local unclaimed = child("Model", folder)
     local _, empty = scan()
     assert(not empty.complete and empty.total == 0 and unclaimed)
     local booth = child("Model", folder)
     booth:SetAttribute("Owner", 42)
     local _, loading = scan()
-    assert(not loading.complete and loading.total == 1 and loading.ready == 0)
+    assert(not loading.complete and loading.total == 1 and loading.readable == 0 and loading.reason == "Panel missing")
     local scroll = child("ScrollingFrame", child("SurfaceGui", booth))
     scroll.Name = "PetScroll"
     child("UIListLayout", scroll)
@@ -160,14 +160,14 @@ do
     assert(ready.complete and ready.ready == 1)
     local row = child("Frame", scroll)
     local _, partial = scan()
-    assert(not partial.complete)
+    assert(not partial.complete and partial.reason == "Row loading")
     local button = child("TextButton", row)
     button.Name = "Buy"
     local _, unreadable = scan()
-    assert(not unreadable.complete)
+    assert(not unreadable.complete and unreadable.reason == "No listing data")
     listings[button:GetDebugId()] = { ReadyTimestamp = 101, DiamondCost = 25, Item = { data = { id = "Cat" }, class = "Pet" } }
     local waiting, pending = scan()
-    assert(#waiting == 0 and not pending.complete)
+    assert(#waiting == 0 and not pending.complete and pending.reason == "Not ready yet")
     listings[button:GetDebugId()].ReadyTimestamp = 100
     local other = child("Model", folder)
     other:SetAttribute("Owner", 84)
@@ -183,6 +183,21 @@ do
     end
     local full, covered = scan()
     assert(covered.complete and #full == 21 and full[21].id == "Cat" and #scan(8) == 8)
+    -- Each booth has a readable offer and one unfinished row. None is fully ready.
+    child("Frame", scroll)
+    for i = 1, 2 do
+        local stall = child("Model", folder)
+        stall:SetAttribute("Owner", 42 + i)
+        local panel = child("ScrollingFrame", stall)
+        panel.Name = "PetScroll"
+        child("Frame", panel)
+        local buy = child("TextButton", child("Frame", panel))
+        buy.Name = "Buy"
+        listings[buy:GetDebugId()] = { ReadyTimestamp = 90, DiamondCost = 9, Item = { data = { id = "Cat" }, class = "Pet" } }
+    end
+    local all, partials = scan()
+    assert(#all == 23 and partials.ready == 0 and partials.readable == 3 and partials.total == 3)
+    assert(not partials.complete and partials.reason == "Row loading")
     folder:Destroy()
     print("Missing, incomplete, unclaimed and delayed booths and full listing coverage passed")
 end
@@ -290,7 +305,7 @@ do
     local hops = 0
     local scanner = Scanner.new({ Push = function(_, message) toasts[#toasts + 1] = message end })
 
-    Wallet.read = function() return 5_000_000 end
+    Wallet.read = function() return 5_500_000 end
     Booths.readyListings = function()
         return {
             { uid = "aaa111", id = "Titanic Dragon", amount = 1, diamondCost = 2_000_000, className = "Pet" },
@@ -307,16 +322,15 @@ do
 
     local target = { name = "Titanic Dragon", class = "Pet" }
 
-    -- Auto buy spends the session budget and keeps the reserve. bbb222 costs
-    -- 1.5M x 2 = 3M, above the 2.5M cap, so only aaa111 is bought.
+    -- Each unit fits the price cap. The two purchases together cost exactly 5M.
     scanner:setState({
         Mode = "Single", Single = { name = target.name, class = "Pet", maxGems = 2_500_000 },
         MaxTriesPerListing = 6, Reserve = 500_000, SessionCap = 5_000_000,
         AutoBuy = true, HopEnabled = false,
     })
     scanner:cycle()
-    assert(#purchases == 1 and purchases[1] == "aaa111", "cycle: buys the affordable listing")
-    assert(scanner.sessionSpend == 2_000_000, "cycle: session spend counts the purchase")
+    assert(#purchases == 2 and purchases[1] == "aaa111" and purchases[2] == "bbb222", "cycle: both unit prices qualify")
+    assert(scanner.sessionSpend == 5_000_000, "cycle: session spend includes every unit")
 
     -- Manual mode toasts instead of buying, once per listing per server.
     toasts, purchases = {}, {}
@@ -328,8 +342,8 @@ do
     scanner:cycle()
     assert(#purchases == 0, "cycle: manual mode buys nothing")
     assert(#toasts == 2, "cycle: manual mode toasts every matching listing")
-    assert(toasts[1] == "Found Titanic Dragon x1 for 2000000", "cycle: toast carries name, amount and price")
-    assert(toasts[2] == "Found Titanic Dragon x2 for 3000000", "cycle: toast uses the stacked cost")
+    assert(toasts[1] == "Found Titanic Dragon x1  •  2M", "cycle: toast carries name, amount and price")
+    assert(toasts[2] == "Found Titanic Dragon x2  •  1.5M each  /  3M total", "cycle: toast uses the stacked cost")
     scanner:cycle()
     assert(#toasts == 2, "cycle: manual toast is deduped per listing on the same server")
 

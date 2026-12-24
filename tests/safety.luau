@@ -475,7 +475,7 @@ do
         return rows, { ready = ready and 1 or 0, total = 1, complete = ready, owners = { stall = owner } }
     end
     Plaza.find = function() return "other" end
-    assert(scanner:cycle().incomplete and scanner.idleSince == clock and scanner.coverage.hopIn == 10)
+    assert(scanner:cycle().incomplete and not scanner.idleSince and scanner.coverage.unreadable)
     clock += 30
     ready = true
     scanner:cycle()
@@ -486,7 +486,7 @@ do
     ready = false
     clock += 0.5
     scanner:cycle()
-    assert(hops == 0 and scanner.idleSince == clock and not scanner.pendingHop)
+    assert(hops == 0 and not scanner.idleSince and not scanner.pendingHop)
     rows = { offer("visible", 10) }
     assert(scanner:cycle().present, "a partial pass still reports visible matches")
     ready, rows = true, {}
@@ -579,13 +579,18 @@ print("Half-second observation during slow actions without duplicate side effect
 
 -- Partial scans can time out on either route. Readable offers still veto the final move.
 do
-    local ready, total, lookups, late
+    local ready, total, lookups, late, lost, missingFolder
     Booths.readyListings = function()
-        return rows, { ready = ready, total = total, complete = total > 0 and ready == total, owners = {} }
+        return rows, { ready = ready, total = total, complete = total > 0 and ready == total, owners = {}, missingFolder = missingFolder }
     end
     local function lookup()
         lookups += 1
-        if late then rows = { offer("last-second", 30) } end
+        if late then
+            local stack = offer("last-second", 30)
+            stack.amount = 4 -- 30 each matches the 100 cap, even though the total is 120.
+            rows = { stack }
+        end
+        if lost then ready, rows = 0, {} end
     end
     Plaza.find = function() lookup() return "other" end
     Purchase.terminalSearch = function() lookup() return true, { place_id = 1, job_id = "other" } end
@@ -597,8 +602,32 @@ do
         scanner.state.Single = { name = "Dog", class = "Pet", maxGems = 90 }
         scanner.state.IncludeWatchlist = true
         ready, total, lookups, late, rows = count, claimed, 0, false, {}
+        missingFolder, lost = false, false
+        if claimed > 0 then rows = { offer("above-cap", 101) } end
     end
     for _, single in ipairs({ false, true }) do
+        startPartial(single, 0, 3)
+        rows = {}
+        scanner:cycle()
+        clock += 35
+        assert(scanner:cycle().coverage.unreadable and not scanner.idleSince and not scanner.coverage.hopIn)
+        assert(hops == 0 and lookups == 0)
+        ready, total = 1, 15
+        scanner:cycle()
+        clock += 35
+        assert(scanner:cycle().coverage.unreadable and not scanner.idleSince and lookups == 0)
+        ready = 0
+        missingFolder, total = true, 0
+        scanner:cycle()
+        clock += 35
+        assert(scanner:cycle().coverage.unreadable and not scanner.idleSince and hops == 0)
+        missingFolder, total, rows = false, 3, { offer("above-cap", 101) }
+        scanner:cycle()
+        assert(scanner.idleSince == clock and scanner.coverage.hopIn == 10)
+        lost = true
+        clock += 10
+        scanner:cycle()
+        assert(lookups == 1 and hops == 0 and not scanner.idleSince)
         for _, counts in ipairs({ { 0, 3 }, { 2, 3 }, { 0, 0 } }) do
             startPartial(single, counts[1], counts[2])
             for half = 0, 19 do
@@ -610,7 +639,7 @@ do
             scanner:cycle()
             assert(hops == 1 and lookups == 1 and scanner.state.HopEnabled and charges == 0)
         end
-        startPartial(single, 0, 3)
+        startPartial(single, 1, 15)
         scanner:cycle()
         clock += 10
         late = true
@@ -618,7 +647,7 @@ do
         assert(lookups == 1 and hops == 0 and not scanner.idleSince)
         clock += 20
         assert(scanner:cycle().present and not scanner.coverage.hopIn and hops == 0)
-        late, rows = false, {}
+        late, rows = false, { offer("above-cap", 101) }
         scanner:cycle()
         clock += 9.5
         scanner:cycle()
@@ -660,3 +689,52 @@ do
     assert(hops == 0 and not scanner.idleSince and not scanner.coverage.hopIn)
 end
 print("Stalled booths time out on both routes with match, stop and cooldown guards intact")
+
+-- The offer shows a unit price. Accounting and limits apply to all units together.
+do
+    Booths.readyListings = readRows
+    local quantities = {}
+    local function egg(id, count, price)
+        return { uid = id, id = "Exclusive Egg 75", className = "Egg", amount = count, diamondCost = price }
+    end
+    Purchase.purchase = function(listing, quantity)
+        table.insert(quantities, quantity or listing.amount)
+        return true
+    end
+    for _, mode in ipairs({ "Single", "List" }) do
+        for _, split in ipairs({ false, true }) do
+            scanner = fresh()
+            quantities = {}
+            local state = scanner.state
+            local rule = { name = "Exclusive Egg 75", class = "Egg", maxGems = 160e6 }
+            state.Mode, state.Single, state.Items, state.IncludeWatchlist = mode, rule, {rule}, true
+            state.AutoBuy, state.HopEnabled = false, true
+            state.Reserve, state.SessionCap = 100e6, 624e6
+            rows = { egg("high", 4, 160e6 + 1) }
+            assert(not scanner:cycle().present)
+            clock += state.HopDelay
+            rows = split and { egg("a", 2, 156e6), egg("b", 2, 156e6) } or { egg("a", 4, 156e6) }
+            local found = scanner:cycle()
+            assert(found.present and found.eligible == #rows and not scanner.idleSince and hops == 0 and #quantities == 0)
+            state.AutoBuy = true
+            scanner:setState(state)
+            balance = 724e6
+            local purchase = scanner:cycle()
+            assert(purchase.purchases == #rows and purchase.sessionSpend == 624e6)
+            assert(#quantities == #rows and quantities[1] == (split and 2 or 4))
+            if split then assert(quantities[2] == 2) end
+        end
+    end
+    for _, limit in ipairs({ "balance", "reserve", "session" }) do
+        scanner = fresh()
+        quantities = {}
+        scanner.state.Items = { { name = "Exclusive Egg 75", class = "Egg", maxGems = 160e6 } }
+        scanner.state.Reserve = limit == "reserve" and 100e6 or 0
+        scanner.state.SessionCap = limit == "session" and 624e6 - 1 or 0
+        balance = limit == "balance" and 624e6 - 1 or 724e6 - 1
+        rows = { egg("a", 4, 156e6) }
+        local denied = scanner:cycle()
+        assert(denied.present and denied.budgetDenied == 1 and #quantities == 0 and denied.sessionSpend == 0)
+    end
+end
+print("Four eggs at 156M each match 160M per item, reserve and record 624M across one or two stacks")

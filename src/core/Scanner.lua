@@ -11,6 +11,7 @@
 --       require(RS.Library.Modules.LuaScanner).Create(-1),
 --       require(RS.Library.Util.BoothBuyFingerprint).Of(listing, qty))
 local Runtime = _G.IceylandsLoader
+local Prices = Runtime.LoadModule("src/shared/Prices.lua")
 local SpendSession = Runtime.LoadModule("src/core/SpendSession.lua")
 local Wallet = Runtime.LoadModule("src/core/Wallet.lua")
 local Booths = Runtime.LoadModule("src/core/Booths.lua")
@@ -151,7 +152,8 @@ local function matchingCost(state, offer)
     if not target then return nil end
     local cost = Wallet.cost(offer.diamondCost, offer.amount)
     if not cost or not offer.uid then return nil, true end
-    if cost <= target.maxGems then return cost end
+    -- The cap is per item. Reserve and settle the full stack cost.
+    if offer.diamondCost <= target.maxGems then return cost end
     return nil
 end
 
@@ -172,7 +174,13 @@ local function capture(self, version)
         error(ok and "Missing booth coverage" or offers, 0)
     end
     local previous = self.coverage
-    if previous and previous.complete ~= coverage.complete then
+    -- One loaded but empty panel cannot vouch for the other claimed booths.
+    -- Fully loaded empty booths and an empty plaza still follow normal timing.
+    coverage.unreadable = coverage.missingFolder == true
+        or (coverage.total > 0 and not coverage.complete and #offers == 0)
+    if coverage.unreadable then
+        clearWait(self)
+    elseif previous and previous.complete ~= coverage.complete then
         -- Start a fresh wait when loading begins or the last booth becomes readable.
         clearWait(self)
     elseif previous and not coverage.complete then
@@ -191,7 +199,9 @@ local function capture(self, version)
     self.coverage = coverage
     self.preview = table.move(offers, 1, math.min(8, #offers), 1, {})
     if self.onCoverage and (not previous or previous.ready ~= coverage.ready
-        or previous.total ~= coverage.total or previous.offers ~= coverage.offers) then
+        or previous.total ~= coverage.total or previous.offers ~= coverage.offers
+        or previous.readable ~= coverage.readable or previous.reason ~= coverage.reason
+        or previous.unreadable ~= coverage.unreadable) then
         self.onCoverage(coverage)
     end
     return offers, coverage
@@ -212,8 +222,8 @@ end
 local function allowDeparture(self, version, automatic)
     if not self:current(version) then return false, "Cancelled" end
     if not automatic then return true end
-    local offers = capture(self, version)
-    if not offers then return false, "Waiting for booths to load." end
+    local offers, coverage = capture(self, version)
+    if not offers or coverage.unreadable then return false, "Waiting for readable booths." end
     for _, offer in ipairs(offers) do
         local cost, invalid = matchingCost(self.state, offer)
         if cost or invalid then
@@ -309,7 +319,8 @@ end
 local WARNING_SECONDS = 3
 
 local function checkIdle(self, version, result)
-    if not self.state.HopEnabled or result.present or result.blocked or result.invalid > 0 then
+    if not self.state.HopEnabled or result.present or result.blocked or result.invalid > 0
+        or result.coverage.unreadable then
         if self.pendingHop and result.present and self.state.HopEnabled then
             notify(self, "Match found. Auto hop paused.")
         end
@@ -340,6 +351,11 @@ local function waitForScan(self, worker, started)
     until self.worker ~= worker or self.generation ~= version or os.clock() >= wakeAt
 end
 
+local function offerSummary(offer, total)
+    return ("%s x%d  •  %s"):format(offer.name or offer.id or "item", offer.amount,
+        Prices.describe(offer.diamondCost, offer.amount, total))
+end
+
 local function charge(self, version, offer, cost, balance, result)
     local session = self.session
     if not session:reserve(cost) then
@@ -368,7 +384,7 @@ local function charge(self, version, offer, cost, balance, result)
         result.blocked = session.warning
     elseif self:current(version) then
         if confirmed then
-            notify(self, ("Bought %s x%d for %d"):format(offer.name or offer.id or "item", offer.amount, cost), "success")
+            notify(self, "Bought " .. offerSummary(offer, cost), "success")
         else
             notify(self, reason or "Purchase declined")
         end
@@ -388,7 +404,7 @@ local function process(self, version, offer, result)
         result.eligible += 1
         if not self.found[offer.uid] then
             self.found[offer.uid] = true
-            notify(self, ("Found %s x%d for %d"):format(offer.name or offer.id or "item", offer.amount, cost))
+            notify(self, "Found " .. offerSummary(offer, cost))
         end
         return
     end

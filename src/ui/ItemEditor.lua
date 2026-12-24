@@ -98,7 +98,7 @@ function Editor.Mount(parent, app)
             end)
         end
     end
-    local cap = field("maxGems", "Max price", "Gems")
+    local cap = field("maxGems", "Max per item", "Gems")
     local rap = field("rap", "RAP", "Optional")
     local alert = Layout.Row(list, 36)
     Layout.Round(alert, 6)

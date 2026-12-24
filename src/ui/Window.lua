@@ -351,18 +351,29 @@ end
 
 function Window:ShowCoverage(coverage)
     local text = "Waiting for booths..."
-    if coverage and coverage.hopIn then
-        local count = coverage.total > 0 and ("%d/%d booths"):format(coverage.ready, coverage.total) or "No booths"
-        local detail = coverage.hopIn == 0 and "Checking..." or ("Hop in %ds"):format(coverage.hopIn)
-        text = count .. "  •  " .. detail
-    elseif coverage and coverage.total > 0 then
-        local detail = coverage.complete and ("%d offers"):format(coverage.offers) or "Loading"
-        text = ("%d/%d booths  •  %s"):format(coverage.ready, coverage.total, detail)
+    local detail
+    if coverage and coverage.unreadable then
+        local count = coverage.total > 0 and ("%d/%d read  •  "):format(coverage.readable or coverage.ready, coverage.total) or ""
+        text = count .. (coverage.reason or "No listing data")
+        detail = "0 offers, retrying"
+    elseif coverage and coverage.complete then
+        text = ("%d/%d booths  •  %d offers"):format(coverage.ready, coverage.total, coverage.offers)
+    elseif coverage then
+        text = "No booths"
+        if coverage.total > 0 then
+            text = ("%d/%d read  •  %d offers"):format(coverage.readable or coverage.ready, coverage.total, coverage.offers)
+            detail = coverage.reason or "Partial scan"
+        end
+        if coverage.hopIn then
+            local countdown = coverage.hopIn == 0 and "Checking" or ("%ds"):format(coverage.hopIn)
+            text ..= "  •  " .. countdown
+        end
     end
-    local color = coverage and coverage.complete and colors.AccentSoft or colors.Text
+    local color = coverage and coverage.unreadable and colors.Warning
+        or coverage and coverage.complete and colors.AccentSoft or colors.Text
     self.ScanStatus.Text, self.ScanStatus.TextColor3 = text, color
     if self.ScanLabel then
-        self.ScanLabel.Text = Targets.blockReason(self.Services.State) or text
+        self.ScanLabel.Text = Targets.blockReason(self.Services.State) or (detail and text .. "  /  " .. detail or text)
         self.ScanLabel.TextColor3 = color
     end
 end

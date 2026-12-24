@@ -129,15 +129,27 @@ are read-only. Only one purchase or hop can be in flight. A busy client can
 still delay an individual check.
 
 **Booth coverage** appears in Sniping and below the minimized stop button.
-The count covers claimed booths visible to the client. If a booth never
-loads or no booths appear, Auto hop allows **10 seconds** for loading
-before it tries to leave. This overlaps the hop delay and cooldown. A longer
-configured wait still applies. The countdown appears beside the booth count.
+The count includes booths with at least one readable listing and completely
+loaded empty booths. A partial read shows the number of offers checked.
+Sniping shows the first loading issue seen in that pass.
+
+If a booth stalls, Auto hop allows **10 seconds** for loading when there
+are readable offers. A loaded plaza with no claimed booths also uses that
+timeout. The timeout overlaps the hop delay and cooldown. A longer configured
+wait still applies. If the booth folder is missing or an incomplete scan
+reads zero offers, Auto hop keeps retrying every half second and waits for
+a usable scan. This includes the final check before departure.
 
 Partial scans still check all readable offers. After the timeout, an
 unreadable booth may contain a missed match. If all booths become ready
 before departure, the normal empty wait starts fresh. The live preview
 shows up to eight offers, while the scanner checks the whole list.
+
+**Max per item** applies to each unit, including existing saved rules. Four
+eggs at 156M each qualify under a 160M maximum. Auto buy checks the full
+624M against the balance, reserve and session limit before requesting that
+stack. If it cannot afford the entire stack, it skips the purchase. Live
+offers and alerts show the price per item and the stack total.
 
 Manual leaves matching listings for you. Auto buy uses the existing purchase,
 budget and retry checks. Both modes stay while a listing meets the active

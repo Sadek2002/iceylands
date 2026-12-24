@@ -91,15 +91,6 @@ function Layout.Section(parent, title)
     return Layout.Text(row, title, 13, colors.AccentSoft, true)
 end
 
--- Only abbreviate prices when the shortened amount is exact.
-function Layout.Amount(amount)
-    if not amount then return "No RAP" end
-    for _, unit in ipairs({ { 1e9, "B" }, { 1e6, "M" }, { 1e3, "K" } }) do
-        if amount >= unit[1] and amount % (unit[1] / 100) == 0 then
-            return tostring(amount / unit[1]) .. unit[2]
-        end
-    end
-    return string.format("%.0f", amount)
-end
+Layout.Amount = Runtime.LoadModule("src/shared/Prices.lua").amount
 
 return Layout

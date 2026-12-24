@@ -11,12 +11,16 @@ local Sniping = {}
 local colors = Theme.Colors
 
 local gems = Layout.Amount
+local Prices = Runtime.LoadModule("src/shared/Prices.lua")
+local Wallet = Runtime.LoadModule("src/core/Wallet.lua")
 
 local function offerLabel(offer)
     local name = offer.name or offer.id or "Unknown item"
     local amount = offer.amount > 1 and (" x" .. offer.amount) or ""
     local finish = offer.finish and offer.finish ~= "Normal" and ("  •  " .. offer.finish) or ""
-    return ("%.28s%s%s  •  %s"):format(name, amount, finish, gems(offer.diamondCost))
+    local total = Wallet.cost(offer.diamondCost, offer.amount)
+    local price = total and Prices.describe(offer.diamondCost, offer.amount, total) or "Price unavailable"
+    return ("%.28s%s%s  •  %s"):format(name, amount, finish, price)
 end
 
 function Sniping.Mount(page, services)
@@ -65,8 +69,13 @@ function Sniping.Mount(page, services)
         elseif result.blocked then
             services.Toasts:Push(result.blocked)
         elseif result.incomplete and result.purchases == 0 then
-            services.Toasts:Push(("Waiting for booths. %d/%d ready."):format(
-                result.coverage.ready, result.coverage.total))
+            local coverage = result.coverage
+            if coverage.unreadable then
+                services.Toasts:Push((coverage.reason or "No listing data") .. ". Retrying before auto hop.")
+            else
+                services.Toasts:Push(("%d/%d booths read. %d offers checked."):format(
+                    coverage.readable, coverage.total, result.scanned))
+            end
         elseif result.purchases > 0 then
             services.Toasts:Push(("Bought %d offer(s), session spend %s"):format(
                 result.purchases, gems(result.sessionSpend)), "success")
@@ -224,7 +233,12 @@ function Sniping.Mount(page, services)
         if not ok then
             show(1, "Offer scan failed", colors.Danger)
         elseif #results == 0 then
-            show(1, "No ready offers", colors.Muted)
+            local coverage = services.Scanner and services.Scanner.coverage
+            if coverage and coverage.unreadable then
+                show(1, "Waiting for readable listings", colors.Warning)
+            else
+                show(1, "No ready offers", colors.Muted)
+            end
         else
             count = #results
             for i, offer in ipairs(results) do
