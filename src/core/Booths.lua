@@ -192,7 +192,9 @@ local function readBooth(scroll, booth, owner, now, results, readListing)
             end
             item.className, item.name = entry.class, entry.name
         end
-        item.uid = item.uid or frame.Name
+        -- The server keys its pending-offers table by the listing frame's UID.
+        -- The item's own _uid is a different identifier and gets rejected.
+        item.uid = frame.Name
         item.booth = booth
         item.sellerUserId = owner
         item.diamondCost = listing.DiamondCost
