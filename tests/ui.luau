@@ -148,7 +148,7 @@ local environment = {
     end },
     TweenInfo = { new = function(duration) return { duration = duration } end },
 }
-for _, key in ipairs({ "Vector2", "UDim", "UDim2", "Color3", "ColorSequence", "Enum", "typeof" }) do
+for _, key in ipairs({ "Vector2", "UDim", "UDim2", "Color3", "ColorSequence", "NumberSequence", "NumberSequenceKeypoint", "Enum", "typeof" }) do
     environment[key] = roblox[key]
 end
 local success, failure = pcall(environment.task.spawn, function() error("spawn failure", 0) end)
@@ -1377,6 +1377,10 @@ click("Gold")
 editField("RAP", "105M")
 click("Save changes")
 assert(studio.State.Items[1].rap == 105e6 and studio.State.Items[1].finish == "Shiny Golden")
+do
+    local badge = find("TextLabel", "Shiny Gold", named("WatchRows"))
+    assert(badge.Parent:FindFirstChild("VariantBase"):FindFirstChild("ShinySheen"))
+end
 click("Budget")
 editField("Maximum session spending", "500M")
 editField("Minimum gem reserve", "100M")
@@ -1483,6 +1487,25 @@ do
     named("Prices_Huge").Activated.fire()
     click("Per variant")
     local finishes = loadModule("src/core/Presets.lua").Finishes
+    local function badge(name)
+        return find("TextLabel", name, named("Inspector"))
+    end
+    local function base(name)
+        return assert(badge(name).Parent:FindFirstChild("VariantBase"))
+    end
+    assert(base("Shiny Golden").BackgroundColor3 == badge("Golden").BackgroundColor3)
+    assert(badge("Shiny Golden").TextColor3 == badge("Golden").TextColor3)
+    local rainbow = base("Rainbow"):FindFirstChildOfClass("UIGradient")
+    local layered = base("Shiny Rainbow"):FindFirstChildOfClass("UIGradient")
+    assert(layered.Rotation == rainbow.Rotation and layered.Color == rainbow.Color)
+    assert(not base("Rainbow"):FindFirstChild("ShinySheen"))
+    assert(base("Shiny"):FindFirstChildOfClass("UIGradient").Rotation == 65)
+    for _, name in ipairs({ "Shiny Golden", "Shiny Rainbow" }) do
+        local sheen = base(name):FindFirstChild("ShinySheen")
+        local points = sheen:FindFirstChildOfClass("UIGradient").Transparency.Keypoints
+        assert(points[3].Value > 0 and points[3].Value < points[1].Value)
+        assert(base(name):FindFirstChildOfClass("UIStroke") and badge(name).ZIndex > base(name).ZIndex)
+    end
     for i, name in ipairs(finishes) do editField(name, i .. "M") end
     click("Apply prices")
     assert(#studio.State.Items == 6)

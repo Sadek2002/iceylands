@@ -100,25 +100,56 @@ function Frost.action(button, name, x)
     return button
 end
 
+local function applyShine(base)
+    local sheen = Layout.Round(Layout.Row(base, 0), 6)
+    sheen.Name = "ShinySheen"
+    sheen.Size = UDim2.fromScale(1, 1)
+    sheen.BackgroundColor3, sheen.BackgroundTransparency = Color3.new(1, 1, 1), 0
+    local light = Instance.new("UIGradient", sheen)
+    light.Rotation = 65
+    light.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 0.94),
+        NumberSequenceKeypoint.new(0.32, 0.99),
+        NumberSequenceKeypoint.new(0.57, 0.76),
+        NumberSequenceKeypoint.new(0.82, 0.98),
+        NumberSequenceKeypoint.new(1, 0.86),
+    })
+end
+
 function Frost.variant(label)
     local text = label.Text
     local shiny = text:find("Shiny", 1, true)
+    -- A watchlist badge can also list separate finishes, e.g. "Gold + Shiny".
+    local rainbow = text:find(shiny and "Shiny Rainbow" or "Rainbow", 1, true)
+    local gold = text:find(shiny and "Shiny Gold" or "Gold", 1, true)
     label.BackgroundTransparency = 0
     label.BackgroundColor3, label.TextColor3 = colors.PanelLight, colors.Muted
     Layout.Round(label, 6)
-    if shiny or text:find("Rainbow", 1, true) then
-        local background = Layout.Round(Layout.Row(label.Parent, 0), 6)
-        background.Size, background.Position = label.Size, label.Position
-        background.BackgroundColor3, background.BackgroundTransparency = Color3.new(1, 1, 1), 0
+
+    -- Keep both gradients behind the text so the lettering stays crisp.
+    local base = label
+    if shiny or rainbow then
+        base = Layout.Round(Layout.Row(label.Parent, 0), 6)
+        base.Name = "VariantBase"
+        base.Size, base.Position = label.Size, label.Position
+        base.BackgroundColor3, base.BackgroundTransparency = Color3.new(1, 1, 1), 0
         label.BackgroundTransparency, label.ZIndex, label.TextColor3 = 1, 2, colors.Text
-        local gradient = Instance.new("UIGradient", background)
-        gradient.Color = shiny and ColorSequence.new(Color3.fromRGB(54, 72, 94), Color3.fromRGB(141, 160, 181))
-            or ColorSequence.new(Color3.fromRGB(26, 125, 137), Color3.fromRGB(144, 71, 139))
-        gradient.Rotation = shiny and 65 or 25
-        if shiny then Frost.border(background, Color3.fromRGB(192, 210, 230)).Transparency = 0.45 end
-    elseif text:find("Gold", 1, true) then
-        label.BackgroundColor3 = Color3.fromRGB(82, 61, 43)
+    end
+    if rainbow then
+        local gradient = Instance.new("UIGradient", base)
+        gradient.Color = ColorSequence.new(Color3.fromRGB(26, 125, 137), Color3.fromRGB(144, 71, 139))
+        gradient.Rotation = 25
+    elseif gold then
+        base.BackgroundColor3 = Color3.fromRGB(82, 61, 43)
         label.TextColor3 = Color3.fromRGB(255, 211, 121)
+    elseif shiny then
+        local gradient = Instance.new("UIGradient", base)
+        gradient.Color = ColorSequence.new(Color3.fromRGB(54, 72, 94), Color3.fromRGB(141, 160, 181))
+        gradient.Rotation = 65
+    end
+    if shiny then
+        if gold or rainbow then applyShine(base) end
+        Frost.border(base, Color3.fromRGB(192, 210, 230)).Transparency = 0.45
     end
 end
 
