@@ -6,6 +6,7 @@ local Presets = Runtime.LoadModule("src/core/Presets.lua")
 local colors = Runtime.LoadModule("src/shared/Theme.lua").Colors
 local Picker = Runtime.LoadModule("src/ui/ItemPicker.lua")
 local Rap = Runtime.LoadModule("src/core/Rap.lua")
+local Frost = Runtime.LoadModule("src/ui/Frost.lua")
 local Editor = {}
 
 function Editor.Open(app, index)
@@ -25,16 +26,18 @@ end
 function Editor.Mount(parent, app)
     local draft, index, source = app.ItemDraft, app.ItemIndex, app.ItemSource
     local header = Layout.Row(parent, 36)
-    Layout.Text(header, index and "Edit item" or "Add item", 18, nil, true)
-    Layout.Action(header, "Close", 66, 0, function() close(app) end)
-    local list = Layout.List(parent, 46)
-    list.Size = UDim2.new(1, 0, 1, -104)
+    Layout.Text(header, index and "Edit item" or "Add item", 23, nil, true)
+    local dismiss = Layout.Action(header, "Close", 44, 0, function() close(app) end)
+    dismiss.BackgroundTransparency = 1
+    Frost.icon(dismiss, "Close", 19, 12, colors.Muted, dismiss)
+    local list = Layout.List(parent, 72)
+    list.Size = UDim2.new(1, 0, 1, -130)
     local function pick()
         app.Picking, app.PickerQuery = true, ""
         app.Window:SelectTab("Items")
     end
     if app.Picking or (app.Catalog and not (draft.name or draft.uid or draft.tier)) then
-        list.Size = UDim2.new(1, 0, 1, -46)
+        list.Size = UDim2.new(1, 0, 1, -72)
         Picker.mount(list, app, function(nextDraft)
             nextDraft.enabled = draft.enabled
             app.Picking, app.PickerQuery, app.MultiFinish = nil, nil, nil

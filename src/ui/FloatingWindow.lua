@@ -64,7 +64,7 @@ function FloatingWindow.attach(root, frame, header, options)
     local connections = {}
     local scale = 1
     local function reduced()
-        return GuiService.ReducedMotionEnabled or (options and options.LowDetail)
+        return GuiService.ReducedMotionEnabled or (options and (options.LowDetail or (options.State and options.State.Motion == false)))
     end
 
     local function feedback()
@@ -106,7 +106,8 @@ function FloatingWindow.attach(root, frame, header, options)
             width, height = options.Measure(size)
         end
         frame.Size = UDim2.fromOffset(width, height)
-        scale = math.clamp(math.min((size.X - 20) / width, (size.Y - 20) / height), 0.1, 1)
+        local margin = size.X < 620 and 0 or 20
+        scale = math.clamp(math.min((size.X - margin) / width, (size.Y - margin) / height), 0.1, 1)
         windowSize = Vector2.new(width, height) * scale
         if viewport then
             windowPosition = windowPosition / viewport * size

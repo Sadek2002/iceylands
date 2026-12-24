@@ -51,6 +51,12 @@ function Layout.Action(parent, text, width, right, callback, tone)
     button.Size = UDim2.fromOffset(width, 34)
     button.BackgroundColor3 = tone == "primary" and colors.Accent or colors.PanelLight
     button.TextColor3 = tone == "primary" and colors.Black or (tone == "danger" and colors.Danger or colors.Text)
+    if tone == "primary" then
+        local gradient = Instance.new("UIGradient", button)
+        gradient.Color = ColorSequence.new(Color3.fromRGB(143, 233, 255), Color3.fromRGB(87, 205, 247))
+        gradient.Rotation = 30
+        button.BackgroundColor3 = Color3.new(1, 1, 1)
+    end
     button.Text = text
     button.Font = Theme.FontBold
     button.TextSize = 13
@@ -60,7 +66,7 @@ function Layout.Action(parent, text, width, right, callback, tone)
         Layout.FloatingSurface(button, 0.30)
         return button
     end
-    return Layout.Round(button, 7)
+    return Layout.Round(button, 11)
 end
 
 function Layout.List(parent, top)

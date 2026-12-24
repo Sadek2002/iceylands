@@ -3,9 +3,11 @@ local Components = Runtime.LoadModule("src/ui/Components.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local colors = Runtime.LoadModule("src/shared/Theme.lua").Colors
 local Badges = Runtime.LoadModule("src/ui/Badges.lua")
+local Frost = Runtime.LoadModule("src/ui/Frost.lua")
 local Picker = {}
 local Constants = Runtime.LoadModule("src/shared/Constants.lua")
-local tiers, tierOrder = Constants.TierLabels, Constants.TierOrder
+local tiers, tierOrder = Constants.TierLabels, table.clone(Constants.TierOrder)
+tierOrder[1], tierOrder[2] = "Huge", "Titanic"
 local itemsStart = #tierOrder + 1
 
 -- Native Pet UI badges for the compact picker and selected-item cards.
@@ -21,6 +23,9 @@ local tierIcons = {
 function Picker.describe(app, item)
     local entry = app.Catalog and item.name and app.Catalog.entry(item.name, item.class)
     local icon = (entry and entry.icon) or tierIcons[item.tier]
+    if entry and entry.goldenIcon and item.finish and item.finish:find("Golden", 1, true) then
+        icon = entry.goldenIcon
+    end
     return (entry and entry.name) or item.name or item.uid or tiers[item.tier], icon
 end
 
@@ -69,13 +74,22 @@ end
 
 function Picker.mount(list, app, choose, options)
     local independent = options and options.independent
-    local search = Components.StackedField(list, "Item name", independent and "" or app.PickerQuery or "",
-        "Search by item name, ID or pet tier")
+    local search = Components.StackedField(list, "Item name", independent and "" or app.PickerQuery or "", "Search name or ID")
     search.Name = "CatalogSearch"
+    search.Parent:FindFirstChildOfClass("TextLabel").Visible = false
+    search.Parent.Size = UDim2.new(1, 0, 0, 50)
+    search.Position, search.Size = UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 44)
+    search:FindFirstChildOfClass("UIPadding").PaddingLeft = UDim.new(0, 38)
+    Frost.icon(search, "Search", 17, -26)
     local pool, generation = {}, 0
-    local tiersHeading = Layout.Section(list, "Pet tiers").Parent
-    local itemsHeading = Layout.Section(list, "Items").Parent
-    itemsHeading.LayoutOrder = itemsStart
+    local grid = Layout.Row(list, 230)
+    grid.Name, grid.LayoutOrder = "TierGrid", 1
+    local update, category
+    local categories = Components.Segments(list, { "All", "Pet", "Egg", "Gift" }, "All", function(choice)
+        category = choice ~= "All" and choice or nil
+        update(true)
+    end)
+    categories.LayoutOrder = itemsStart
     local empty = Layout.Section(list, "No matching items.")
     empty.Parent.LayoutOrder = itemsStart + 13
 
@@ -84,45 +98,64 @@ function Picker.mount(list, app, choose, options)
         if not entry then
             entry = {}
             pool[slot] = entry
-            local row = Layout.Action(list, "", 1, 0, function()
+            local tier = draft.tier ~= nil
+            local row = Layout.Action(tier and grid or list, "", 1, 0, function()
                 if entry.draft and entry.generation == generation and list.Parent and search.Text == entry.query then
                     choose(entry.draft)
                 end
             end)
             entry.row = row
             row.AnchorPoint = Vector2.zero
-            row.Size = UDim2.new(1, 0, 0, 40)
-            row.BackgroundTransparency = 0.78
+            row.Size = UDim2.new(1, 0, 0, 56)
+            row.BackgroundTransparency = 1
             row.LayoutOrder = slot
+            if tier then
+                row.BackgroundTransparency = 0
+                row.Size = UDim2.new(1/3, -6, 0, 110)
+                row.Position = UDim2.new(((slot-1)%3)/3, 3, 0, slot <= 3 and 0 or 118)
+                Frost.landscape(row, (slot-1)%3+1, 10)
+            else
+                Frost.line(row, 55)
+                Frost.icon(row, "Next", 16, 0).Position = UDim2.new(1, -22, 0, 19)
+            end
             local label = Layout.Text(row, "", 13, colors.Text, true)
-            label.Position = UDim2.fromOffset(44, 0)
+            label.Position = tier and UDim2.fromOffset(4, 73) or UDim2.fromOffset(58, 5)
+            if tier then
+                label.TextXAlignment = Enum.TextXAlignment.Center
+                label.TextScaled = true
+                Instance.new("UITextSizeConstraint", label).MaxTextSize = 13
+            end
             local id = Layout.Text(row, "", 11, colors.Muted)
-            id.Position = UDim2.fromOffset(44, 23)
-            id.Size = UDim2.new(1, -52, 0, 17)
+            id.Position, id.Size = UDim2.fromOffset(132, 28), UDim2.new(1, -156, 0, 20)
             entry.id = id
             local kind = Layout.Text(row, "", 12, colors.Muted)
-            kind.Position = UDim2.new(1, -111, 0, 0)
-            kind.Size = UDim2.new(0, 103, 1, 0)
-            kind.TextXAlignment = Enum.TextXAlignment.Right
+            kind.Position = UDim2.fromOffset(58, 28)
             entry.label, entry.kind = label, kind
         end
         if entry.label.Text ~= title or entry.icon ~= icon or entry.tier ~= draft.tier then
             if entry.tile then entry.tile:Destroy() end
-            entry.tile = Picker.tile(entry.row, title, icon, draft.tier, 28, "native")
+            local tier = draft.tier
+            local style = (independent or not tier) and "native" or "animated"
+            entry.tile = Picker.tile(entry.row, title, icon, tier, tier and 58 or 42, style)
+            if tier then
+                entry.tile.Position = UDim2.new(0.5, -29, 0, 10)
+                entry.tile.BackgroundTransparency = 1
+            end
             entry.icon, entry.tier = icon, draft.tier
         end
         local showId = draft.name ~= nil and draft.name ~= title
         entry.id.Text = showId and draft.name or ""
         entry.id.Visible = showId
-        entry.label.Size = UDim2.new(1, -158, 0, showId and 24 or 40)
-        entry.kind.Size = UDim2.new(0, 103, 0, showId and 24 or 40)
+        entry.label.Size = draft.tier and UDim2.new(1, -8, 0, 23) or UDim2.new(1, -85, 0, 24)
+        entry.kind.Size = UDim2.new(0, showId and 72 or 120, 0, 20)
+        entry.kind.Visible = not draft.tier
         entry.label.Text, entry.kind.Text = title, class
         entry.query = search.Text
         entry.draft, entry.generation = draft, generation
         entry.row.Visible = true
     end
 
-    local function update(immediate)
+    update = function(immediate)
         if not list.Parent then return end
         generation += 1
         local job = generation
@@ -135,21 +168,22 @@ function Picker.mount(list, app, choose, options)
             if not current() then return end
             local hits = {}
             if app.Catalog then
-                hits = query == "" and app.Catalog.suggestions(6) or app.Catalog.search(query, 12, current)
+                hits = query == "" and not category and app.Catalog.suggestions(6) or app.Catalog.search(query, 12, current, category)
             end
             if not current() then return end
             list.CanvasPosition = Vector2.zero
             local count = 0
-            for _, tier in ipairs(tierOrder) do
-                if tiers[tier]:lower():find(query, 1, true) or tier:lower():find(query, 1, true) then
+            for slot, tier in ipairs(tierOrder) do
+                if (not category or category == "Pet") and (tiers[tier]:lower():find(query, 1, true) or tier:lower():find(query, 1, true)) then
                     count += 1
-                    option(count, tiers[tier], "Pet", tierIcons[tier], {
+                    option(slot, tiers[tier], "Pet", tierIcons[tier], {
                         tier = tier, class = "Pet", finish = "Normal",
                     })
+                    pool[slot].row.Position = UDim2.new(((count-1)%3)/3, 3, 0, count <= 3 and 0 or 118)
                 end
             end
-            tiersHeading.Visible = count > 0
-            itemsHeading.Visible = #hits > 0
+            grid.Visible = count > 0
+            grid.Size = UDim2.new(1, 0, 0, count > 3 and 228 or 110)
             empty.Text = app.Catalog and app.Catalog.isLoading() and "Loading catalog..." or "No matching items."
             empty.Parent.Visible = count == 0 and #hits == 0
             for i, hit in ipairs(hits) do

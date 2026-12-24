@@ -2,7 +2,8 @@ local UserInputService = game:GetService("UserInputService")
 local Runtime = _G.IceylandsLoader
 local Theme = Runtime.LoadModule("src/shared/Theme.lua")
 local AlertSettings = Runtime.LoadModule("src/ui/AlertSettings.lua")
-local Badges = Runtime.LoadModule("src/ui/Badges.lua")
+local Chrome = Runtime.LoadModule("src/ui/Chrome.lua")
+local Frost = Runtime.LoadModule("src/ui/Frost.lua")
 local MatchFeedback = Runtime.LoadModule("src/ui/MatchFeedback.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local colors = Theme.Colors
@@ -10,7 +11,6 @@ local FloatingWindow = Runtime.LoadModule("src/ui/FloatingWindow.lua")
 local TweenService = game:GetService("TweenService")
 local GuiService = game:GetService("GuiService")
 local Constants = Runtime.LoadModule("src/shared/Constants.lua")
-local SnowflakeSymbol = utf8.char(0x2744)
 
 local LowDetail = Runtime.LoadModule("src/core/LowDetail.lua")
 local Targets = Runtime.LoadModule("src/core/Targets.lua")
@@ -98,146 +98,15 @@ function Window.new(root, services)
     frame.Position = UDim2.fromScale(0.5, 0.5)
     frame.BackgroundColor3 = colors.Background
     frame.Parent = root
-    Layout.Round(frame, 15)
-    local stroke = Instance.new("UIStroke", frame)
-    stroke.Color = colors.Stroke
-    stroke.Transparency = 0.3
-
-    local header = Layout.Row(frame, 58)
-    header.Name = "WindowHeader"
-    local logo = Layout.Text(header, SnowflakeSymbol, 25, colors.Accent, true)
-    logo.Position = UDim2.fromOffset(18, 0)
-    logo.Size = UDim2.new(0, 30, 1, 0)
-    local title = Layout.Text(header, Constants.Name, 18, colors.Text, true)
-    title.Position = UDim2.fromOffset(50, 0)
-    title.Size = UDim2.new(0, 101, 1, 0)
-    self.PageName = Layout.Text(header, "", 16, colors.Text, true)
-    self.PageName.Position = UDim2.fromOffset(216, 0)
-    self.PageName.Size = UDim2.new(1, -520, 1, 0)
-    self.Profile = Layout.Text(header, "", 12, colors.Muted)
-    self.Profile.Position = UDim2.fromOffset(204, 0)
-    self.Profile.Size = UDim2.new(1, -386, 1, 0)
-    self.Profile.TextXAlignment = Enum.TextXAlignment.Right
-    self.Save = Layout.Action(header, "Save preset", 102, 67, function()
-        local ok, message = services.Config:Save(services.Config.Active, services.State)
-        if ok then
-            self:SetDirty(false)
-        end
-        services.Toasts:Push(message, ok and "success" or nil)
-    end)
-    self:SetDirty(false)
-    local alerts = Layout.Action(header, utf8.char(0x1F514), 34, 177, function()
+    frame.BackgroundTransparency = 0
+    Layout.Round(frame, 20)
+    Frost.border(frame)
+    self.Frame = frame
+    local header = Chrome.mount(self, frame, Constants.Name, function()
         self:SelectTab("Settings")
         AlertSettings.history(self.Content, services)
     end)
-    alerts.Name = "Alerts"
-    alerts.TextSize = 16
-    self.AlertDot = Layout.Round(Layout.Row(alerts, 8), 4)
-    self.AlertDot.Position = UDim2.new(1, -8, 0, 0)
-    self.AlertDot.Size = UDim2.fromOffset(8, 8)
-    self.AlertDot.BackgroundColor3 = colors.Accent
-    self.AlertDot.BackgroundTransparency = 0
-    self.AlertDot.BorderSizePixel = 0
-    self.AlertDot.Visible = false
-
-    local rail = Layout.Row(frame, 0)
-    rail.Name = "Sidebar"
-    rail.BackgroundColor3 = colors.Black
-    rail.BackgroundTransparency = 0.53
-    Layout.Round(rail, 12)
-    self.Budget = Layout.Row(rail, 152)
-    self.Budget.Position = UDim2.new(0, 20, 1, -178)
-    self.Budget.Size = UDim2.new(1, -40, 0, 152)
-    local function amount(label, y)
-        local caption = Layout.Text(self.Budget, label, 12, colors.Muted)
-        caption.Position = UDim2.fromOffset(0, y)
-        caption.Size = UDim2.new(1, 0, 0, 20)
-        local value = Layout.Text(self.Budget, "", 16, colors.Text, true)
-        local gem = Layout.Row(self.Budget, 21)
-        gem.Position = UDim2.fromOffset(0, y + 22)
-        gem.Size = UDim2.fromOffset(21, 21)
-        Badges.mount(gem, "Gem")
-        value.Position = UDim2.fromOffset(26, y + 21)
-        value.Size = UDim2.new(1, -26, 0, 24)
-        return value
-    end
-    self.Limit = amount("Session limit", 0)
-    self.Reserve = amount("Stop at", 52)
-    local budgetButton = Layout.Action(self.Budget, "Edit budget", 150, 0, function()
-        self:SelectTab("Budget")
-    end)
-    budgetButton.Position = UDim2.new(1, 0, 1, -22)
-    header.ZIndex = 2
-    local tabArea = Layout.Row(rail, 42)
-    local tabs = Instance.new("UIListLayout", tabArea)
-    tabs.SortOrder = Enum.SortOrder.LayoutOrder
-    tabs.Padding = UDim.new(0, 6)
-    local divider = Layout.Row(frame, 1)
-    divider.BackgroundTransparency = 0
-    divider.BackgroundColor3 = colors.PanelLight
-    local baseline = Layout.Row(frame, 1)
-    baseline.BackgroundTransparency = 0
-    baseline.BackgroundColor3 = colors.PanelLight
-    local footer = Layout.Row(frame, 42)
-    self.Summary = Layout.Text(footer, "", 12, colors.Muted)
-    self.Summary.Size = UDim2.new(1, -170, 1, 0)
-    self.Detail = Layout.Action(footer, "Low detail: Off", 135, 0, function()
-        self:SetLowDetail(not self.Graphics:Pending() and not services.LowDetail)
-        if self.Selected == "Settings" then self:SelectTab("Settings") end
-    end)
-    self.Detail.BackgroundTransparency = 1
-    local content = Layout.Row(frame, 0)
-    self.Content = content
-    self.Frame = frame
-    self.Navigation = tabs
-    self.Rail = rail
-    local function measure(size)
-        local width = math.clamp(math.max(math.round(size.X * 0.825), math.min(size.X - 24, 800)), 360, 1210)
-        local height = width < 590 and math.clamp(size.Y - 20, 490, 850)
-            or math.clamp(math.round(size.Y * 0.88), 490, 704)
-        local sidebar = width >= 850
-        local compact = width < 590
-        local widthChanged = self.Wide ~= sidebar or self.Compact ~= compact
-        self.Compact = compact
-        self.Profile.Visible = not compact
-        title.Size = UDim2.fromOffset(compact and 94 or 101, 58)
-        title.TextSize = compact and 16 or 18
-        local split = width >= 1050
-        local changed = self.Split ~= nil and self.Split ~= split
-        self.Split, self.Wide, self.Width = split, sidebar, width
-        self.PageName.Visible = sidebar
-        local budgetVisible = sidebar and height >= 540
-        local budgetChanged = self.Budget.Visible ~= budgetVisible
-        self.Budget.Visible = budgetVisible
-        rail.Position = sidebar and UDim2.fromOffset(0, 0) or UDim2.new(0, 0, 1, -50)
-        rail.Size = sidebar and UDim2.new(0, 190, 1, 0) or UDim2.new(1, 0, 0, 48)
-        tabArea.Position = UDim2.fromOffset(14, sidebar and 80 or 3)
-        tabArea.Size = UDim2.new(1, -28, 1, sidebar and -95 or -6)
-        tabs.FillDirection = sidebar and Enum.FillDirection.Vertical or Enum.FillDirection.Horizontal
-        local left, top = sidebar and 212 or 18, sidebar and 80 or 62
-        self.Origin = UDim2.fromOffset(left, top)
-        content.Position = self.Origin
-        content.Size = UDim2.new(1, -left - 18, 1, -top - (sidebar and 51 or 100))
-        baseline.Position = UDim2.new(0, sidebar and 190 or 0, 1, sidebar and -48 or -96)
-        baseline.Size = UDim2.new(1, sidebar and -190 or 0, 0, 1)
-        footer.Position = UDim2.new(0, left, 1, sidebar and -45 or -94)
-        footer.Size = UDim2.new(1, -left - 18, 0, 42)
-        divider.Position = UDim2.fromOffset(sidebar and 190 or 0, sidebar and 60 or 58)
-        divider.Size = UDim2.new(1, sidebar and -190 or 0, 0, 1)
-        self:Arrange()
-        if self.Selected and (widthChanged or (changed and self.Selected == "Items")) then
-            self:SelectTab(self.Selected)
-        elseif budgetChanged then
-            self:Refresh()
-        end
-        return width, height
-    end
-    services.Measure = measure
     self.Toggle = FloatingWindow.attach(root, frame, header, services)
-    local minimizeButton = Layout.Action(header, "—", 34, 20, self.Toggle)
-    minimizeButton.TextSize = 17
-
-    self.TabArea = tabArea
     root.Destroying:Once(function() self:Destroy() end)
     frame.Destroying:Once(function() self:Destroy() end)
     self:SetLowDetail(services.State.LowDetail == true, true)
@@ -331,10 +200,11 @@ end
 
 function Window:SetDirty(dirty)
     self.Dirty = dirty
-    self.Profile.Text = self.Services.Config.Active .. (dirty and "  •  Unsaved" or "")
-    self.Profile.TextColor3 = dirty and colors.Warning or colors.Muted
+    self.Profile.Text = self.Services.Config.Active .. (dirty and " *" or "")
+    self.Profile.TextColor3 = dirty and colors.Warning or colors.Text
     self.Save.BackgroundColor3 = dirty and colors.Accent or colors.PanelLight
     self.Save.TextColor3 = dirty and colors.Black or colors.Text
+    self.Save:FindFirstChild("SaveIcon").ImageColor3 = self.Save.TextColor3
 end
 
 function Window:RulesChanged()
@@ -420,6 +290,7 @@ function Window:ShowCoverage(coverage)
     end
     local color = coverage and coverage.unreadable and colors.Warning
         or coverage and coverage.complete and colors.AccentSoft or colors.Text
+    if self.DrawScan then self.DrawScan(coverage, text) end
     self.ScanStatus.Text, self.ScanStatus.TextColor3 = text, color
     if self.ScanLabel then
         local line = detail and text .. "  /  " .. detail or text
@@ -448,21 +319,8 @@ end
 
 function Window:Refresh()
     if self.Services.Minimized and self.HideSecrets then self.HideSecrets() end
-    local items = self.Services.State.Items
-    local enabled = 0
-    for _, item in ipairs(items) do
-        if item.enabled ~= false then enabled += 1 end
-    end
-    local state = self.Services.State
-    self.Summary.Text = ("%d of %d enabled"):format(enabled, #items)
-    local cap = state.SessionCap == 0 and "None" or Layout.Amount(state.SessionCap)
-    self.Limit.Text = cap
-    self.Reserve.Text = Layout.Amount(state.Reserve)
-    if self.Compact then
-        self.Summary.Text = ("%d/%d enabled  /  Limit: %s"):format(enabled, #items, cap)
-    elseif not self.Budget.Visible then
-        self.Summary.Text ..= "    /    Session limit: " .. cap
-    end
+    self.SyncQuick()
+    self.Root:SetAttribute("MotionOff", self.Services.State.Motion == false)
     local active = self.Services.LowDetail and not self.Suspended
     self.Backdrop.Visible = active
     self.Restore.Visible = active and self.Services.Minimized == true
@@ -480,49 +338,37 @@ function Window:Refresh()
     else
         self.Root:SetAttribute("LowDetailActive", active)
     end
-    self.Frame.BackgroundTransparency = self.Services.LowDetail and 0 or 0.045
-    self.Summary.TextSize = self.Compact and 11 or 12
-    self.Summary.Size = UDim2.new(1, self.Compact and -112 or -148, 1, 0)
-    self.Detail.Size = UDim2.fromOffset(self.Compact and 108 or 135, 34)
-    self.Detail.TextSize = self.Compact and 11 or 13
-    self.Detail.Text = self.Graphics:Pending() and "Retry restore" or self.Services.LowDetail and "Low detail: On" or "Low detail: Off"
-    self.Detail.TextColor3 = self.Services.LowDetail and colors.Success or colors.Muted
 end
 
 function Window:Arrange()
     local count = 0
     for _ in pairs(self.Tabs) do count += 1 end
     for _, tab in pairs(self.Tabs) do
-        tab.Button.Size = self.Wide and UDim2.new(1, 0, 0, 42) or UDim2.new(1 / count, -6, 0, 42)
-        tab.Button.TextSize = self.Wide and 14 or self.Compact and 11 or 13
-        tab.Button.TextXAlignment = self.Wide and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center
-        tab.Padding.PaddingLeft = UDim.new(0, self.Wide and 39 or 0)
-        tab.Padding.PaddingBottom = UDim.new(0, self.Wide and 0 or 3)
-        tab.Button.TextYAlignment = self.Wide and Enum.TextYAlignment.Center or Enum.TextYAlignment.Bottom
-        tab.Icon.Position = self.Wide and UDim2.fromOffset(-29, 0) or UDim2.new(0.5, -11, 0, 0)
-        tab.Icon.Size = self.Wide and UDim2.new(0, 22, 1, 0) or UDim2.fromOffset(22, 22)
-        tab.Icon.TextSize = self.Wide and 18 or 16
+        local side = self.Wide
+        tab.Button.Size = side and UDim2.new(1, 0, 0, self.Short and 40 or 46) or UDim2.new(1 / count, -2, 0, 53)
+        tab.Button.TextSize = side and 14 or self.Compact and 11 or 13
+        tab.Button.TextXAlignment = side and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center
+        tab.Padding.PaddingLeft = UDim.new(0, side and 49 or 0)
+        tab.Padding.PaddingBottom = UDim.new(0, side and 0 or 6)
+        tab.Button.TextYAlignment = side and Enum.TextYAlignment.Center or Enum.TextYAlignment.Bottom
+        tab.Icon.Position = side and UDim2.new(0, -34, 0.5, -10) or UDim2.new(0.5, -10, 0, 6)
+        tab.Line.Position = UDim2.fromOffset(-49, 12)
     end
 end
-
-local icons = { Items = 0x25C7, Sniping = 0x25CE, Budget = 0x25A4, Presets = 0x2606, Settings = 0x2699 }
 
 function Window:AddTab(name, _, mount)
     local button = Instance.new("TextButton")
     button.BackgroundColor3 = colors.PanelLight
     button.BackgroundTransparency = 1
     button.Font = Theme.FontBold
-    button.Text = name
+    button.Text = name == "Items" and "Watchlist" or name
     button.TextColor3 = colors.Muted
     button.Parent = self.TabArea
     local padding = Instance.new("UIPadding", button)
-    Layout.Round(button, 7)
-    local icon = Layout.Text(button, utf8.char(icons[name] or 0x2022), 18, colors.Muted)
-    icon.Position = UDim2.fromOffset(-29, 0)
-    icon.Size = UDim2.new(0, 22, 1, 0)
-    icon.TextXAlignment = Enum.TextXAlignment.Center
+    Layout.Round(button, 11)
+    local icon = Frost.icon(button, name, 20, 0)
     local line = Layout.Row(button, 3)
-    line.Size = UDim2.new(0, 3, 1, -16)
+    line.Size = UDim2.new(0, 3, 1, -24)
     line.Position = UDim2.fromOffset(0, 8)
     line.BackgroundTransparency = 0
     line.BackgroundColor3 = colors.Accent
@@ -563,25 +409,22 @@ function Window:SelectTab(name)
     local switching = self.Selected and self.Selected ~= name
     self.OnHopStopped, self.ScanLabel = nil, nil
     self.Selected = name
-    self.PageName.Text = name
-    self.Save.Visible = name ~= "Presets" and not (name == "Items" and (self.Services.ItemDraft or self.Services.TierDraft))
-    self.Profile.Size = UDim2.new(1, -428, 1, 0)
-    self.Profile.Position = UDim2.fromOffset(204, 0)
-    if self.Wide then
-        self.Profile.Position = UDim2.new(1, -364, 0, 0)
-        self.Profile.Size = UDim2.fromOffset(140, 58)
-    end
+    self.SyncAutomation = nil
+    local editing = name == "Items" and (self.Services.ItemDraft or self.Services.TierDraft)
+    self.Save.Visible = not editing
     for tabName, item in pairs(self.Tabs) do
         local selected = tabName == name
-        item.Line.Visible = selected and not self.Wide
-        item.Icon.TextColor3 = selected and colors.Accent or colors.Muted
-        item.Button.BackgroundTransparency = selected and 0.14 or 1
+        item.Line.Visible = selected and self.Wide
+        item.Icon.ImageColor3 = selected and colors.Accent or colors.Muted
+        item.Button.BackgroundColor3 = colors.Selected
+        item.Button.BackgroundTransparency = selected and 0 or 1
         item.Button.TextColor3 = selected and colors.Accent or colors.Muted
     end
     self:Refresh()
+    self.Content.ZIndex = editing and 3 or 1
     self.Content:ClearAllChildren()
     tab.Mount(self.Content, self.Services)
-    if switching and not self.Services.LowDetail and not GuiService.ReducedMotionEnabled then
+    if switching and self.Services.State.Motion ~= false and not self.Services.LowDetail and not GuiService.ReducedMotionEnabled then
         self.Content.Position = self.Origin + UDim2.fromOffset(0, 7)
         TweenService:Create(self.Content, TweenInfo.new(0.18, Enum.EasingStyle.Quart), { Position = self.Origin }):Play()
     end

@@ -29,7 +29,11 @@ function Components.Card(parent, height)
     card.Size = UDim2.new(1, 0, 0, height)
     card.Parent = parent
     corner(card)
-    stroke(card)
+    if parent.Name == "SectionPanel" then
+        card.BackgroundTransparency = 1
+    else
+        stroke(card)
+    end
     return card
 end
 
@@ -49,17 +53,17 @@ function Components.Switch(card, initial, callback, options)
     local button = Instance.new("TextButton")
     button.AnchorPoint = Vector2.new(1, 0.5)
     button.Position = UDim2.new(1, -14, 0.5, 0)
-    button.Size = UDim2.fromOffset(38, 22)
+    button.Size = UDim2.fromOffset(36, 21)
     button.Text = ""
     button.AutoButtonColor = false
-    button.BackgroundColor3 = initial and Theme.Colors.Accent or Theme.Colors.PanelLight
+    button.BackgroundColor3 = initial and Theme.Colors.Accent or Color3.fromRGB(63, 86, 116)
     button.Parent = card
     corner(button, UDim.new(1, 0))
 
     local knob = Instance.new("Frame")
-    knob.Size = UDim2.fromOffset(16, 16)
-    knob.Position = initial and UDim2.new(1, -19, 0.5, -8) or UDim2.fromOffset(3, 3)
-    knob.BackgroundColor3 = initial and colors.Background or colors.Muted
+    knob.Size = UDim2.fromOffset(15, 15)
+    knob.Position = initial and UDim2.new(1, -18, 0, 3) or UDim2.fromOffset(3, 3)
+    knob.BackgroundColor3 = initial and colors.Background or Color3.fromRGB(184, 201, 220)
     knob.Parent = button
     corner(knob, UDim.new(1, 0))
 
@@ -67,13 +71,13 @@ function Components.Switch(card, initial, callback, options)
     local function set(value)
         if enabled == value then return end
         enabled = value
-        local duration = (game:GetService("GuiService").ReducedMotionEnabled or (options and options.LowDetail)) and 0 or 0.16
+        local duration = (game:GetService("GuiService").ReducedMotionEnabled or (options and (options.LowDetail or (options.State and options.State.Motion == false)))) and 0 or 0.16
         TweenService:Create(button, TweenInfo.new(duration), {
-            BackgroundColor3 = enabled and Theme.Colors.Accent or Theme.Colors.PanelLight,
+            BackgroundColor3 = enabled and Theme.Colors.Accent or Color3.fromRGB(63, 86, 116),
         }):Play()
         TweenService:Create(knob, TweenInfo.new(duration), {
-            BackgroundColor3 = enabled and colors.Background or colors.Muted,
-            Position = enabled and UDim2.new(1, -19, 0.5, -8) or UDim2.fromOffset(3, 3),
+            BackgroundColor3 = enabled and colors.Background or Color3.fromRGB(184, 201, 220),
+            Position = enabled and UDim2.new(1, -18, 0, 3) or UDim2.fromOffset(3, 3),
         }):Play()
     end
     button.Activated:Connect(function()
@@ -87,7 +91,13 @@ end
 function Components.Toggle(parent, title, description, initial, callback, options)
     local card = Components.Card(parent, 68)
     local hint = caption(card, title, description, 96)
-    local _, set = Components.Switch(card, initial, callback, options)
+    local button, set = Components.Switch(card, initial, callback, options)
+    if parent.Name == "SectionPanel" then
+        local label = card:FindFirstChildOfClass("TextLabel")
+        label.Position = UDim2.fromOffset(0, 8)
+        hint.Position, hint.Size = UDim2.fromOffset(0, 28), UDim2.new(1, -48, 0, 34)
+        button.Position = UDim2.new(1, 0, 0.5, 0)
+    end
     return card, set, hint
 end
 
@@ -119,6 +129,20 @@ function Components.Slider(parent, title, description, min, max, initial, callba
     bar.BackgroundColor3 = Theme.Colors.Black
     bar.BackgroundTransparency = 0.35
     bar.Parent = card
+    if parent.Name == "SectionPanel" then
+        card.Size = UDim2.new(1, 0, 0, 60)
+        hint.Visible = false
+        card:FindFirstChildOfClass("TextLabel").Position = UDim2.fromOffset(0, 4)
+        valueBox.Size, valueBox.Position = UDim2.fromOffset(64, 26), UDim2.new(1, 0, 0, 1)
+        valueBox.TextColor3 = colors.Accent
+        if not editable then
+            valueBox.TextXAlignment = Enum.TextXAlignment.Right
+            valueBox.BackgroundTransparency = 1
+            valueBox:FindFirstChildOfClass("UIStroke"):Destroy()
+        end
+        bar.Size, bar.Position = UDim2.new(1, -10, 0, 6), UDim2.fromOffset(5, 41)
+        bar.BackgroundColor3 = colors.Stroke
+    end
     corner(bar, UDim.new(1, 0))
 
     local fill = Instance.new("Frame")
@@ -253,16 +277,17 @@ end
 
 function Components.Segments(parent, names, current, callback)
     local row = Instance.new("Frame")
-    row.BackgroundTransparency = 1
-    row.Size = UDim2.new(1, 0, 0, 38)
+    row.BackgroundColor3, row.BackgroundTransparency = colors.Chrome, 0
+    corner(row, UDim.new(0, 12))
+    row.Size = UDim2.new(1, 0, 0, 46)
     row.Parent = parent
     local buttons = {}
     for i, name in ipairs(names) do
         local button = Instance.new("TextButton")
         buttons[name] = button
-        button.Size = UDim2.new(1 / #names, -4, 1, 0)
-        button.Position = UDim2.fromScale((i - 1) / #names, 0)
-        button.BackgroundColor3 = name == current and colors.PanelLight or colors.Panel
+        button.Size = UDim2.new(1 / #names, -8, 1, -8)
+        button.Position = UDim2.new((i - 1) / #names, 4, 0, 4)
+        button.BackgroundColor3 = name == current and colors.Selected or colors.Chrome
         button.Font = Theme.FontBold
         button.TextSize = 13
         button.TextColor3 = name == current and colors.Accent or colors.Muted
@@ -271,11 +296,11 @@ function Components.Segments(parent, names, current, callback)
         corner(button)
         button.Activated:Connect(function()
             if buttons[current] then
-                buttons[current].BackgroundColor3 = colors.Panel
+                buttons[current].BackgroundColor3 = colors.Chrome
                 buttons[current].TextColor3 = colors.Muted
             end
             current = name
-            button.BackgroundColor3 = colors.PanelLight
+            button.BackgroundColor3 = colors.Selected
             button.TextColor3 = colors.Accent
             callback(name)
         end)
