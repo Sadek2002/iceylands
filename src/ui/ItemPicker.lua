@@ -3,7 +3,9 @@ local Components = Runtime.LoadModule("src/ui/Components.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local colors = Runtime.LoadModule("src/shared/Theme.lua").Colors
 local Picker = {}
-local tiers = { Titanic = "All Titanics", Huge = "All Huges", Gargantuan = "All Gargantuan" }
+local Constants = Runtime.LoadModule("src/shared/Constants.lua")
+local tiers, tierOrder = Constants.TierLabels, Constants.TierOrder
+local itemsStart = #tierOrder + 1
 
 function Picker.describe(app, item)
     local entry = app.Catalog and item.name and app.Catalog.entry(item.name, item.class)
@@ -25,7 +27,10 @@ function Picker.tile(row, title, icon, tier, size)
         tile.Parent = row
     else
         local symbol = tier and utf8.char(0x2655) or (title:match(utf8.charpattern) or "?"):upper()
-        tile = Layout.Text(row, symbol, tier and 19 or 14, tier and colors.Warning or colors.AccentSoft, true)
+        local stars = Constants.ExclusiveLevels[tier]
+        if stars then symbol = string.rep(utf8.char(0x2605), stars) end
+        local fontSize = stars and math.min(16, math.floor(size / stars)) or (tier and 19 or 14)
+        tile = Layout.Text(row, symbol, fontSize, tier and colors.Warning or colors.AccentSoft, true)
         tile.TextXAlignment = Enum.TextXAlignment.Center
     end
     tile.BackgroundColor3 = colors.PanelLight
@@ -60,9 +65,9 @@ function Picker.mount(list, app, choose, options)
     local pool, generation = {}, 0
     local tiersHeading = Layout.Section(list, "Pet tiers").Parent
     local itemsHeading = Layout.Section(list, "Items").Parent
-    itemsHeading.LayoutOrder = 5
+    itemsHeading.LayoutOrder = itemsStart
     local empty = Layout.Section(list, "No matching items.")
-    empty.Parent.LayoutOrder = 20
+    empty.Parent.LayoutOrder = itemsStart + 13
 
     local function option(slot, title, class, icon, draft)
         local entry = pool[slot]
@@ -91,10 +96,10 @@ function Picker.mount(list, app, choose, options)
             kind.TextXAlignment = Enum.TextXAlignment.Right
             entry.label, entry.kind = label, kind
         end
-        if entry.label.Text ~= title or entry.icon ~= icon then
+        if entry.label.Text ~= title or entry.icon ~= icon or entry.tier ~= draft.tier then
             if entry.tile then entry.tile:Destroy() end
             entry.tile = Picker.tile(entry.row, title, icon, draft.tier, 28)
-            entry.icon = icon
+            entry.icon, entry.tier = icon, draft.tier
         end
         local showId = draft.name ~= nil and draft.name ~= title
         entry.id.Text = showId and draft.name or ""
@@ -125,8 +130,8 @@ function Picker.mount(list, app, choose, options)
             if not current() then return end
             list.CanvasPosition = Vector2.zero
             local count = 0
-            for _, tier in ipairs({ "Titanic", "Huge", "Gargantuan" }) do
-                if tiers[tier]:lower():find(query, 1, true) then
+            for _, tier in ipairs(tierOrder) do
+                if tiers[tier]:lower():find(query, 1, true) or tier:lower():find(query, 1, true) then
                     count += 1
                     option(count, tiers[tier], "Pet", nil, { tier = tier, class = "Pet", finish = "Normal" })
                 end
@@ -136,7 +141,7 @@ function Picker.mount(list, app, choose, options)
             empty.Text = app.Catalog and app.Catalog.isLoading() and "Loading catalog..." or "No matching items."
             empty.Parent.Visible = count == 0 and #hits == 0
             for i, hit in ipairs(hits) do
-                option(i + 5, hit.name or hit.id, hit.class, hit.icon, {
+                option(i + itemsStart, hit.name or hit.id, hit.class, hit.icon, {
                     class = hit.class, name = hit.id, finish = hit.class == "Pet" and "Normal" or nil,
                 })
             end

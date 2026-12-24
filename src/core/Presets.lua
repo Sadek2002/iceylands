@@ -136,7 +136,7 @@ local FINISHES = {}
 for _, name in ipairs(Presets.Finishes) do
     FINISHES[name] = true
 end
-local TIERS = { Titanic = true, Huge = true, Gargantuan = true }
+local TIERS = Constants.TierLabels
 
 -- Validates optional variant fields; each returns value, ok.
 local function variantsOf(row)

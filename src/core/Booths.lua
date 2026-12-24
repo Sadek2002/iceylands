@@ -7,6 +7,7 @@
 -- Broadcast item shape (remote captures): { uid, data = {id, _am, tn}, class }.
 -- Both shapes are accepted by normalizeItem below.
 local Runtime = _G.IceylandsLoader
+local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 local Targets = Runtime.LoadModule("src/core/Targets.lua")
 local LiveCatalog = Runtime.LoadModule("src/core/LiveCatalog.lua")
 
@@ -35,7 +36,44 @@ end
 -- _data.pt 1 = Golden, 2 = Rainbow, nil/0 = Normal; _data.sh = Shiny.
 -- Observed combos: Golden Shiny (pt 1 + sh), Rainbow Shiny (pt 2 + sh), Shiny (sh only).
 Booths.Finishes = { "Normal", "Golden", "Rainbow", "Shiny", "Shiny Golden", "Shiny Rainbow" }
-Booths.Tiers = { "Titanic", "Huge", "Gargantuan" }
+Booths.Tiers = Constants.TierOrder
+
+-- Keep IDs and display names separate. A known non-exclusive ID must never
+-- inherit a level from another pet with the same name.
+local petIndex, retryAt
+local function indexPets()
+    local pets = game:GetService("ReplicatedStorage").Library.Directory.Pets
+    if typeof(pets) == "Instance" then pets = require(pets) end
+    if type(pets) ~= "table" then return nil end
+    local byId, byName, hasLevels = {}, {}, false
+    for id, pet in pairs(pets) do
+        if type(pet) == "table" then
+            local level = tonumber(pet.exclusiveLevel)
+            if level ~= 1 and level ~= 2 and level ~= 3 then level = false end
+            if level then hasLevels = true end
+            byId[id] = level
+            local name = pet.name or pet.DisplayName or pet.Name
+            if type(name) == "string" and name ~= "" then
+                if byName[name] ~= nil then byName[name] = false else byName[name] = level end
+            end
+        end
+    end
+    if hasLevels then return { byId = byId, byName = byName } end
+end
+
+local function exclusiveLevelOf(offer)
+    if not petIndex then
+        local now = os.clock()
+        if retryAt and now < retryAt then return nil end
+        retryAt = now + 3
+        local ok, index = pcall(indexPets)
+        if not ok or not index then return nil end
+        petIndex = index
+    end
+    local level = petIndex.byId[offer.id]
+    if level ~= nil then return level end
+    return petIndex.byName[offer.name or offer.id]
+end
 
 function Booths.finishOf(offer)
     local pt = tonumber(offer.pt) or 0
@@ -215,9 +253,10 @@ end
 -- Matching rules (references/catalog.md): UID rules match only their UID;
 -- name rules compare the directory id or display name exactly. Optional
 -- finish/variant filters require the offer's finish (pt/sh derived) to be
--- among the selected ones. Tier rules ("All Titanic Pets") match only actual
--- Pet class listings whose name carries the tier word, never items like
--- "Titanic Present" from other classes.
+-- among the selected ones. Name-based tier rules ("All Titanic Pets") match
+-- only actual Pet class listings whose name carries the tier word, never
+-- items like "Titanic Present" from other classes. Exclusive tiers instead
+-- require the pet's directory exclusiveLevel to match.
 function Booths.itemMatch(target, offer)
     if type(target) ~= "table" or type(offer) ~= "table" then
         return false
@@ -226,9 +265,16 @@ function Booths.itemMatch(target, offer)
         if offer.className ~= "Pet" then
             return false
         end
-        local name = offer.name or offer.id
-        if type(name) ~= "string" or not name:lower():find(string.lower(target.tier), 1, true) then
-            return false
+        local level = Constants.ExclusiveLevels[target.tier]
+        if level then
+            if exclusiveLevelOf(offer) ~= level then
+                return false
+            end
+        else
+            local name = offer.name or offer.id
+            if type(name) ~= "string" or not name:lower():find(string.lower(target.tier), 1, true) then
+                return false
+            end
         end
     end
     if target.uid then

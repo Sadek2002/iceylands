@@ -72,6 +72,11 @@ are per frame. They do not measure total CPU utilization or power consumption.
   turns **Any** off. New tier rules still start at Normal.
   **Multiple** groups finishes under one price. **Add another finish** starts a
   separate rule for the next unused finish with blank price and RAP.
+- Choose **All 85% Exclusives**, **All 90% Exclusives** or **All 95% Exclusives**
+  in either picker. One, two and three stars correspond to those percentages.
+  Each rule has its own price and finish selection. Only pets qualify. A known
+  pet ID takes priority over the display name. Unknown IDs can use a unique
+  directory name. Missing or ambiguous levels do not match.
 - Enter whole gems or shorthand like `20.3M`. RAP is an optional reference
   price you enter. **Review** shows rules with missing RAP or a cap above RAP.
 - Search up to 100 saved rules by name, class or UID. Select a column heading
