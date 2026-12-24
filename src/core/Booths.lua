@@ -64,7 +64,7 @@ function Booths.normalizeItem(item)
     return {
         uid = item._uid or item.uid,
         id = data.id,
-        amount = type(data._am) == "number" and data._am or 1,
+        amount = data._am == nil and 1 or data._am,
         tier = type(data.tn) == "number" and data.tn or 0,
         className = className,
         pt = data.pt,
@@ -151,7 +151,7 @@ function Booths.readyListings(limit)
                                     pt = item.pt,
                                     sh = item.sh,
                                     finish = item.finish,
-                                    name = LiveCatalog.name(item.id),
+                                    name = LiveCatalog.name(item.id, item.className),
                                     raw = listing,
                                 }
                             end
@@ -198,7 +198,7 @@ function Booths.itemMatch(target, offer)
             return false
         end
     elseif target.name then
-        if target.class and offer.className ~= target.class then
+        if target.class and (type(offer.className) ~= "string" or offer.className:lower() ~= target.class:lower()) then
             return false
         end
         -- Watchlist names usually hold the directory id (offer.id); offer.name is
@@ -207,7 +207,8 @@ function Booths.itemMatch(target, offer)
         local matched = false
         for _, key in ipairs({ "name", "id" }) do
             local value = offer[key]
-            if type(value) == "string" and value:lower() == term then
+            if type(value) == "string" and (value:lower() == term
+                or (target.partial and value:lower():find(term, 1, true))) then
                 matched = true
                 break
             end
@@ -247,7 +248,8 @@ function Booths.ruleMatch(state, offer)
         return nil
     end
     for _, rule in ipairs(state.Items or {}) do
-        if rule.enabled ~= false and Booths.itemMatch(rule, offer) then
+        if rule.enabled ~= false and not (state.AutoBuy and rule.partial)
+            and Booths.itemMatch(rule, offer) then
             return rule
         end
     end

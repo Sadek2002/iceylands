@@ -11,7 +11,7 @@
 --       require(RS.Library.Modules.LuaScanner).Create(-1),
 --       require(RS.Library.Util.BoothBuyFingerprint).Of(listing, qty))
 local Runtime = _G.IceylandsLoader
-local Constants = Runtime.LoadModule("src/shared/Constants.lua")
+local SpendSession = Runtime.LoadModule("src/core/SpendSession.lua")
 local Wallet = Runtime.LoadModule("src/core/Wallet.lua")
 local Booths = Runtime.LoadModule("src/core/Booths.lua")
 local Purchase = Runtime.LoadModule("src/core/Purchase.lua")
@@ -22,53 +22,47 @@ Scanner.__index = Scanner
 local ATTEMPT_COOLDOWN = 8 -- seconds between purchase attempts
 local TERMINAL_CLASSES = { "Pet", "Egg" } -- classes the trading terminal indexes
 
-local function fileStoreAvailable()
-    return typeof(isfile) == "function" and typeof(readfile) == "function"
-        and typeof(writefile) == "function" and typeof(isfolder) == "function"
-        and typeof(makefolder) == "function"
-end
-
--- Session spend survives teleports: the loader re-injects into the fresh
--- client via queue_on_teleport, and this restores the running total so the
--- session cap accounting carries across hops.
-local function loadSessionSpend()
-    if not fileStoreAvailable() or not isfile(Constants.SessionFile) then
-        return 0
-    end
-    local ok, value = pcall(function()
-        return tonumber(readfile(Constants.SessionFile))
-    end)
-    if ok and type(value) == "number" and value >= 0 then
-        return value
-    end
-    return 0
-end
-
 function Scanner.new(notifier)
+    local session = SpendSession.new()
     return setmetatable({
         notifier = notifier,
-        state = nil,
+        session = session,
+        sessionSpend = session.spent,
+        generation = 0,
         running = false,
-        sessionSpend = loadSessionSpend(), -- carried across server hops by design
-        attempts = {}, -- listingUID -> tries, cleared after a purchase or hop
-        found = {}, -- listingUID -> toasted in manual buy mode, cleared on hop
+        stopped = false,
+        attempts = {},
+        found = {},
         nextAttempt = 0,
         nextHop = 0,
-        pendingHop = 0, -- os.clock deadline of the delayed auto hop; 0 when idle
-        lastErrorLog = 0,
-        stackCache = {}, -- target name|class -> candidate stack keys
+        stackCache = {},
     }, Scanner)
 end
 
-function Scanner:persistSessionSpend()
-    if not fileStoreAvailable() then
-        return
-    end
-    pcall(function()
-        if not isfolder(Constants.Folder) then
-            makefolder(Constants.Folder)
-        end
-        writefile(Constants.SessionFile, tostring(math.floor(self.sessionSpend)))
+function Scanner:current(version)
+    return not self.stopped and not self.inTransit and self.generation == version
+end
+
+-- Include manual actions and yielded calls in the same critical section.
+local function exclusive(self, fn)
+    if self.stopped then return nil, "Stopped" end
+    if self.inTransit then return nil, "Changing servers" end
+    if self.busy then return nil, "Already in progress" end
+    self.busy = true
+    local ok, value, reason = pcall(fn, self, self.generation)
+    self.busy = false
+    if not ok then error(value, 0) end
+    return value, reason
+end
+
+function Scanner:resetSession()
+    return exclusive(self, function()
+        if self.state and self.state.AutoBuy then return false, "Switch to Manual first." end
+        local ok, err = self.session:reset()
+        if not ok then return false, err end
+        self.sessionSpend = 0
+        self:setState(self.state)
+        return true
     end)
 end
 
@@ -141,13 +135,17 @@ end
 -- the generic random Trading Plaza move; Item List always takes the random move.
 -- Returns moved, err.
 function Scanner:hop(state)
+    local version = self.generation
+    if self.stopped then return false, "Stopped" end
     if state.Mode ~= "Single" then
         return Purchase.hop()
     end
     local target = state.Single
     if target and target.name then
         for _, candidate in ipairs(self:stackCandidates(target)) do
+            if not self:current(version) then return false, "Cancelled" end
             local searched, result = Purchase.terminalSearch(candidate.className, candidate.stackKey, 1)
+            if not self:current(version) then return false, "Cancelled" end
             if not searched then
                 return false, result
             end
@@ -165,13 +163,14 @@ function Scanner:hop(state)
             -- Miss: try the next candidate stack key.
         end
     end
+    if not self:current(version) then return false, "Cancelled" end
     return Purchase.hop()
 end
 
 local function targetFor(state, offer)
     if state.Mode == "Single" then
         local target = state.Single
-        if not target then
+        if not target or (state.AutoBuy and target.partial) then
             return nil, nil
         end
         if not Booths.itemMatch(target, offer) then
@@ -186,141 +185,198 @@ local function targetFor(state, offer)
     return rule, rule.maxGems
 end
 
--- One scan pass. Purchases happen synchronously so each transaction is counted
--- exactly once and reservations never overlap.
-function Scanner:cycle()
-    local state = self.state
-    if not state then
-        return { scanned = 0, purchases = 0, sessionSpend = self.sessionSpend }
-    end
-    local wallet = Wallet.read()
-    local listings = Booths.readyListings()
-    local scanned, purchases, eligible = 0, 0, 0
-    local cap = state.SessionCap and state.SessionCap > 0 and state.SessionCap or nil
-    for _, offer in ipairs(listings) do
-        scanned += 1
-        local target, capPrice = targetFor(state, offer)
-        local cost = offer.diamondCost * math.max(1, offer.amount)
-        if target and capPrice and cost <= capPrice then
-            eligible += 1
-            local tries = self.attempts[offer.uid] or 0
-            if tries >= (state.MaxTriesPerListing or 6) then
-                -- attempt limit reached for this listing
-            elseif os.clock() < self.nextAttempt then
-                -- rate limit: leave the slot for the next cycle
-            elseif not state.AutoBuy then
-                -- Manual buy mode: toast each matching offer once per listing.
-                if not self.found[offer.uid] then
-                    self.found[offer.uid] = true
-                    if self.notifier then
-                        self.notifier:Push(("Found %s x%d for %d"):format(
-                            offer.name or offer.id or "item", offer.amount, cost))
-                    end
-                end
-            else
-                self.attempts[offer.uid] = tries + 1
-                if not Wallet.canSpend(wallet, cost, self.sessionSpend, state.Reserve, cap) then
-                    -- budget blocks this offer; keep scanning cheaper ones
-                else
-                    local ok, err = Purchase.purchase(offer)
-                    if not ok then
-                        self.nextAttempt = os.clock() + ATTEMPT_COOLDOWN
-                    end
-                    if ok then
-                        purchases += 1
-                        self.sessionSpend += cost
-                        self:persistSessionSpend()
-                        if self.notifier then
-                            local name = offer.name or offer.id or "item"
-                            self.notifier:Push(
-                                ("Bought %s x%d for %d"):format(name, offer.amount, cost),
-                                "success")
-                        end
-                    elseif self.notifier and os.clock() - self.lastErrorLog > 5 then
-                        self.lastErrorLog = os.clock()
-                        self.notifier:Push(err or "purchase rejected")
-                    end
-                end
-            end
-        end
-    end
-
-    -- Auto hop with nothing eligible and nothing bought: hops whenever the
-    -- current server holds no matching offer, regardless of how many booths
-    -- are claimed. Respects HopCooldown; the hop waits out HopDelay seconds
-    -- first so Auto hop can be switched off before the teleport fires. Any
-    -- eligible offer, purchase or disabling the toggle cancels the pending hop.
-    if state.HopEnabled and eligible == 0 and purchases == 0 and os.clock() >= self.nextHop then
-        local delay = tonumber(state.HopDelay) or 0
-        if self.pendingHop == 0 then
-            self.pendingHop = os.clock() + delay
-            if self.notifier and delay > 0 then
-                self.notifier:Push(
-                    ("Hopping in %ds - turn off Auto hop to cancel"):format(math.ceil(delay)))
-            end
-        elseif os.clock() >= self.pendingHop then
-            self.pendingHop = 0
-            self:persistSessionSpend()
-            local moved, err = self:hop(state)
-            self.nextHop = os.clock() + (state.HopCooldown or 10)
-            self.attempts = {}
-            self.found = {}
-            if not moved and self.notifier then
-                self.notifier:Push(err or "hop failed")
-            end
-        end
-    else
-        self.pendingHop = 0
-    end
-
-    return { scanned = scanned, purchases = purchases, sessionSpend = self.sessionSpend }
+local function notify(self, message, tone)
+    if self.notifier and not self.stopped then self.notifier:Push(message, tone) end
 end
 
--- Immediate hop for the manual buttons: skips the delay and the plaza gate.
--- Returns moved, err.
-function Scanner:hopNow()
+local function hopNow(self, version)
     local state = self.state
-    if not state then
-        return false, "scanner idle"
-    end
-    self.pendingHop = 0
-    self:persistSessionSpend()
+    if not state then return false, "Scanner idle" end
+    self.pendingHop, self.idleSince = nil, nil
+    if not self.session:checkpoint() then return false, self.session.warning end
+    if not self:current(version) then return false, "Cancelled" end
     local moved, err = self:hop(state)
     self.nextHop = os.clock() + (state.HopCooldown or 10)
-    self.attempts = {}
-    self.found = {}
+    if moved then self.attempts, self.found = {}, {} end
     return moved, err
 end
 
-function Scanner:start()
-    if self.running then
+function Scanner:hopNow()
+    return exclusive(self, hopNow)
+end
+
+local function checkIdle(self, version, result)
+    local state = self.state
+    local now = os.clock()
+    if not state.HopEnabled or result.eligible > 0 or result.purchases > 0
+        or result.blocked or result.invalid > 0 or now < self.nextHop then
+        self.idleSince, self.pendingHop = nil, nil
         return
     end
-    self.running = true
-    task.spawn(function()
-        while self.running do
-            local state = self.state
-            local ok, err = pcall(function()
-                self:cycle()
-            end)
-            if not ok and self.notifier then
-                self.notifier:Push(tostring(err))
+    self.idleSince = self.idleSince or now
+    if now - self.idleSince < (state.HopScanInterval or 0) then return end
+    if not self.pendingHop then
+        local delay = state.HopDelay or 0
+        self.pendingHop = now + delay
+        if delay > 0 then
+            notify(self, ("Hopping in %ds - turn off Auto hop to cancel"):format(math.ceil(delay)))
+        end
+    elseif now >= self.pendingHop then
+        local moved, err = hopNow(self, version)
+        if not moved and self:current(version) then notify(self, err or "Hop failed") end
+    end
+end
+
+local function charge(self, version, offer, cost, balance, result)
+    local session = self.session
+    if not session:reserve(cost) then
+        result.blocked = session.warning
+        return
+    end
+    if not self:current(version) then
+        session:settle(false, balance)
+        return
+    end
+    self.attempts[offer.uid] = (self.attempts[offer.uid] or 0) + 1
+    local ok, confirmed, reason = pcall(Purchase.purchase, offer)
+    if not ok or type(confirmed) ~= "boolean" then confirmed = nil end
+    -- A switch or stop cannot undo a charge already sent.
+    local saved = session:settle(confirmed, balance)
+    self.sessionSpend = session.spent
+    result.sessionSpend = session.spent
+    if confirmed then
+        result.purchases += 1
+        result.available = balance - cost
+        result.recheck = true
+    else
+        self.nextAttempt = os.clock() + ATTEMPT_COOLDOWN
+    end
+    if not saved then
+        result.blocked = session.warning
+    elseif self:current(version) then
+        if confirmed then
+            notify(self, ("Bought %s x%d for %d"):format(offer.name or offer.id or "item", offer.amount, cost), "success")
+        else
+            notify(self, reason or "Purchase declined")
+        end
+    end
+end
+
+local function process(self, version, offer, result)
+    local state = self.state
+    result.scanned += 1
+    local target, maximum = targetFor(state, offer)
+    if not target then return end
+    local cost = Wallet.cost(offer.diamondCost, offer.amount)
+    if not cost or not offer.uid then
+        result.invalid += 1
+        return
+    end
+    if cost > maximum then return end
+    if not state.AutoBuy then
+        result.eligible += 1
+        if not self.found[offer.uid] then
+            self.found[offer.uid] = true
+            notify(self, ("Found %s x%d for %d"):format(offer.name or offer.id or "item", offer.amount, cost))
+        end
+        return
+    end
+    if (self.attempts[offer.uid] or 0) >= (state.MaxTriesPerListing or 6) then
+        result.exhausted += 1
+        return
+    end
+    if result.available == nil or result.recheck then
+        local observed = self.session:balance(Wallet.read())
+        result.available = observed and math.min(observed, result.available or observed)
+        result.recheck = false
+        if result.available == nil then
+            result.blocked = "Balance unavailable. Spending paused."
+            return
+        end
+    end
+    local balance = result.available
+    if not self:current(version) then return end
+    if not Wallet.canSpend(balance, cost, self.session.spent, state.Reserve, state.SessionCap) then
+        result.budgetDenied += 1
+        return
+    end
+    result.eligible += 1
+    if os.clock() >= self.nextAttempt then charge(self, version, offer, cost, balance, result) end
+end
+
+local function run(self, version)
+    local state = self.state
+    local result = { scanned = 0, purchases = 0, sessionSpend = self.session.spent,
+        exhausted = 0, budgetDenied = 0, eligible = 0, invalid = 0 }
+    if not state then return result end
+    if state.Mode == "Single" then
+        if not state.Single or (state.Single.partial and state.AutoBuy) then return result end
+    else
+        local enabled = false
+        for _, rule in ipairs(state.Items or {}) do
+            if rule.enabled ~= false and not (state.AutoBuy and rule.partial) then
+                enabled = true
+                break
             end
-            task.wait(state and math.max(0.5, state.ScanInterval or 1.5) or 5)
+        end
+        if not enabled then return result end
+    end
+    if state.AutoBuy then result.blocked = self.session:blocked(state.SessionCap) end
+    if not result.blocked then
+        for _, offer in ipairs(Booths.readyListings()) do
+            if not self:current(version) then return result end
+            process(self, version, offer, result)
+            if result.blocked then break end
+        end
+    end
+    if self:current(version) then
+        if not result.blocked then self.lastWarning = nil end
+        if result.blocked and result.blocked ~= self.lastWarning then
+            self.lastWarning = result.blocked
+            notify(self, result.blocked)
+        end
+        checkIdle(self, version, result)
+    end
+    return result
+end
+
+function Scanner:cycle()
+    local result, reason = exclusive(self, run)
+    return result or { scanned = 0, purchases = 0, sessionSpend = self.session.spent, blocked = reason }
+end
+
+function Scanner:start()
+    if self.running then return end
+    local worker = {}
+    self.running, self.stopped, self.worker = true, false, worker
+    task.spawn(function()
+        while self.worker == worker do
+            local ok, err = pcall(self.cycle, self)
+            if not ok then notify(self, tostring(err)) end
+            if self.worker ~= worker then return end
+            task.wait(self.state and math.max(0.5, self.state.ScanInterval or 1.5) or 5)
         end
     end)
 end
 
+function Scanner:setInTransit(value)
+    if self.inTransit == value then return end
+    self.inTransit = value
+    self.generation += 1
+    self.pendingHop, self.idleSince = nil, nil
+end
+
 function Scanner:stop()
-    self.running = false
+    self.running, self.stopped, self.worker = false, true, nil
+    self.generation += 1
+    self.pendingHop, self.idleSince = nil, nil
 end
 
 function Scanner:setState(state)
+    self.generation += 1
     self.state = state
     self.found = {}
-    if not state or state.HopEnabled == false then
-        self.pendingHop = 0
-    end
+    self.pendingHop, self.idleSince, self.lastWarning = nil, nil, nil
 end
 
 return Scanner

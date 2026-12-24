@@ -10,6 +10,7 @@ local LoadingScreen = Runtime.LoadModule("src/ui/LoadingScreen.lua")
 local Window = Runtime.LoadModule("src/ui/Window.lua")
 local Notifications = Runtime.LoadModule("src/core/Notifications.lua")
 local Scanner = Runtime.LoadModule("src/core/Scanner.lua")
+local TravelState = Runtime.LoadModule("src/core/TravelState.lua")
 local Items = Runtime.LoadModule("src/tabs/Items.lua")
 local Sniping = Runtime.LoadModule("src/tabs/Sniping.lua")
 local PresetTab = Runtime.LoadModule("src/tabs/Presets.lua")
@@ -177,13 +178,18 @@ function Main.Start()
     }
     toasts:Configure(services)
 
+    task.defer(Runtime.LoadModule("src/core/LiveCatalog.lua").names)
     local scanner = Scanner.new(toasts)
-    scanner:setState(services.State)
     services.Scanner = scanner
+    local dirty, resumeWarning = TravelState.restore(services)
+    scanner:setState(services.State)
     local app = Window.new(root, services)
     services.Window = app
+    app:SetDirty(dirty)
+    local disconnect = TravelState.bind(services)
 
     local function destroy()
+        disconnect()
         scanner:stop()
         app:Destroy()
         if getgenv then
@@ -200,10 +206,10 @@ function Main.Start()
     LoadingScreen.play(root, config.Active, #services.State.Items)
     if not root.Parent then return end
     app:SetHotkey(services.State.ToggleKey)
+    if resumeWarning then toasts:Push(resumeWarning) end
+    if config.Warning then toasts:Push(config.Warning) end
+    if scanner.session.warning then toasts:Push(scanner.session.warning) end
     scanner:start()
-    if config.Warning then
-        toasts:Push(config.Warning)
-    end
 
     if getgenv then
         getgenv().IceylandsDestroy = destroy

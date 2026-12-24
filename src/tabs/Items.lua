@@ -33,6 +33,7 @@ local function editor(page, services)
     local function close(changed)
         services.ItemDraft, services.ItemIndex = nil, nil
         if changed then
+            if services.Scanner then services.Scanner:setState(services.State) end
             services.CatalogOpen = false
             if not index then
                 services.ItemQuery = ""
@@ -93,7 +94,7 @@ local function editor(page, services)
 
     local function refreshSelected()
         local id = draft.name
-        local icon = id and LiveCatalog.icon(id) or nil
+        local icon = id and LiveCatalog.icon(id, draft.class) or nil
         preview.Image = icon or ""
         preview.Visible = icon ~= nil
         if not id then
@@ -102,7 +103,7 @@ local function editor(page, services)
                 or "Search above and click a result to pick an item."
             return
         end
-        local entry = LiveCatalog.names() and LiveCatalog.names()[id]
+        local entry = LiveCatalog.entry(id, draft.class)
         displayName.Text = entry and entry.name or id
         local parts = {}
         if entry and entry.name and entry.name ~= id then
@@ -248,7 +249,7 @@ local function entry(list, item, price, catalog, index, open)
     local initial = item.uid and "#" or (item.name or item.class or ""):match("^%a")
     local tint = item.class == "Egg" and colors.Warning or item.class == "Pet" and colors.AccentSoft or colors.Success
     -- Show the live icon when the game's directory has one; fall back to a letter tile.
-    local icon = not catalog and item.name and LiveCatalog.icon(item.name) or nil
+    local icon = not catalog and item.name and LiveCatalog.icon(item.name, item.class) or nil
     local tile
     if icon then
         tile = Instance.new("ImageLabel")
@@ -276,11 +277,12 @@ local function entry(list, item, price, catalog, index, open)
     if finishes then
         meta ..= "  •  " .. finishes
     end
+    if item.partial then meta ..= "  /  Partial (manual only)" end
     if item.enabled == false then
         meta ..= "  •  Paused"
     end
     -- Prefer the live display name; watchlist names may hold directory ids.
-    local display = not catalog and item.name and LiveCatalog.name(item.name) or nil
+    local display = not catalog and item.name and LiveCatalog.name(item.name, item.class) or nil
     local title = display or item.name or (item.tier and ("All " .. item.tier .. " Pets") or item.uid or "Item")
     local name = cell(row, title, 60, 10, -348, colors.Text, 14, true)
     local detail = cell(row, meta, 60, 30, -348, colors.Muted, 12)

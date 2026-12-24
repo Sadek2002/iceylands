@@ -15,8 +15,13 @@ local json = {
 }
 
 local mockGame = {
-    GetService = function(_, service) assert(service == "HttpService") return json end,
+    GetService = function(_, service)
+        if service == "Players" then return { LocalPlayer = { UserId = 1 } } end
+        assert(service == "HttpService")
+        return json
+    end,
 }
+local disk = {}
 local modules = {
     ["src/shared/Constants.lua"] = constants,
     ["src/shared/Catalog.lua"] = catalog,
@@ -30,6 +35,11 @@ local function loadModule(path)
             return modules[key] or loadModule(key)
         end } },
         game = mockGame,
+        isfile = function(path) return disk[path] ~= nil end,
+        readfile = function(path) return disk[path] end,
+        isfolder = function() return true end,
+        makefolder = function() error("unexpected") end,
+        writefile = function(path, text) disk[path] = text end,
         Enum = roblox.Enum,
         typeof = roblox.typeof,
         task = task,
@@ -203,7 +213,7 @@ do
     end
     Purchase.purchase = function(offer)
         purchases[#purchases + 1] = offer.uid
-        return { ok = true }
+        return true
     end
     Purchase.hop = function() hops = hops + 1 return true end
     Purchase.terminalSearch = function() return nil end
@@ -266,7 +276,7 @@ do
     local target, err = Presets.Target({ name = "Titanic Dragon", class = "Pet", tier = "Titanic", finish = "Golden", variants = { "Golden", "Rainbow" }, maxGems = "20M" })
     assert(target and not err, "preset target: tier+finish+variants accepted")
     assert(target.tier == "Titanic" and target.finish == "Golden", "preset target: tier and finish stored")
-    assert(target.variants[1] == "Golden" and target.variants[2] == "Rainbow", "preset target: variants stored in order")
+    assert(not target.variants, "preset target: legacy intersection reduced to its single finish")
 
     target, err = Presets.Target({ tier = "Huge", maxGems = "5M" })
     assert(target and not err, "preset target: tier-only rule accepted")
@@ -310,7 +320,7 @@ do
     -- Defaults stay valid and carry the new AutoBuy switch.
     local defaults, defaultsErr = Presets.Validate(Presets.Defaults())
     assert(defaults and not defaultsErr, "preset: defaults still validate")
-    assert(defaults.AutoBuy == true, "preset: defaults auto-buy on")
+    assert(not defaults.AutoBuy and not defaults.HopEnabled and #defaults.Items == 0)
 
     -- State validation accepts AutoBuy and the retired HopRoute field.
     local state = Presets.Validate({
