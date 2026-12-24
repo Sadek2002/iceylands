@@ -24,6 +24,7 @@ Scanner.__index = Scanner
 
 local BOOTH_TIMEOUT = 10
 local ATTEMPT_COOLDOWN = 8 -- seconds between purchase attempts
+local BUSY_RETRY = 2 -- seconds to wait when the server says a transaction is in progress
 local TERMINAL_CLASSES = { "Pet", "Egg" } -- classes the trading terminal indexes
 
 function Scanner.new(notifier)
@@ -36,6 +37,8 @@ function Scanner.new(notifier)
         running = false,
         stopped = false,
         attempts = {},
+        outcomes = {},
+        seen = {},
         nextAttempt = 0,
         stackCache = {},
     }, Scanner)
@@ -156,7 +159,7 @@ local function matchingCost(state, offer)
     local target = Booths.ruleMatch(state, offer)
     if not target then return nil end
     local cost = Wallet.cost(offer.diamondCost, offer.amount)
-    if not cost or not offer.uid then return nil, true end
+    if not cost or not offer.uid or offer.uid == "" then return nil, true end
     -- The cap is per item. Reserve and settle the full stack cost.
     if offer.diamondCost <= target.maxGems then return cost end
     return nil
@@ -217,11 +220,17 @@ local function capture(self, version)
         or previous.unreadable ~= coverage.unreadable) then
         self.onCoverage(coverage)
     end
-    local matches, invalid = {}, 0
+    local matches, invalid, seen = {}, 0, self.seen
+    table.clear(seen)
     for _, offer in ipairs(offers) do
         local cost, malformed = matchingCost(self.state, offer)
         if cost then
-            table.insert(matches, { offer = offer, cost = cost })
+            -- Rows can overlap during a refresh. Match each seller/listing pair once.
+            local key = offer.sellerUserId and (tostring(offer.sellerUserId) .. "/" .. offer.uid) or offer.uid
+            if not seen[key] then
+                seen[key] = true
+                table.insert(matches, { offer = offer, cost = cost, key = key })
+            end
         elseif malformed then
             invalid += 1
         end
@@ -330,7 +339,7 @@ local function hopNow(self, version, automatic)
     if not automatic or self.idleSince then self.lastHop = os.clock() end
     clearWait(self)
     if moved then
-        self.attempts = {}
+        -- A requested transfer can still fail. Keep the current server ledger until teardown.
         showMatches(self, nil)
     end
     return moved, err
@@ -380,7 +389,8 @@ local function offerSummary(offer, total)
         Prices.describe(offer.diamondCost, offer.amount, total))
 end
 
-local function charge(self, version, offer, cost, balance, result)
+local function charge(self, version, match, balance, result)
+    local offer, cost, key = match.offer, match.cost, match.key
     local session = self.session
     if not session:reserve(cost) then
         result.blocked = session.warning
@@ -390,23 +400,32 @@ local function charge(self, version, offer, cost, balance, result)
         session:settle(false, balance)
         return
     end
-    self.attempts[offer.uid] = (self.attempts[offer.uid] or 0) + 1
     local ok, confirmed, reason = pcall(Purchase.purchase, offer)
     if not ok or type(confirmed) ~= "boolean" then confirmed = nil end
+    -- Only the first busy reply gets a short grace period. Persistent
+    -- contention must still respect the configured attempt limit.
+    local retry = confirmed == false and not self.outcomes[key] and type(reason) == "string"
+        and reason:find("Transaction already in progress", 1, true) ~= nil
+    if retry then
+        self.outcomes[key] = "busy"
+    else
+        self.attempts[key] = (self.attempts[key] or 0) + 1
+    end
     -- A switch or stop cannot undo a charge already sent.
     local saved = session:settle(confirmed, balance)
     self.sessionSpend = session.spent
     result.sessionSpend = session.spent
     if confirmed then
+        self.outcomes[key] = "bought"
         result.purchases += 1
         result.available = balance - cost
         result.recheck = true
     else
-        self.nextAttempt = os.clock() + ATTEMPT_COOLDOWN
+        self.nextAttempt = os.clock() + (retry and BUSY_RETRY or ATTEMPT_COOLDOWN)
     end
     if not saved then
         result.blocked = session.warning
-    elseif self:current(version) then
+    elseif not retry and self:current(version) then
         if confirmed then
             notify(self, "Bought " .. offerSummary(offer, cost), "success", "Purchases", offer)
         else
@@ -422,7 +441,9 @@ local function process(self, version, match, result)
         result.eligible += 1
         return
     end
-    if (self.attempts[offer.uid] or 0) >= (state.MaxTriesPerListing or 6) then
+    -- A confirmed full-stack purchase is final, even with a stale wallet or booth.
+    if self.outcomes[match.key] == "bought" then return end
+    if (self.attempts[match.key] or 0) >= (state.MaxTriesPerListing or 6) then
         result.exhausted += 1
         return
     end
@@ -448,7 +469,7 @@ local function process(self, version, match, result)
         return
     end
     result.eligible += 1
-    if os.clock() >= self.nextAttempt then charge(self, version, offer, cost, balance, result) end
+    if os.clock() >= self.nextAttempt then charge(self, version, match, balance, result) end
 end
 
 local function run(self, version)

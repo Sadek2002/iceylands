@@ -170,7 +170,20 @@ do
     listings[button:GetDebugId()] = { ReadyTimestamp = 101, DiamondCost = 25, Item = { data = { id = "Cat" }, class = "Pet" } }
     local waiting, pending = scan()
     assert(#waiting == 0 and not pending.complete and pending.reason == "Not ready yet")
+    row.Name = "listing-1"
+    listings[button:GetDebugId()].Item._uid = "item-1"
     listings[button:GetDebugId()].ReadyTimestamp = 100
+    local listed = scan()[1]
+    assert(listed.uid == row.Name and Booths.itemMatch({ uid = "item-1" }, listed))
+    assert(not Booths.itemMatch({ uid = row.Name }, listed), "a listing ID must not impersonate a saved item UID")
+    local changed, stale = Booths.scan(folder, 100, function(buy)
+        row.Name = "replaced"
+        return listings[buy:GetDebugId()]
+    end)
+    assert(#changed == 0 and not stale.complete and stale.reason == "Row changed")
+    row.Name = ""
+    assert(#scan() == 0, "an unnamed row cannot identify a listing")
+    row.Name = "listing-1"
     local other = child("Model", folder)
     other:SetAttribute("Owner", 84)
     local readable, mixed = scan()

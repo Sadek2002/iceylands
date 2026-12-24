@@ -67,6 +67,57 @@ instance:Stop()
 table.remove(threads, 1)()
 assert(not next(instance.Status))
 print("Webhook opt-in, independent routes, redaction, storage, throttling and cleanup passed")
+-- Delivery identity comes from the seller and listing, not the visible message.
+do
+    local deliveries, rendered = {}, 0
+    local finds = hooks.new(nil, function(req)
+        assert(req.Method == "POST")
+        table.insert(deliveries, http:JSONDecode(req.Body).content)
+        return { StatusCode = 200, Body = [[{"id":"1234"}]] }
+    end)
+    local function row(seller, uid, price)
+        return { offer = { sellerUserId = seller, uid = uid, amount = 8, diamondCost = price or 10 } }
+    end
+    local function describe(match)
+        rendered += 1
+        return ("Egg x%d / %d each"):format(match.offer.amount, match.offer.diamondCost)
+    end
+    local a, b = row(777, "first"), row(777, "second")
+    assert(not finds:EmitFinds({a}, describe) and rendered == 0)
+    assert(finds:Save(routes))
+    assert(finds:EmitFinds({a, a}, describe) and rendered == 1)
+    assert(finds:EmitFinds({a, b}, describe) and rendered == 2)
+    assert(finds:EmitFinds({row(778, "first")}, describe), "different seller, identical message")
+    table.remove(threads, 1)()
+    assert(#deliveries == 3 and deliveries[1] == deliveries[2] and deliveries[2] == deliveries[3])
+    assert(not deliveries[1]:find("777") and not deliveries[1]:find("first"))
+    a.offer.amount = 7
+    assert(not finds:EmitFinds({b, a}, describe) and rendered == 3 and #threads == 0)
+    a.offer.diamondCost = 9
+    assert(finds:EmitFinds({a, b}, describe) and rendered == 4)
+    table.remove(threads, 1)()
+    assert(deliveries[4]:find("Egg x7 / 9 each") and not deliveries[4]:find("10 each"))
+    assert(finds:Save({ ["Item found"] = routes["Item found"] }))
+    assert(not finds:EmitFinds({a}, describe), "unrelated route edits preserve history")
+    assert(finds:Save({ ["Item found"] = prefix .. "new" }))
+    assert(finds:EmitFinds({a}, describe))
+    table.remove(threads, 1)()
+    local batch = {}
+    for i = 1, 8 do table.insert(batch, row(777, "batch" .. i)) end
+    assert(finds:EmitFinds(batch, describe))
+    table.remove(threads, 1)()
+    assert(deliveries[6]:find("+3 more listings", 1, true))
+    assert(not finds:EmitFinds({batch[8]}, describe), "remember listings included in the extra count")
+    for i = 1, 24 do assert(finds:EmitFinds({row(777, "full" .. i)}, describe)) end
+    assert(not finds:EmitFinds({b}, describe))
+    table.remove(threads, 1)()
+    assert(finds:EmitFinds({b}, describe), "a full queue must not record a listing as sent")
+    table.remove(threads, 1)()
+    finds:Stop()
+    assert(not finds.FindHistory)
+end
+print("Stack alerts, identical offers, refreshed listings, route changes and queue limits passed")
+
 -- Tests post to the same configured route and resolve the same public artwork as live events.
 local lookups, posts = 0, {}
 local imageUrl = "https://tr.rbxcdn.com/180DAY-test/420/420/Image/Png/noFilter"

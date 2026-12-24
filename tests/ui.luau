@@ -1301,6 +1301,9 @@ do
         assert(not stall:FindFirstChild("IceylandsMatch"))
         update({ matches[1] })
         local single = assert(holder:FindFirstChild("FoundOffers"))
+        if index == 1 then
+            assert(#sent == 1 and #active.Webhooks.Queue == 0, "repeated offers must not requeue Discord alerts")
+        end
         find("TextLabel", "Glitter Egg", single)
         assert(single:FindFirstChild("CatalogImage", true).Image == "rbxassetid://75")
         assert(not single:FindFirstChildWhichIsA("GuiButton", true))

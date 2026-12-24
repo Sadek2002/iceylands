@@ -90,9 +90,14 @@ function Purchase.joinInstance(placeId, jobId, boothId, stackKey, className)
 end
 
 -- Transport completion is not proof of a charge. An unknown outcome freezes spending.
-function Purchase.outcome(ok, result)
+-- On a decline the server returns (false, reasonString); pass it through so the
+-- toast shows the real cause instead of a generic message.
+function Purchase.outcome(ok, result, reason)
     if ok and result == true then return true end
-    if ok and result == false then return false, "Purchase declined" end
+    if ok and result == false then
+        if type(reason) == "string" and reason:find("%S") then return false, reason end
+        return false, "Purchase declined"
+    end
     return nil, "Purchase outcome unknown"
 end
 
@@ -106,7 +111,7 @@ function Purchase.purchase(offer, quantity)
     if qty < 1 then
         return false, "invalid quantity"
     end
-    local ok, result = pcall(function()
+    local ok, result, reason = pcall(function()
         local RS = replicated()
         local token = require(RS.Library.Modules.LuaScanner).Create(-1)
         local fingerprint = require(RS.Library.Util.BoothBuyFingerprint).Of(offer.raw, qty)
@@ -116,7 +121,7 @@ function Purchase.purchase(offer, quantity)
             token,
             fingerprint)
     end)
-    return Purchase.outcome(ok, result)
+    return Purchase.outcome(ok, result, reason)
 end
 
 return Purchase

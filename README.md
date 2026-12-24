@@ -184,14 +184,16 @@ shows up to eight offers, while the scanner checks the whole list.
 **Max per item** applies to each unit, including existing saved rules. Four
 eggs at 156M each qualify under a 160M maximum. Auto buy checks the full
 624M against the balance, reserve and session limit before requesting that
-stack. If it cannot afford the entire stack, it skips the purchase. Live
-offers and alerts show the price per item and the stack total.
+stack. If it cannot afford the entire stack, it skips the purchase. A confirmed
+stack is counted once even when a refresh briefly shows the old listing.
+The first busy reply for a listing gets a two-second wait without consuming an
+attempt. Further busy replies follow the regular attempt limit and cooldown.
 
 In both **Manual** and **Auto buy**, an ice-blue outline marks each booth
 with a matching offer. It clears on the first scan without a match there.
 The bottom-right alert groups matching offers by ascending unit price. Scroll
-to see more than three. The alert follows **Alert duration** and can be
-dismissed without hiding the outlines. A find means the listing matched
+to see more than three. The alert closes automatically after **Alert duration**
+without hiding the outlines. A find means the listing matched
 your rules. A separate **Bought** notice confirms a purchase.
 
 When a match pauses Auto hop, the minimized view keeps a summary under the
@@ -284,8 +286,15 @@ means Discord returned a message ID. The status shows rejected URLs and
 connection errors. Delivery requires a client with HTTP request support.
 The Studio model stays offline.
 
-Item found sends up to five new listings per batch with prices. Purchases
-sends confirmed purchases. Both include catalog thumbnails when available.
+**Item found** groups new listings in one message, with details for up to five
+and a count of the rest. The current run remembers up to 4,096 seller/listing
+pairs and their last queued unit prices. A refresh or a smaller stack at the
+same price does not repeat the alert. A price change or a new listing can.
+Changing the destination or restarting the script clears that history.
+
+**Purchases** sends one receipt per confirmed purchase. One stack of eight
+gets one receipt. Eight separate purchases can each get a receipt even at the
+same price. Both routes include catalog thumbnails when available.
 Only public asset IDs go to Roblox's thumbnail service. If the lookup fails,
 the listing text still goes to Discord. Warnings cover hop notices, budget
 issues and failures. No player, server or account identifiers are included.

@@ -59,6 +59,7 @@ Purchase.purchase = function()
     charges += 1
     if suspend then coroutine.yield() end
     if outcome == "throw" then error("Interrupted") end
+    if outcome == "busy" then return false, "Transaction already in progress!" end
     return outcome
 end
 local Plaza = load("src/core/Plaza.lua")
@@ -98,6 +99,11 @@ assert(Purchase.outcome(true, true) == true)
 assert(Purchase.outcome(true, false) == false)
 assert(Purchase.outcome(true, nil) == nil and Purchase.outcome(true, {}) == nil)
 assert(Purchase.outcome(false, "timeout") == nil)
+assert(select(2, Purchase.outcome(true, false)) == "Purchase declined")
+assert(select(2, Purchase.outcome(true, false, "Unable to purchase. That listing has expired!"))
+    == "Unable to purchase. That listing has expired!", "server decline reasons pass through")
+assert(select(2, Purchase.outcome(true, false, 42)) == "Purchase declined")
+assert(select(2, Purchase.outcome(true, false, "   ")) == "Purchase declined")
 
 local scanner = fresh()
 rows[2] = offer("b", 40)
@@ -139,7 +145,64 @@ assert(scanner:cycle().purchases == 0 and charges == 1)
 clock += 9
 scanner:cycle()
 assert(scanner:cycle().exhausted == 1 and charges == 2)
-print("Whole amounts, projected reserve, retries and denial accounting passed")
+-- A busy transaction (the buyer's own manual purchase) must not consume a
+-- listing attempt; the scanner waits briefly and retries the same offer.
+scanner = fresh()
+outcome = "busy"
+local busyResult = scanner:cycle()
+assert(busyResult.purchases == 0 and busyResult.blocked == nil and charges == 1)
+assert(not scanner.attempts.a and scanner.sessionSpend == 0, "busy leaves the attempt count alone")
+clock += 3
+outcome = true
+assert(scanner:cycle().purchases == 1 and charges == 2 and scanner.attempts.a == 1)
+-- A transient busy response can be free once, never an unlimited retry loop.
+scanner = fresh()
+outcome = "busy"
+assert(scanner:cycle().purchases == 0)
+clock += 1
+scanner:cycle()
+assert(charges == 1, "the two-second wait must be respected")
+for _ = 1, 10 do
+    clock += 9
+    scanner:cycle()
+end
+assert(charges == 1 + scanner.state.MaxTriesPerListing and scanner:cycle().exhausted == 1)
+assert(scanner.session.pending == 0 and scanner.sessionSpend == 0)
+scanner = fresh()
+outcome = "busy"
+local interrupted = pending(scanner)
+failWrite = true
+local resumed, blocked = coroutine.resume(interrupted)
+assert(resumed and blocked.blocked == scanner.session.warning and blocked.blocked)
+assert(scanner:cycle().blocked and charges == 1 and Scanner.new().session.warning)
+
+-- A confirmed full stack can remain visible during a booth refresh.
+for _, stacked in ipairs({true, false}) do
+    scanner = fresh()
+    rows = {}
+    local receipts = 0
+    scanner.notifier = { Push = function(_, _, _, event)
+        if event == "Purchases" then receipts += 1 end
+    end }
+    for i = 1, (stacked and 1 or 8) do
+        local row = offer(tostring(i), 5)
+        row.sellerUserId, row.amount = 123, stacked and 8 or 1
+        table.insert(rows, row)
+    end
+    local expected = #rows
+    table.insert(rows, table.clone(rows[1]))
+    local initial = scanner:cycle()
+    assert(initial.purchases == expected and initial.sessionSpend == 40)
+    clock += 12
+    scanner:setState(scanner.state)
+    assert(scanner:cycle().purchases == 0 and receipts == expected and charges == expected)
+end
+scanner = fresh()
+rows[1].sellerUserId = 123
+rows[2] = offer("a", 10)
+rows[2].sellerUserId = 456
+assert(scanner:cycle().purchases == 2 and scanner.sessionSpend == 50, "seller-local listing keys are independent")
+print("Whole amounts, projected reserve, retries, busy transactions and denial accounting passed")
 
 scanner = fresh()
 scanner.state.SessionCap = 50
