@@ -704,6 +704,14 @@ assert(app.State.HopEnabled)
 do
     local stop = find("TextButton", "Stop auto hop")
     assert(not stop.Visible and stop.Parent == gui)
+    local icon = assert(gui:FindFirstChild("MinimizedIcon"))
+    local ring = assert(stop:FindFirstChildOfClass("UIStroke"))
+    assert(stop.BackgroundColor3 == icon.BackgroundColor3 and stop.BackgroundTransparency > 0)
+    assert(stop.BackgroundTransparency < icon.BackgroundTransparency, "Keep the label legible on bright scenes")
+    assert(stop:FindFirstChildOfClass("UICorner").CornerRadius.Scale == 0.5)
+    assert(ring.ApplyStrokeMode == roblox.Enum.ApplyStrokeMode.Border)
+    assert(ring.Color == icon:FindFirstChildOfClass("UIStroke").Color)
+    assert(stop.Size.X.Offset == 150 and stop.Size.Y.Offset == 44)
     local before = app.Scanner.generation
     local autoBuy, spent, reserve = app.State.AutoBuy, app.Scanner.sessionSpend, app.State.Reserve
     app.Scanner.pendingHop, app.Scanner.idleSince = 123, 116

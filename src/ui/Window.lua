@@ -51,18 +51,16 @@ function Window.new(root, services)
         self:RulesChanged()
         if self.OnHopStopped then self.OnHopStopped() end
         services.Toasts:Push("Auto hop stopped.")
-    end)
+    end, "floating")
     stop.Name = "StopAutoHop"
     stop.Visible = false
     stop.AnchorPoint = Vector2.new(0.5, 0)
     stop.Size = UDim2.fromOffset(150, 44)
-    stop.BackgroundColor3 = colors.Danger
-    stop.TextColor3 = colors.Black
     stop.ZIndex = 5
-    Instance.new("UIPadding", stop).PaddingLeft = UDim.new(0, 12)
+    Instance.new("UIPadding", stop).PaddingLeft = UDim.new(0, 18)
     local square = Layout.Row(stop, 10)
     square.Size = UDim2.fromOffset(10, 10)
-    square.BackgroundColor3 = colors.Black
+    square.BackgroundColor3 = colors.Accent
     square.BackgroundTransparency = 0
     square.BorderSizePixel = 0
     square.Position = UDim2.new(0, 4, 0.5, -5)
