@@ -3,6 +3,7 @@ local Components = Runtime.LoadModule("src/ui/Components.lua")
 local PetFinish = Runtime.LoadModule("src/ui/PetFinish.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local Presets = Runtime.LoadModule("src/core/Presets.lua")
+local Rap = Runtime.LoadModule("src/core/Rap.lua")
 local colors = Runtime.LoadModule("src/shared/Theme.lua").Colors
 local Picker = Runtime.LoadModule("src/ui/ItemPicker.lua")
 local Editor = {}
@@ -100,6 +101,12 @@ function Editor.Mount(parent, app)
     end
     local cap = field("maxGems", "Max per item", "Gems")
     local rap = field("rap", "RAP", "Optional")
+    -- Seed with the game's live RAP so the field is filled for new variants.
+    local function seedRap()
+        local live = Rap.For(draft)
+        if live then rap.Text = Layout.Amount(live) end
+    end
+    seedRap()
     local alert = Layout.Row(list, 36)
     Layout.Round(alert, 6)
     alert.BackgroundTransparency = 0.92
@@ -128,6 +135,7 @@ function Editor.Mount(parent, app)
         draft.rap = nil
         rap.Text = ""
         refreshFinish()
+        seedRap()
         compare()
     end
     cap:GetPropertyChangedSignal("Text"):Connect(compare)

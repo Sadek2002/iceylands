@@ -4,6 +4,7 @@ local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local Theme = Runtime.LoadModule("src/shared/Theme.lua")
 local Editor = Runtime.LoadModule("src/ui/ItemEditor.lua")
 local Picker = Runtime.LoadModule("src/ui/ItemPicker.lua")
+local Rap = Runtime.LoadModule("src/core/Rap.lua")
 local TweenService = game:GetService("TweenService")
 local GuiService = game:GetService("GuiService")
 local colors = Theme.Colors
@@ -148,6 +149,7 @@ function Watchlist.Mount(page, app)
     end)
     filters.Position = compact and UDim2.fromOffset(0, 98) or UDim2.new(1, -290, 0, 52)
     filters.Size = compact and UDim2.new(1, 0, 0, 38) or UDim2.fromOffset(290, 38)
+    local liveRap = {}
     for i, item in ipairs(items) do
         local row = Layout.Row(list, 64)
         local selected = i == app.ItemIndex
@@ -166,16 +168,17 @@ function Watchlist.Mount(page, app)
         local details = cell(row, meta, 52, priceX - 60, colors.Muted)
         details.Position = UDim2.fromOffset(52, 32)
         details.Size = label.Size
-        local warn = not item.rap or item.maxGems > item.rap
+        local currentRap = item.rap or Rap.For(item)
+        local warn = not currentRap or item.maxGems > currentRap
         local price = cell(row, Layout.Amount(item.maxGems), priceX, compact and 88 or 104, colors.AccentSoft, true)
-        local rap = cell(row, Layout.Amount(item.rap), compact and priceX or -157, 90, warn and colors.Warning or colors.Muted)
+        local rap = cell(row, Layout.Amount(currentRap), compact and priceX or -157, 90, warn and colors.Warning or colors.Muted)
         if compact then
             price.Position = UDim2.new(1, priceX, 0, 9)
             price.Size = UDim2.fromOffset(88, 23)
             rap.Position = UDim2.new(1, priceX, 0, 32)
             rap.Size = price.Size
             rap.TextSize = 11
-            if item.rap then rap.Text = "RAP " .. rap.Text end
+            if currentRap then rap.Text = "RAP " .. rap.Text end
         end
         local edit = Layout.Action(row, "", 1, 80, function() Editor.Open(app, i) end)
         edit.Name = "EditItem"
@@ -190,8 +193,28 @@ function Watchlist.Mount(page, app)
         end, app)
         table.insert(rows, { index = i, row = row, item = item, name = label, warn = warn, tile = tile, icon = icon, meta = meta,
             text = (titleText .. " " .. meta .. " " .. (item.name or "") .. " " .. (item.uid or "")):lower() })
+        if not item.rap then
+            table.insert(liveRap, { item = item, label = rap, record = rows[#rows] })
+        end
     end
     sortRows()
+    if #liveRap > 0 and not Rap.Ready() then
+        -- The game's RAP cache answers asynchronously; refresh labels when it does.
+        task.delay(3, function()
+            if not list.Parent then return end
+            local changed = false
+            for _, entry in ipairs(liveRap) do
+                local rap = Rap.For(entry.item)
+                if rap then
+                    entry.label.Text = Layout.Amount(rap)
+                    entry.record.warn = entry.item.maxGems > rap
+                    entry.label.TextColor3 = entry.record.warn and colors.Warning or colors.Muted
+                    changed = true
+                end
+            end
+            if changed then filter(false) end
+        end)
+    end
     if app.Catalog then
         app.Catalog.observe(list, function()
             if not list.Parent then return end
