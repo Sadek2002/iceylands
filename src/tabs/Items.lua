@@ -9,6 +9,7 @@ local GuiService = game:GetService("GuiService")
 local colors = Theme.Colors
 local Badges = Runtime.LoadModule("src/ui/Badges.lua")
 local TierPrices = Runtime.LoadModule("src/ui/TierPrices.lua")
+local Rap = Runtime.LoadModule("src/core/Rap.lua")
 local Watchlist = {}
 
 local function cell(parent, text, x, width, tint, bold)
@@ -125,7 +126,7 @@ function Watchlist.Mount(page, app)
     message.TextXAlignment = Enum.TextXAlignment.Center
     message.Position = UDim2.fromOffset(0, 36)
     message.Size = UDim2.new(1, 0, 0, 26)
-    local function filter(animate)
+    local function filter(animate, keepScroll)
         local visible = 0
         local term = search.Text:lower()
         app.ItemQuery = search.Text
@@ -146,7 +147,7 @@ function Watchlist.Mount(page, app)
         count.Text = tostring(visible)
         empty.Visible = visible == 0
         message.Text = #items == 0 and "Your watchlist is empty." or "No matching items."
-        list.CanvasPosition = Vector2.zero
+        if not keepScroll then list.CanvasPosition = Vector2.zero end
     end
     local filters = Components.Segments(main, { "All", "Enabled", "Disabled", "Review" }, app.ItemFilter or "All", function(value)
         app.ItemFilter = value
@@ -154,6 +155,7 @@ function Watchlist.Mount(page, app)
     end)
     filters.Position = compact and UDim2.fromOffset(0, 98) or UDim2.new(1, -290, 0, 52)
     filters.Size = compact and UDim2.new(1, 0, 0, 38) or UDim2.fromOffset(290, 38)
+    local liveRows = {}
     for i, item in ipairs(items) do
         local row = Layout.Row(list, 64)
         local selected = i == app.ItemIndex
@@ -210,8 +212,31 @@ function Watchlist.Mount(page, app)
         end, app)
         table.insert(rows, { index = i, row = row, item = item, name = label, warn = warn, tile = tile, icon = icon, meta = meta,
             text = (titleText .. " " .. meta .. " " .. (item.name or "") .. " " .. (item.uid or "")):lower() })
+        local read = not item.rap and Rap.reader(item)
+        if read then
+            table.insert(liveRows, { read = read, label = rap, record = rows[#rows] })
+        end
     end
     sortRows()
+    if #liveRows > 0 then
+        window:Poll(list, function(current)
+            local refilter = false
+            for _, entry in ipairs(liveRows) do
+                local value = entry.read()
+                if not current() then return end
+                if value ~= entry.value then
+                    entry.value = value
+                    local record = entry.record
+                    local warn = not value or record.item.maxGems > value
+                    if warn ~= record.warn then refilter = true end
+                    record.warn = warn
+                    entry.label.Text = (compact and value and "RAP " or "") .. Layout.Amount(value)
+                    entry.label.TextColor3 = warn and colors.Warning or colors.Muted
+                end
+            end
+            if refilter and app.ItemFilter == "Review" then filter(false, true) end
+        end)
+    end
     if app.Catalog then
         app.Catalog.observe(list, function()
             if not list.Parent then return end

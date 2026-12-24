@@ -85,14 +85,18 @@ in the list before editing their group.
   **Any** clears individual finishes and hides Shiny. Choosing a specific finish
   turns **Any** off. New tier rules still start at Normal.
   **Multiple** groups finishes under one price. **Add another finish** starts a
-  separate rule for the next unused finish with blank price and RAP.
+  separate rule for the next unused finish with a blank cap and no RAP override.
 - Choose **All 85% Exclusives**, **All 90% Exclusives** or **All 95% Exclusives**
   in either picker. One, two and three stars correspond to those percentages.
   Each rule has its own price and finish selection. Only pets qualify. A known
   pet ID takes priority over the display name. Unknown IDs can use a unique
   directory name. Missing or ambiguous levels do not match.
-- Enter whole gems or shorthand like `20.3M`. RAP is an optional reference
-  price you enter. **Review** shows rules with missing RAP or a cap above RAP.
+- Enter whole gems or shorthand like `20.3M`. The watchlist and item editor
+  refresh RAP from the game for specific items and individual pet finishes.
+  Type a RAP to override it, or clear the field to use live prices again.
+  Presets keep manual overrides only. Groups and multi-finish rules have no
+  single live RAP. **Review** shows rules with missing RAP or a cap above RAP.
+  RAP is advisory and never changes your maximum price.
 - Search up to 100 saved rules by name, class or UID. Select a column heading
   to sort by name, price or enabled status. Use the switch to pause a rule.
 - Watchlist names usually hold the directory id, so matching accepts the id or

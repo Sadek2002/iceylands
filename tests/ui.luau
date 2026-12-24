@@ -162,6 +162,49 @@ local function loadModule(path)
 end
 environment._G.IceylandsLoader = { LoadModule = loadModule }
 
+-- Model the game's cached price lookup without connecting to a live client.
+local rapPrices = {}
+do
+    local lib = services.ReplicatedStorage.Library
+    local function pet(id)
+        return {
+            id = id,
+            SetType = function(self, value) self.kind = value end,
+            SetShiny = function(self, value) self.shiny = value end,
+        }
+    end
+    lib.Items.PetItem = pet
+    lib.Items.EggItem = function(id) return { id = id, kind = "Egg" } end
+    lib.Balancing = { Constants = { PetTypes = { Normal = 0, Golden = 1, Rainbow = 2 } } }
+    lib.Client = { RAPCmds = { Get = function(item)
+        local key = item.id .. "/" .. item.kind .. (item.shiny and "/shiny" or "")
+        return rapPrices[key]
+    end } }
+    local env = table.clone(environment)
+    env.require = function(module) return module end
+    local path = "src/core/Rap.lua"
+    local Rap = luau.load(fs.readFile(path), { environment = env, debugName = path })()
+    cache[path] = Rap
+    for i, finish in ipairs(loadModule("src/core/Presets.lua").Finishes) do
+        local key = "Cat/" .. ((i - 1) % 3) .. (i > 3 and "/shiny" or "")
+        rapPrices[key] = i * 100
+        assert(Rap.reader({ class = "Pet", name = "Cat", finish = finish })() == i * 100)
+    end
+    assert(Rap.reader({ class = "Pet", name = "Cat", variants = { "Shiny Golden" } })() == 500)
+    assert(not Rap.reader({ class = "Pet", name = "Cat", variants = { "Normal", "Shiny" } }))
+    assert(not Rap.reader({ class = "Pet", name = "Cat" }))
+    assert(not Rap.reader({ class = "Pet", tier = "Huge", finish = "Normal" }))
+    assert(not Rap.reader({ class = "Pet", name = "Cat", finish = "Normal", partial = true }))
+    local read = Rap.reader({ class = "Egg", name = "Cat" })
+    for _, bad in ipairs({ 0, -1, 0/0, math.huge, "1000" }) do
+        rapPrices["Cat/Egg"] = bad
+        assert(read() == nil)
+    end
+    rapPrices["Cat/Egg"] = 999
+    assert(read() == 999)
+    table.clear(rapPrices)
+end
+
 local loading = loadModule("src/ui/LoadingScreen.lua")
 local screen = roblox.Instance.new("Folder")
 gui.Parent = screen
@@ -289,6 +332,53 @@ do
 end
 label("RAP")
 label("No RAP")
+do
+    local thread = latestThread
+    local row = label("No RAP").Parent
+    click("Review")
+    assert(row.Visible)
+    rapPrices["Exclusive Egg 75/Egg"] = 165e6
+    assert(coroutine.resume(thread))
+    assert(not row.Visible and find("TextLabel", "165M", row))
+    rapPrices["Exclusive Egg 75/Egg"] = 155e6
+    assert(coroutine.resume(thread))
+    assert(row.Visible and find("TextLabel", "155M", row))
+    click("All")
+    rapPrices["Robot/0"] = 20000001
+    rapPrices["Robot/1"] = 18e6
+    pick("robot", "Robot")
+    local box = find("TextBox", nil, find("TextLabel", "RAP", gui:FindFirstChild("Inspector", true)).Parent)
+    assert(box.Text == "" and box.PlaceholderText:find("20000001"))
+    fill("Max per item", "20M")
+    click("Gold")
+    assert(box.PlaceholderText:find("18M") and not app.ItemDraft.rap)
+    click("Add item")
+    label("Price above RAP")
+    click("Cancel")
+    fill("RAP", "24M")
+    click("Add item")
+    assert(app.State.Items[2].rap == 24e6)
+    edit("Robot")
+    find("TextBox", "24000000")
+    fill("RAP", "")
+    click("Normal")
+    click("Save changes")
+    assert(not app.ItemDraft and not app.State.Items[2].rap)
+    local imported = assert(config.Import(assert(config.Export(app.State)), app.State))
+    assert(imported.Items[2].maxGems == 20e6 and imported.Items[2].rap == nil)
+    gui.AbsoluteSize = roblox.Vector2.new(390, 844)
+    gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+    assert(window.Compact)
+    label("RAP 20000001")
+    rapPrices["Robot/0"] = 22e6
+    assert(coroutine.resume(latestThread))
+    label("RAP 22M")
+    gui.AbsoluteSize = roblox.Vector2.new(1280, 720)
+    gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+    table.remove(app.State.Items, 2)
+    table.clear(rapPrices)
+    window:SelectTab("Items")
+end
 do
     click("+ Add item")
     local box = gui:FindFirstChild("CatalogSearch", true)
