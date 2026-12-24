@@ -42,9 +42,32 @@ function Window.new(root, services)
     end)
     restore.Name = "RestoreGraphics"
     restore.AnchorPoint = Vector2.new(0.5, 0)
-    restore.Position = UDim2.new(0.5, 0, 0, 12)
     restore.Visible = false
     self.Restore = restore
+
+    local stop = Layout.Action(root, "Stop auto hop", 150, 0, function()
+        if self.Destroyed or not services.Minimized or not services.State.HopEnabled then return end
+        services.State.HopEnabled = false
+        self:RulesChanged()
+        if self.OnHopStopped then self.OnHopStopped() end
+        services.Toasts:Push("Auto hop stopped.")
+    end)
+    stop.Name = "StopAutoHop"
+    stop.Visible = false
+    stop.AnchorPoint = Vector2.new(0.5, 0)
+    stop.Size = UDim2.fromOffset(150, 44)
+    stop.BackgroundColor3 = colors.Danger
+    stop.TextColor3 = colors.Black
+    stop.ZIndex = 5
+    Instance.new("UIPadding", stop).PaddingLeft = UDim.new(0, 12)
+    local square = Layout.Row(stop, 10)
+    square.Size = UDim2.fromOffset(10, 10)
+    square.BackgroundColor3 = colors.Black
+    square.BackgroundTransparency = 0
+    square.BorderSizePixel = 0
+    square.Position = UDim2.new(0, 4, 0.5, -5)
+    Layout.Round(square, 2)
+    self.StopHop = stop
 
     local frame = Instance.new("Frame")
     frame.Name = "MainWindow"
@@ -247,7 +270,7 @@ function Window:Destroy()
         end)
     end
     if self.Root.Parent then
-        self.Backdrop.Visible, self.Restore.Visible = false, false
+        self.Backdrop.Visible, self.Restore.Visible, self.StopHop.Visible = false, false, false
         if self.Root.DisplayOrder == self.Raised then self.Root.DisplayOrder = self.NormalOrder end
         self.Root:SetAttribute("LowDetailActive", nil)
     end
@@ -332,6 +355,10 @@ function Window:Refresh()
     local active = self.Services.LowDetail and not self.Suspended
     self.Backdrop.Visible = active
     self.Restore.Visible = active and self.Services.Minimized == true
+    local top = self.Compact and 60 or 12
+    self.StopHop.Visible = state.HopEnabled and self.Services.Minimized == true
+    self.StopHop.Position = UDim2.new(0.5, 0, 0, top)
+    self.Restore.Position = UDim2.new(0.5, 0, 0, top + (self.StopHop.Visible and 52 or 0))
     if active and not self.Raised then
         self.NormalOrder = self.Root.DisplayOrder
         self.Raised = math.max(100, self.NormalOrder)
@@ -425,6 +452,7 @@ end
 function Window:SelectTab(name)
     local tab = assert(self.Tabs[name], name)
     local switching = self.Selected and self.Selected ~= name
+    self.OnHopStopped = nil
     self.Selected = name
     self.PageName.Text = name
     self.Save.Visible = name ~= "Presets" and not (name == "Items" and self.Services.ItemDraft)

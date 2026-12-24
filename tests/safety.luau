@@ -59,7 +59,9 @@ Purchase.purchase = function()
     if outcome == "throw" then error("Interrupted") end
     return outcome
 end
-Purchase.hop = function() hops += 1 return true end
+local Plaza = load("src/core/Plaza.lua")
+Plaza.find = function() return "other" end
+Plaza.join = function() hops += 1 return true end
 Purchase.terminalSearch = function() return true, nil end
 local function settings()
     return { Mode = "List", Items = { { name = "Cat", maxGems = 100 } },
@@ -435,3 +437,28 @@ clock += 3
 scanner:cycle()
 assert(hops == 2)
 print("Failed transfer retry after cooldown passed")
+
+-- Stop and late matches take precedence over a delayed public server lookup.
+for _, stop in ipairs({ true, false }) do
+    scanner = fresh()
+    rows = {}
+    scanner.state.HopEnabled = true
+    scanner:cycle()
+    clock += scanner.state.HopDelay
+    Plaza.find = function()
+        coroutine.yield()
+        return "another"
+    end
+    local thread = coroutine.create(function() scanner:cycle() end)
+    assert(coroutine.resume(thread) and coroutine.status(thread) == "suspended")
+    if stop then
+        scanner.state.HopEnabled = false
+        scanner:setState(scanner.state)
+    else
+        rows = { offer("late", 40) }
+    end
+    assert(coroutine.resume(thread) and coroutine.status(thread) == "dead")
+    assert(hops == 0 and not scanner.plazaRequest and not scanner.busy)
+    if not stop then assert(scanner:cycle().purchases == 1) end
+end
+print("Stop and late matches during destination lookup passed")

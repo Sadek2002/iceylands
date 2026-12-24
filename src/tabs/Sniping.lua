@@ -170,15 +170,16 @@ function Sniping.Mount(page, services)
         hopHint.TextColor3 = reason and colors.Warning or colors.Muted
         delayRow.Visible, hintRow.Visible, timing.Visible = state.HopEnabled, state.HopEnabled, state.HopEnabled
         if state.Mode ~= "Single" then
-            routeLabel.Text = "Random plaza hop • joins any Trading Plaza server (Item List mode)"
+            routeLabel.Text = "Plaza hop • checks a different server in this plaza (Item List mode)"
         elseif not state.Single then
             routeLabel.Text = "Set a target to choose the hop route."
         elseif not state.Single.name then
-            routeLabel.Text = "Random plaza hop • checks each plaza for the selected target"
+            routeLabel.Text = "Plaza hop • checks a different server for the selected tier"
         else
-            routeLabel.Text = "Item hop • terminal search for the target, random plaza as fallback (Single Item mode)"
+            routeLabel.Text = "Item hop • terminal search first, then a different server if no result"
         end
     end
+    services.Window.OnHopStopped = refreshHop
     refreshHop()
 
     -- Live offers: cheapest ready listings, refreshed while this page exists.

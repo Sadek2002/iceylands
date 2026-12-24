@@ -11,13 +11,14 @@ local TravelState = {}
 
 local KEY = "Iceylands.Session.v1"
 local MAX_AGE = 300
+local REQUEST_WINDOW = 30
 local PAUSED = "Could not verify the previous session. Automatic actions are paused."
 
 local function clear()
     Teleport:SetTeleportSetting(KEY, "")
 end
 
-local function save(services, destination)
+local function save(services, destination, plazaTarget)
     local scanner = services.Scanner
     local session = scanner.session
     if scanner.stopped or services.Config.Warning or session:blocked(services.State.SessionCap) then
@@ -29,6 +30,7 @@ local function save(services, destination)
     state.LowDetail = services.LowDetail == true
     local data = {
         source = game.JobId, destination = destination, user = services.Player.UserId, time = os.time(),
+        plazaTarget = plazaTarget,
         active = services.Config.Active, state = state, dirty = services.Window.Dirty == true,
         lowDetail = services.LowDetail == true, spent = session.spent, ceiling = session.ceiling,
         files = session.files, revision = session.revision,
@@ -44,7 +46,11 @@ local function take(services, savedHop)
     end
     clear()
     local data = Http:JSONDecode(text)
-    assert(type(data.source) == "string" and data.source ~= "" and data.source ~= game.JobId)
+    assert(type(data.source) == "string" and data.source ~= "")
+    local returned = data.source == game.JobId
+    if returned then
+        assert(type(data.plazaTarget) == "string" and data.plazaTarget ~= "" and data.plazaTarget ~= data.source)
+    end
     assert(data.user == services.Player.UserId and data.destination == game.PlaceId and game.GameId == Constants.GameId)
     local age = os.time() - data.time
     assert(age >= 0 and age <= MAX_AGE)
@@ -64,6 +70,7 @@ local function take(services, savedHop)
     end
     local state = assert(Config.snapshot(data.state))
     Targets.pauseIfInvalid(state)
+    if returned then assert(state.HopEnabled) end
     assert(not session:blocked(state.SessionCap) and session.files == data.files)
     if session.files then
         -- Never replace a newer charge, an unresolved outcome or a changed ledger.
@@ -78,6 +85,12 @@ local function take(services, savedHop)
         config.Profiles[active] = Presets.Validate(state)
     end
     config.Active = active
+    if returned then
+        -- Let the normal scanner recheck matches, honor the cooldown and allow cancellation.
+        services.Scanner.lastHop = os.clock()
+        services.Scanner.lastPlaza = data.plazaTarget
+        return data.dirty == true, "Same server. Auto hop will retry if no matches remain."
+    end
     return data.dirty == true
 end
 
@@ -92,12 +105,12 @@ end
 function TravelState.bind(services)
     local player = services.Player
     local scanner = services.Scanner
-    local pendingDestination
+    local pendingDestination, plazaTarget
     local function suspend(value)
         if services.Window.SuspendGraphics then services.Window:SuspendGraphics(value) end
     end
     local function clearTransfer()
-        pendingDestination = nil
+        pendingDestination, plazaTarget = nil, nil
         scanner:setInTransit(false)
         pcall(clear)
     end
@@ -118,16 +131,26 @@ function TravelState.bind(services)
         elseif phase == Enum.TeleportState.RequestedFromServer or phase == Enum.TeleportState.Started
             or phase == Enum.TeleportState.WaitingForServer or phase == Enum.TeleportState.InProgress then
             -- Only reuse a verified destination within this transfer.
-            if phase == Enum.TeleportState.RequestedFromServer then pendingDestination = nil end
+            if phase == Enum.TeleportState.RequestedFromServer then pendingDestination, plazaTarget = nil, nil end
             if destination == nil or destination == 0 then destination = pendingDestination end
+            if not destination then return end
             suspend(true)
             if destination ~= Constants.PlaceIds.Normal and destination ~= Constants.PlaceIds.Pro then
                 clearTransfer()
                 return
             end
-            pendingDestination = destination
+            -- Link only a recent regular request, once, even if loading takes a long time.
+            if destination ~= pendingDestination then
+                local request = scanner.plazaRequest
+                local age = request and os.time() - request.time
+                plazaTarget = nil
+                if destination == game.PlaceId and age and age >= 0 and age <= REQUEST_WINDOW then
+                    plazaTarget = request.job
+                end
+                pendingDestination = destination
+            end
             scanner:setInTransit(true)
-            if not pcall(save, services, destination) then
+            if not pcall(save, services, destination, plazaTarget) then
                 pcall(clear)
                 services.Toasts:Push(PAUSED)
             end

@@ -52,6 +52,8 @@ end
 modules["src/core/Wallet.lua"] = loadModule("src/core/Wallet.lua")
 modules["src/core/Booths.lua"] = loadModule("src/core/Booths.lua")
 modules["src/core/Purchase.lua"] = loadModule("src/core/Purchase.lua")
+local Plaza = { find = function() return "other" end }
+modules["src/core/Plaza.lua"] = Plaza
 local ScannerModule = loadModule("src/core/Scanner.lua")
 local Scanner = ScannerModule.Scanner or ScannerModule
 
@@ -90,7 +92,7 @@ do
         calls[#calls + 1] = "join:" .. placeId .. ":" .. jobId
         return true
     end
-    Purchase.hop = function()
+    Plaza.join = function()
         calls[#calls + 1] = "hop"
         return true
     end
@@ -243,7 +245,7 @@ do
         purchases[#purchases + 1] = offer.uid
         return true
     end
-    Purchase.hop = function() hops = hops + 1 return true end
+    Plaza.join = function() hops = hops + 1 return true end
     Purchase.terminalSearch = function() return nil end
     Purchase.joinInstance = function() return true end
 
