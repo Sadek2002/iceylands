@@ -2,6 +2,7 @@ local TweenService = game:GetService("TweenService")
 local GuiService = game:GetService("GuiService")
 local Runtime = _G.IceylandsLoader
 local Theme = Runtime.LoadModule("src/shared/Theme.lua")
+local Prices = Runtime.LoadModule("src/shared/Prices.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local Presets = Runtime.LoadModule("src/core/Presets.lua")
 local colors = Theme.Colors
@@ -100,7 +101,8 @@ function Notifications:_show(toast, duration, key)
         end
     end
     if #visible >= 2 then
-        table.remove(visible, 1):Destroy()
+        -- A burst of purchase confirmations shares the second slot.
+        table.remove(visible, visible[1].Name == "FoundOffers" and 2 or 1):Destroy()
     end
     toast.Name = key or "Notice"
     table.insert(visible, toast)
@@ -138,6 +140,10 @@ function Notifications:Push(message, tone)
     toast.BackgroundTransparency = 1
     self:_animate(toast, TweenInfo.new(0.18), { BackgroundTransparency = 0.12 })
 
+    self:_present(toast)
+end
+
+function Notifications:_present(toast, key, header)
     -- Alerts follow the Alert duration preference; errors fall back to a short toast.
     local duration = 2.4
     local state = self:_state()
@@ -145,11 +151,80 @@ function Notifications:Push(message, tone)
         local range = Presets.Limits.ToastDuration
         duration = math.clamp(math.floor(state.ToastDuration), range[1], range[2])
     end
-    local dismiss = self:_show(toast, duration)
-    local close = Layout.Action(toast, "×", 32, 6, dismiss)
+    local dismiss = self:_show(toast, duration, key)
+    local close = Layout.Action(header or toast, "×", 32, 6, dismiss)
     close.BackgroundTransparency = 1
     close.TextColor3 = colors.Muted
     close.TextSize = 21
+end
+
+function Notifications:ClearFinds()
+    for i, toast in ipairs(self.Visible) do
+        if toast.Name == "FoundOffers" then
+            table.remove(self.Visible, i):Destroy()
+            return
+        end
+    end
+end
+
+-- Three visible rows plus one partially scrolled row, even on a busy server.
+local ROW_HEIGHT = 47
+local function offerList(toast, matches)
+    local list = Instance.new("ScrollingFrame")
+    list.Position = UDim2.fromOffset(14, 34)
+    list.Size = UDim2.new(1, -21, 1, -42)
+    list.BackgroundTransparency = 1
+    list.BorderSizePixel = 0
+    list.ScrollingDirection = Enum.ScrollingDirection.Y
+    list.ScrollBarThickness = 4
+    list.ScrollBarImageColor3 = colors.Accent
+    list.CanvasSize = UDim2.fromOffset(0, ROW_HEIGHT * #matches)
+    list.Parent = toast
+    local rows = {}
+    for i = 1, math.min(4, #matches) do
+        local row = Layout.Row(list, ROW_HEIGHT)
+        local item = Layout.Text(row, "", 13, colors.Text, true)
+        item.Size = UDim2.new(1, -10, 0, 20)
+        local detail = Layout.Text(row, "", 12, colors.AccentSoft)
+        detail.Position = UDim2.fromOffset(0, 20)
+        detail.Size = UDim2.new(1, -10, 0, 19)
+        rows[i] = { frame = row, item = item, detail = detail }
+    end
+    local previous
+    local function render()
+        local offset = math.clamp(math.floor(list.CanvasPosition.Y / ROW_HEIGHT), 0, #matches - #rows)
+        if offset == previous then return end
+        previous = offset
+        for i, row in ipairs(rows) do
+            local match = matches[offset + i]
+            local offer = match.offer
+            local category = offer.className or ""
+            if category == "Pet" and offer.finish then category = offer.finish .. " Pet" end
+            row.frame.Position = UDim2.fromOffset(0, (offset + i - 1) * ROW_HEIGHT)
+            row.item.Text = ("%s x%d"):format(offer.name or offer.id, offer.amount)
+            row.detail.Text = category .. "  •  " .. Prices.describe(offer.diamondCost, offer.amount, match.cost)
+        end
+    end
+    render()
+    if #matches > #rows then list:GetPropertyChangedSignal("CanvasPosition"):Connect(render) end
+end
+
+function Notifications:Found(matches)
+    local count = #matches
+    local toast = Layout.Round(Layout.Row(nil, 42 + ROW_HEIGHT * math.min(count, 3)), 12)
+    toast.BackgroundColor3 = colors.Background
+    toast.BorderSizePixel = 0
+    toast.LayoutOrder = -1
+    local stroke = Instance.new("UIStroke", toast)
+    stroke.Color, stroke.Transparency = colors.Accent, 0.35
+    local header = Layout.Row(toast, 34)
+    local title = Layout.Text(header, count == 1 and "1 offer found" or ("%d offers found"):format(count),
+        14, colors.Accent, true)
+    title.Position = UDim2.fromOffset(14, 0)
+    title.Size = UDim2.new(1, -56, 1, 0)
+    offerList(toast, matches)
+    self:_animate(toast, TweenInfo.new(0.18), { BackgroundTransparency = 0.08 })
+    self:_present(toast, "FoundOffers", header)
 end
 
 return Notifications

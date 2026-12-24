@@ -1,6 +1,7 @@
 local UserInputService = game:GetService("UserInputService")
 local Runtime = _G.IceylandsLoader
 local Theme = Runtime.LoadModule("src/shared/Theme.lua")
+local MatchFeedback = Runtime.LoadModule("src/ui/MatchFeedback.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local colors = Theme.Colors
 local FloatingWindow = Runtime.LoadModule("src/ui/FloatingWindow.lua")
@@ -77,6 +78,7 @@ function Window.new(root, services)
     Layout.FloatingSurface(status, 0.24)
     self.ScanStatus = status
     if services.Scanner then
+        services.Scanner.onMatches = MatchFeedback.new(services.Toasts)
         services.Scanner.onCoverage = function(coverage) self:ShowCoverage(coverage) end
     end
 
@@ -271,7 +273,11 @@ end
 function Window:Destroy()
     if self.Destroyed then return end
     self.Destroyed = true
-    if self.Services.Scanner then self.Services.Scanner.onCoverage = nil end
+    local scanner = self.Services.Scanner
+    if scanner then
+        if scanner.onMatches then scanner.onMatches(nil) end
+        scanner.onCoverage, scanner.onMatches = nil, nil
+    end
     local ok, reason = self.Graphics:Stop()
     if not ok then
         local graphics = self.Graphics
