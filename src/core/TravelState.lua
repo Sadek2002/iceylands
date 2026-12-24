@@ -6,7 +6,6 @@ local Presets = Runtime.LoadModule("src/core/Presets.lua")
 local Wallet = Runtime.LoadModule("src/core/Wallet.lua")
 local Http = game:GetService("HttpService")
 local Teleport = game:GetService("TeleportService")
-local player = game:GetService("Players").LocalPlayer
 local Targets = Runtime.LoadModule("src/core/Targets.lua")
 local TravelState = {}
 
@@ -25,10 +24,11 @@ local function save(services, destination)
         clear()
         return
     end
+    assert(session:prepareTransfer(MAX_AGE))
     local state = assert(Config.snapshot(services.State))
     state.LowDetail = services.LowDetail == true
     local data = {
-        source = game.JobId, destination = destination, user = player.UserId, time = os.time(),
+        source = game.JobId, destination = destination, user = services.Player.UserId, time = os.time(),
         active = services.Config.Active, state = state, dirty = services.Window.Dirty == true,
         lowDetail = services.LowDetail == true, spent = session.spent, ceiling = session.ceiling,
         files = session.files, revision = session.revision,
@@ -36,13 +36,16 @@ local function save(services, destination)
     Teleport:SetTeleportSetting(KEY, Http:JSONEncode(data))
 end
 
-local function take(services)
+local function take(services, savedHop)
     local text = Teleport:GetTeleportSetting(KEY)
-    if text == nil or text == "" then return false end
+    if text == nil or text == "" then
+        if savedHop then return false, "Auto hop paused. No server transfer found. Turn it on to resume." end
+        return false
+    end
     clear()
     local data = Http:JSONDecode(text)
     assert(type(data.source) == "string" and data.source ~= "" and data.source ~= game.JobId)
-    assert(data.user == player.UserId and data.destination == game.PlaceId and game.GameId == Constants.GameId)
+    assert(data.user == services.Player.UserId and data.destination == game.PlaceId and game.GameId == Constants.GameId)
     local age = os.time() - data.time
     assert(age >= 0 and age <= MAX_AGE)
     local config, session = services.Config, services.Scanner.session
@@ -51,6 +54,10 @@ local function take(services)
     assert(type(data.state) == "table" and data.state.Items ~= nil)
     -- Older sessions carried this appearance preference outside the preset.
     if data.state.LowDetail == nil then data.state.LowDetail = data.lowDetail == true end
+    -- An in-progress Single Item session from before the toggle was target-only.
+    if data.state.IncludeWatchlist == nil then
+        data.state.IncludeWatchlist = data.state.Mode ~= "Single"
+    end
     -- A partial copy must never silently inherit zero spending limits.
     for key in pairs(Presets.Defaults()) do
         assert(data.state[key] ~= nil)
@@ -75,32 +82,50 @@ local function take(services)
 end
 
 function TravelState.restore(services)
+    local savedHop = services.State.HopEnabled
     services.State.AutoBuy, services.State.HopEnabled = false, false
-    local ok, dirty = pcall(take, services)
+    local ok, dirty, warning = pcall(take, services, savedHop)
     if not ok then return false, PAUSED end
-    return dirty
+    return dirty, warning
 end
 
 function TravelState.bind(services)
+    local player = services.Player
     local scanner = services.Scanner
+    local pendingDestination
     local function suspend(value)
         if services.Window.SuspendGraphics then services.Window:SuspendGraphics(value) end
     end
-    local function cancel()
-        suspend(false)
+    local function clearTransfer()
+        pendingDestination = nil
         scanner:setInTransit(false)
         pcall(clear)
     end
+    local function cancel()
+        clearTransfer()
+        suspend(false)
+    end
+    local function onFailure()
+        local resume = scanner.inTransit and not scanner.stopped and services.State.HopEnabled
+        cancel()
+        if resume then
+            services.Toasts:Push("Teleport failed. Auto hop is checking listings again.")
+        end
+    end
     local changed = player.OnTeleport:Connect(function(phase, destination)
         if phase == Enum.TeleportState.Failed then
-            cancel()
-        elseif phase == Enum.TeleportState.Started or phase == Enum.TeleportState.InProgress then
+            onFailure()
+        elseif phase == Enum.TeleportState.RequestedFromServer or phase == Enum.TeleportState.Started
+            or phase == Enum.TeleportState.WaitingForServer or phase == Enum.TeleportState.InProgress then
+            -- Only reuse a verified destination within this transfer.
+            if phase == Enum.TeleportState.RequestedFromServer then pendingDestination = nil end
+            if destination == nil or destination == 0 then destination = pendingDestination end
             suspend(true)
             if destination ~= Constants.PlaceIds.Normal and destination ~= Constants.PlaceIds.Pro then
-                scanner:setInTransit(false)
-                pcall(clear)
+                clearTransfer()
                 return
             end
+            pendingDestination = destination
             scanner:setInTransit(true)
             if not pcall(save, services, destination) then
                 pcall(clear)
@@ -109,7 +134,7 @@ function TravelState.bind(services)
         end
     end)
     local failed = Teleport.TeleportInitFailed:Connect(function(who)
-        if who == player then cancel() end
+        if who == player then onFailure() end
     end)
     return function()
         changed:Disconnect()

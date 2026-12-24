@@ -18,6 +18,9 @@ or purchase module is packaged.
 
 The intro shows the active preset and item count over falling pixel snow.
 The progress bar tracks the intro animation. Reduced motion skips the intro.
+When Auto hop resumes on another server, the draggable snowflake appears
+immediately. The intro is skipped and the full window stays hidden until you open it.
+Turning on Auto hop while editing keeps your current window open.
 
 Press Right Shift or the minimize button to collapse the window into a floating
 snowflake. Drag the circle with a mouse or finger and tap it to restore the
@@ -58,7 +61,10 @@ are per frame. They do not measure total CPU utilization or power consumption.
 - Choose **All Huges**, **All Titanics** or **All Gargantuan** for an entire
   pet tier. These rules require the `Pet` category and look for the tier text
   in the display name (or ID if the name is missing). They skip other and
-  unknown categories. Select Normal, Gold or Rainbow and toggle Shiny independently.
+  unknown categories. Choose **Any** in Items or Single Item to include Normal,
+  Gold, Rainbow, Shiny, Shiny Gold and Shiny Rainbow under one maximum price.
+  **Any** clears individual finishes and hides Shiny. Choosing a specific finish
+  turns **Any** off. New tier rules still start at Normal.
   **Multiple** groups finishes under one price. **Add another finish** starts a
   separate rule for the next unused finish with blank price and RAP.
 - Enter whole gems or shorthand like `20.3M`. RAP is an optional reference
@@ -93,6 +99,15 @@ select **All Huges**, **All Titanics** or **All Gargantuan** here or copy a
 saved tier from Items. A whole tier uses random plazas because there is no
 single item ID to look up.
 
+**Include watchlist** is on by default in Single Item. The selected target
+determines the hop destination. In each server, both the target and enabled
+watchlist rules count for Manual alerts, Auto buy and the Auto hop countdown.
+A listing that matches several rules uses the lowest matching maximum and
+is processed once. Turn this switch off for target-only checks. An applied
+target is still required. Item List mode keeps its usual first-match order.
+An older Single Item session already in transit keeps target-only checks
+until you turn on **Include watchlist**.
+
 **Copy from Items** fills the draft with a saved rule's class, finish and price.
 Only **Set target** applies the draft. Changing the watchlist leaves the target
 alone. **Clear** removes the target.
@@ -124,15 +139,24 @@ Older presets keep their place ID for compatibility.
 
 ### Server changes
 
-A hop between supported servers keeps Auto buy and Auto hop exactly as
-you set them. It carries the active preset name, applied edits, watchlist,
-Single Item target, limits and session total. Unapplied editor drafts and
-server-specific listing counters stay behind. Saved presets are unchanged.
+A verified transfer between supported servers keeps Auto buy and Auto hop
+as you set them, including when you use the in-game server menu. You can
+switch without saving the preset first. The transfer carries the active
+preset name, applied edits, watchlist, Single Item target, limits and session
+total. Unapplied editor drafts and server-specific listing counters stay
+behind. Saved presets are unchanged.
 
-The destination consumes a local transfer once, for the same account and
-a different server, within five minutes. A failed transfer, conflicting
-spending history or unresolved charge prevents automatic resumption.
-A fresh launch still starts paused.
+On arrival, startup waits for the local player and account ID before it
+opens the window or reads the saved session. The destination consumes a
+local transfer once, for the same account and a different server, within five
+minutes. An invalid transfer, conflicting spending history or unresolved
+charge prevents automatic resumption. A fresh launch still starts paused.
+If your preset has Auto hop on and no transfer arrives, a notification
+explains why the switch is off.
+
+If a teleport fails and you stay in the current server, Auto hop resumes
+checking listings. It waits for the normal empty interval and cooldown before
+trying again.
 
 ## Budget
 

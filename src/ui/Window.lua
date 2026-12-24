@@ -48,6 +48,7 @@ function Window.new(root, services)
 
     local frame = Instance.new("Frame")
     frame.Name = "MainWindow"
+    frame.Visible = not services.Minimized
     frame.AnchorPoint = Vector2.new(0.5, 0.5)
     frame.Position = UDim2.fromScale(0.5, 0.5)
     frame.BackgroundColor3 = colors.Background

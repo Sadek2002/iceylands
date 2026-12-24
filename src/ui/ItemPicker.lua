@@ -10,6 +10,13 @@ function Picker.describe(app, item)
     return (entry and entry.name) or item.name or item.uid or tiers[item.tier], entry and entry.icon
 end
 
+function Picker.finishLabel(item)
+    if item.finish then return item.finish end
+    if item.variants then return table.concat(item.variants, ", ") end
+    if item.tier then return "Any" end
+    return nil
+end
+
 function Picker.tile(row, title, icon, tier, size)
     local tile
     if type(icon) == "string" and icon ~= "" then

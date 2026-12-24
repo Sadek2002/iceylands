@@ -24,7 +24,7 @@ local function open(job, place, user, memoryOnly)
         SetTeleportSetting = function(_, _, value) transfer = value end,
         GetTeleportSetting = function() return transfer end,
     }
-    local services = { Players = { LocalPlayer = player }, HttpService = http, TeleportService = teleport }
+    local services = { Players = {}, HttpService = http, TeleportService = teleport }
     local game = { JobId = job, PlaceId = place, GameId = constants.GameId,
         GetService = function(_, name) return assert(services[name], name) end }
     local cache = {}
@@ -46,12 +46,17 @@ local function open(job, place, user, memoryOnly)
         return cache[path]
     end
     local config = load("src/core/Config.lua").new()
-    local scanner = load("src/core/Scanner.lua").new()
+    -- Modules can be loaded before Roblox supplies the player on arrival.
     local travel = load("src/core/TravelState.lua")
+    services.Players.LocalPlayer = player
+    local scanner = load("src/core/Scanner.lua").new()
+    local notices = {}
     local app = { Config = config, State = config:Load(config.Active), Scanner = scanner,
-        Toasts = { Push = function(_, reason) error(reason) end }, Window = {},
-        player = player, teleport = teleport }
+        Toasts = { Push = function(_, reason) table.insert(notices, reason) end }, Window = {},
+        notices = notices,
+        Player = player, teleport = teleport }
     function app.Window:SuspendGraphics(value) self.suspended = value end
+    load("src/core/Booths.lua").readyListings = function() return {} end
     app.Window.Dirty, app.warning = travel.restore(app)
     scanner:setState(app.State)
     app.disconnect = travel.bind(app)
@@ -61,10 +66,10 @@ end
 local normal, pro = constants.PlaceIds.Normal, constants.PlaceIds.Pro
 local phases = roblox.Enum.TeleportState
 local function depart(app, place)
-    app.player.OnTeleport.fire(phases.Started, place)
+    app.Player.OnTeleport.fire(phases.Started, place)
     assert(app.Window.suspended)
     assert(app.Scanner:cycle().blocked)
-    app.player.OnTeleport.fire(phases.InProgress, place)
+    app.Player.OnTeleport.fire(phases.InProgress, place)
 end
 local function paused(app)
     assert(not app.State.AutoBuy and not app.State.HopEnabled)
@@ -86,12 +91,14 @@ depart(a, pro)
 -- Exercise the previous UI transfer format on the first change.
 local legacy = serde.decode("json", transfer)
 legacy.state.LowDetail = nil
+legacy.state.IncludeWatchlist = nil
 legacy.state.HopScanInterval = 45
 transfer = serde.encode("json", legacy)
 local b = open("b", pro)
 assert(not b.warning and b.State.AutoBuy and b.State.HopEnabled)
 assert(b.Config.Active == "Watch" and b.Window.Dirty and b.LowDetail and b.State.LowDetail)
 assert(b.State.Mode == "Single" and b.State.Single.maxGems == 25000)
+assert(b.State.IncludeWatchlist == false, "legacy sessions retain their target-only scope")
 assert(b.State.Items[1].name == "Egg" and not b.State.Items[1].enabled)
 assert(b.State.Reserve == 100000 and b.State.SessionCap == 50000)
 assert(b.State.HopCooldown == 17 and b.State.HopDelay == 7 and b.State.HopScanInterval == nil)
@@ -99,24 +106,32 @@ assert(b.Scanner.sessionSpend == 20000 and b.Scanner.session:balance(150000) == 
 assert(b.Scanner.state == b.State and disk[constants.ConfigFile] == saved)
 assert(b.Scanner.session:reserve(10000) and b.Scanner.session:settle(true, 130000))
 b.State.AutoBuy = false
+b.State.IncludeWatchlist = true
 depart(b, pro)
 local c = open("c", pro)
 assert(c.State.LowDetail and not c.State.AutoBuy and c.State.HopEnabled and c.Scanner.sessionSpend == 30000)
+assert(c.State.IncludeWatchlist)
+c.State.IncludeWatchlist = false
 c.State.AutoBuy, c.State.HopEnabled = true, false
 depart(c, normal)
 local d = open("d", normal)
 assert(d.State.AutoBuy and not d.State.HopEnabled and d.Scanner.sessionSpend == 30000)
+assert(not d.State.IncludeWatchlist)
 paused(open("reopened", normal))
 print("Consecutive server changes, independent toggles, unsaved edits and spending passed")
 
 d.State.HopEnabled = true
-d.player.OnTeleport.fire(phases.Started, normal)
-d.player.OnTeleport.fire(phases.Failed, normal)
+d.Player.OnTeleport.fire(phases.Started, normal)
+d.Player.OnTeleport.fire(phases.Failed, normal)
+d.teleport.TeleportInitFailed.fire(d.Player)
+assert(#d.notices == 1 and d.notices[1]:find("checking listings", 1, true))
+assert(not d.Scanner:cycle().blocked and d.Scanner.idleSince, "failed transfer must resume empty checks")
 assert(not d.Window.suspended and not d.Scanner.inTransit and transfer == "")
-d.player.OnTeleport.fire(phases.Started, normal)
-d.teleport.TeleportInitFailed.fire(d.player)
+d.Player.OnTeleport.fire(phases.Started, normal)
+d.teleport.TeleportInitFailed.fire(d.Player)
 assert(not d.Window.suspended and not d.Scanner.inTransit and transfer == "")
 assert(d.State.AutoBuy and d.State.HopEnabled)
+assert(#d.notices == 2 and not d.Scanner:cycle().blocked and d.Scanner.idleSince)
 depart(d, normal)
 local valid = transfer
 for _, fixture in ipairs({ { "d", normal }, { "e", pro }, { "e", normal, 999 } }) do
@@ -136,7 +151,7 @@ transfer = "broken"
 paused(open("e", normal))
 transfer = valid
 d.disconnect()
-assert(transfer == "" and not d.player.OnTeleport.fire and not d.teleport.TeleportInitFailed.fire)
+assert(transfer == "" and not d.Player.OnTeleport.fire and not d.teleport.TeleportInitFailed.fire)
 print("Failed, stale, misdirected and reused transfers stayed paused")
 
 local e = open("e", normal)
@@ -152,6 +167,46 @@ transfer = earlier
 local changed = open("g", pro)
 paused(changed)
 assert(changed.Scanner.sessionSpend == 35000)
+-- The server menu can bypass Scanner:hopNow and its spending checkpoint.
+local menu = open("menu", normal, 77)
+menu.State.Mode, menu.State.HopEnabled = "Single", true
+menu.State.Single = { name = "Cat", class = "Pet", maxGems = 25000 }
+menu.State.HopDelay = 7
+assert(menu.Config:Save("Menu", menu.State))
+assert(menu.Scanner.session:reserve(5000) and menu.Scanner.session:settle(true, 45000))
+assert(menu.Scanner.session:balance(40000) == 40000 and menu.Scanner.session.ceiling == nil)
+depart(menu, normal)
+local arrived = open("arrived", normal, 77)
+assert(arrived.State.HopEnabled and not arrived.State.AutoBuy and not arrived.warning, "menu lost Auto Hop after balance settled")
+assert(arrived.Scanner.sessionSpend == 5000 and arrived.State.HopDelay == 7)
+now += 1801
+arrived.Player.OnTeleport.fire(phases.RequestedFromServer, pro)
+arrived.Player.OnTeleport.fire(phases.WaitingForServer, pro)
+arrived.Player.OnTeleport.fire(phases.Started, 0)
+arrived.Player.OnTeleport.fire(phases.InProgress, nil)
+local switched = open("switched", pro, 77)
+assert(switched.State.HopEnabled and not switched.State.AutoBuy and switched.Scanner.sessionSpend == 5000)
+switched.Player.OnTeleport.fire(phases.Started, normal)
+switched.Player.OnTeleport.fire(phases.InProgress, 0)
+assert(open("return", normal, 77).State.HopEnabled)
+local fresh = open("fresh", normal, 77)
+paused(fresh)
+assert(fresh.warning and fresh.warning:find("Auto hop", 1, true))
+fresh.State.HopEnabled = true
+fresh.Player.OnTeleport.fire(phases.RequestedFromServer, normal)
+assert(transfer ~= "" and fresh.Scanner.inTransit)
+fresh.Player.OnTeleport.fire(phases.Failed, normal)
+fresh.Player.OnTeleport.fire(phases.InProgress, 0)
+assert(transfer == "" and not fresh.Scanner.inTransit)
+fresh.Player.OnTeleport.fire(phases.WaitingForServer, normal)
+assert(transfer ~= "" and fresh.Scanner.inTransit)
+fresh.Player.OnTeleport.fire(phases.InProgress, 123)
+assert(transfer == "" and not fresh.Scanner.inTransit and fresh.Window.suspended)
+fresh.Player.OnTeleport.fire(phases.Failed, 123)
+assert(not fresh.Window.suspended)
+paused(open("unsupported", normal, 77))
+print("Manual server changes, settled balances, missing IDs and fresh starts passed")
+
 local empty = open("empty", normal, 84, true)
 empty.State.AutoBuy, empty.State.HopEnabled = true, true
 depart(empty, normal)

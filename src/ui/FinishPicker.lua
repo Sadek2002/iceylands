@@ -5,15 +5,30 @@ local Presets = Runtime.LoadModule("src/core/Presets.lua")
 local colors = Theme.Colors
 
 -- An empty selection accepts any finish. Keep legacy rows intact until a click.
-return function(parent, draft, columns, changed)
+return function(parent, draft, columns, changed, anyHeader)
     local grid = Layout.Row(parent, math.ceil(#Presets.Finishes / columns) * 38)
     local chips = {}
+    local any
     local function refresh()
+        if any then
+            local selected = not draft.finish and not draft.variants
+            any.BackgroundColor3 = selected and colors.AccentSoft or colors.Panel
+            any.TextColor3 = selected and colors.Black or colors.Text
+        end
         for name, chip in pairs(chips) do
             local selected = draft.finish == name or (draft.variants and table.find(draft.variants, name))
             chip.BackgroundColor3 = selected and colors.AccentSoft or colors.Panel
             chip.TextColor3 = selected and colors.Black or colors.Text
         end
+    end
+    if anyHeader then
+        any = Layout.Action(anyHeader, "Any", 72, 0, function()
+            if not draft.finish and not draft.variants then return end
+            draft.finish, draft.variants = nil, nil
+            changed()
+            refresh()
+        end)
+        any.Size = UDim2.fromOffset(72, 24)
     end
     for i, name in ipairs(Presets.Finishes) do
         local chip = Instance.new("TextButton")

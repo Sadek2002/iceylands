@@ -110,6 +110,12 @@ function Sniping.Mount(page, services)
         change("Single", target)
     end)
 
+    local includeList = Components.Toggle(list, "Include watchlist",
+        "Also check enabled items. The lowest matching price cap wins.",
+        state.IncludeWatchlist, function(enabled)
+            change("IncludeWatchlist", enabled)
+        end, services)
+
     -- Item List summary.
     local listSummary = Layout.Text(list, "", 12, colors.Muted)
     listSummary.Size = UDim2.new(1, 0, 0, 20)
@@ -128,6 +134,7 @@ function Sniping.Mount(page, services)
     updateModeVisibility = function()
         local single = state.Mode == "Single"
         showTarget(single)
+        includeList.Visible = single
         listSummary.Visible = not single
         if not single then
             refreshListSummary()

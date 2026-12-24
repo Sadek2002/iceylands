@@ -412,7 +412,15 @@ delayed[#delayed].run()
 app.State.ToastDuration = 6
 -- Copy a specific saved finish, then edit its independent price.
 table.insert(app.State.Items, { name = "Robot", finish = "Rainbow", class = "Pet", maxGems = 7e6 })
+assert(not label("Include watchlist").Parent.Visible)
 click("Single Item")
+assert(app.State.IncludeWatchlist and label("Include watchlist").Parent.Visible)
+click("", label("Include watchlist").Parent)
+assert(app.State.IncludeWatchlist == false)
+local savedSelection = assert(config.Import(assert(config.Export(app.State)), app.State))
+assert(savedSelection.IncludeWatchlist == false)
+click("", label("Include watchlist").Parent)
+assert(app.State.IncludeWatchlist and not app.State.Single)
 click("Copy from Items")
 click("Choose", label("7M  Pet / Rainbow").Parent)
 assert(not app.State.Single)
@@ -506,11 +514,34 @@ do
     assert(target.tier == "Huge" and target.class == "Pet" and not target.name)
     assert(target.finish == "Shiny Rainbow" and target.maxGems == 12e6)
     label("Random plaza hop • checks each plaza for the selected target")
+    -- Any replaces the whole finish, including Shiny, without changing the saved target yet.
+    click("Any")
+    assert(not app.SingleDraft.finish and not app.SingleDraft.variants)
+    assert(not label("Shiny").Parent.Visible and label("All six finishes, including Shiny").Visible)
+    assert(app.State.Single.finish == "Shiny Rainbow")
+    local any = find("TextButton", "Any")
+    for _, name in ipairs({ "Normal", "Gold", "Rainbow" }) do
+        assert(find("TextButton", name).BackgroundColor3 ~= any.BackgroundColor3)
+    end
+    click("Gold")
+    assert(app.SingleDraft.finish == "Golden" and label("Shiny").Parent.Visible)
+    assert(find("TextButton", "Gold").BackgroundColor3 ~= any.BackgroundColor3)
+    click("Any")
+    click("Set target")
+    assert(app.State.Single.tier == "Huge" and not app.State.Single.finish and not app.State.Single.variants)
+    label("Target: All Huges / Pet / Any • max 12M")
+    target = app.State.Single
+    app.SingleDraft = nil
+    window:SelectTab("Sniping")
+    assert(not label("Shiny").Parent.Visible)
+    assert(find("TextButton", "Any").TextColor3 == loadModule("src/shared/Theme.lua").Colors.Accent)
     toggle()
     assert(app.State.HopEnabled)
     pickTier("Change", "All Gargantuan")
     assert(app.SingleDraft.tier == "Gargantuan" and app.SingleDraft.finish == "Normal")
     assert(app.State.Single == target and find("TextBox", nil, label("Max price").Parent).Text == "")
+    click("Any")
+    assert(not app.SingleDraft.finish and not app.SingleDraft.variants)
     fill("Max price", "2B")
     click("Set target")
     assert(app.State.Single.tier == "Gargantuan" and app.State.HopEnabled)
@@ -535,6 +566,7 @@ click("Auto buy")
 assert(app.State.AutoBuy)
 click("", label("Auto hop").Parent)
 assert(app.State.HopEnabled and label("Hop delay (s)").Parent.Parent.Visible)
+assert(window.Frame.Visible and not app.Minimized, "Enabling Auto hop must leave the editor open")
 assert(not pcall(label, "Idle time (s)"))
 local delayBox = find("TextBox", nil, label("Hop delay (s)").Parent)
 for _, value in ipairs({ "7,5", "7", "0", "7.1", "invalid" }) do
@@ -625,18 +657,47 @@ for _, timer in ipairs(delayed) do timer.run() end
 click("Items")
 local generation = app.Scanner.generation
 pick("titan", "All Titanics")
+fill("RAP", "6M")
+click("Multiple")
+click("Golden")
+click("Shiny Rainbow")
+assert(#app.ItemDraft.variants == 3)
+click("Any")
+assert(not app.ItemDraft.finish and not app.ItemDraft.variants and not app.ItemDraft.rap)
+local function finishSelected(name)
+    return find("TextButton", name).BackgroundColor3 == loadModule("src/shared/Theme.lua").Colors.AccentSoft
+end
+assert(finishSelected("Any"))
+for _, name in ipairs(loadModule("src/core/Presets.lua").Finishes) do
+    assert(not finishSelected(name))
+end
+click("Shiny Golden")
+assert(not finishSelected("Any") and finishSelected("Shiny Golden"))
+assert(table.concat(app.ItemDraft.variants) == "Shiny Golden")
+click("Any")
 fill("Max price", "5M")
 click("Add item")
 click("Save anyway")
 assert(app.Scanner.generation > generation)
 assert(app.State.Items[1].tier == "Titanic" and app.State.Items[1].name == nil)
+label("Pet  /  Any")
+local savedTier = assert(config.Import(assert(config.Export(app.State)), app.State)).Items[1]
+assert(savedTier.tier == "Titanic" and not savedTier.finish and not savedTier.variants)
+edit("All Titanics")
+assert(not label("Shiny").Parent.Visible)
+click("Gold")
+assert(app.ItemDraft.finish == "Golden")
+click("Close")
+assert(not app.State.Items[1].finish)
 -- Copy a tier independently. An empty list cannot borrow the Single target.
 click("Sniping")
 click("Single Item")
 click("Copy from Items")
+label("5M  Pet / Any")
 click("Choose", label("All Titanics").Parent)
 click("Set target")
 assert(app.State.Single.tier == "Titanic" and app.State.Single.maxGems == 5e6)
+assert(not app.State.Single.finish and not app.State.Single.variants)
 click("Item List")
 click("", label("Auto hop").Parent)
 assert(app.State.HopEnabled)
@@ -651,6 +712,11 @@ click("Items")
 switch(label("All Titanics").Parent)
 assert(not app.State.HopEnabled)
 for _, timer in ipairs(delayed) do timer.run() end
+edit("All Titanics")
+click("Normal")
+click("Save changes")
+click("Save anyway")
+assert(app.State.Items[1].finish == "Normal" and not app.State.Single.finish)
 edit("All Titanics")
 click("Add another finish")
 assert(not app.ItemIndex and app.ItemDraft.finish == "Golden" and not app.ItemDraft.maxGems)
@@ -759,6 +825,85 @@ controls.InputChanged.fire(pointer(movement, 250, 160))
 release(pointer(mouse, 250, 160))
 assert(icon.Visible and pixels == 4)
 print("Dragging, snow cleanup, bounds, tap, focus loss, reversal and reduced motion passed")
+
+-- Exercise startup with a simulated transfer, without any live services.
+do
+    pauseMotion = false
+    services.GuiService.ReducedMotionEnabled = false
+    local container = roblox.Instance.new("Folder")
+    local env = table.clone(environment)
+    local startup = {
+        CoreGui = container,
+        RunService = { IsStudio = function() return false end },
+        Players = { PlayerRemoving = signal(container, "leaving") },
+    }
+    env.game = { GetService = function(_, name) return startup[name] or assert(services[name]) end }
+    local resumed, active, showedIntro
+    local starts = 0
+    local function noop() end
+    local mocks = {
+        ["src/core/Guard.lua"] = { IsAllowed = function() return true end },
+        ["src/core/LiveCatalog.lua"] = { start = noop, stop = noop, observe = noop },
+        ["src/core/Scanner.lua"] = { new = function()
+            return { session = {}, setState = noop, start = function() starts += 1 end, stop = noop }
+        end },
+        ["src/core/TravelState.lua"] = {
+            restore = function(session)
+                active = session
+                assert(active.Player == startup.Players.LocalPlayer and active.Player.UserId > 0)
+                session.State.HopEnabled = resumed
+                session.State.Mode = "Single"
+                session.State.Single = { name = "Test", class = "Pet", maxGems = 1 }
+                return false
+            end,
+            bind = function() return noop end,
+        },
+        ["src/ui/LoadingScreen.lua"] = { play = function() showedIntro = true end },
+    }
+    env._G = { IceylandsLoader = { LoadModule = function(path) return mocks[path] or loadModule(path) end } }
+    local main = luau.load(fs.readFile("src/main.lua"), { environment = env })()
+    for index, enabled in ipairs({ false, true, true }) do
+        resumed, showedIntro, active = enabled, false, nil
+        local player = { UserId = 42 }
+        startup.Players.LocalPlayer = player
+        if index == 2 then
+            startup.Players.LocalPlayer = nil
+            local thread = coroutine.create(main.Start)
+            local function stillWaiting()
+                assert(coroutine.resume(thread))
+                assert(coroutine.status(thread) == "suspended" and not active and starts == index - 1)
+                assert(#container:GetChildren() == 0, "No half-built UI while the player is missing")
+            end
+            stillWaiting()
+            stillWaiting()
+            startup.Players.LocalPlayer = player
+            player.UserId = 0
+            stillWaiting()
+            player.UserId = 42
+            assert(coroutine.resume(thread))
+            assert(coroutine.status(thread) == "dead")
+        else
+            main.Start()
+        end
+        assert(starts == index and active.Window.Tabs.Items and active.Window.Tabs.Sniping)
+        local panel = active.Window.Frame
+        local snowflake = assert(active.Window.Root:FindFirstChild("MinimizedIcon"))
+        assert(active.Minimized == enabled and snowflake.Visible == enabled)
+        assert(panel.Visible == not enabled and showedIntro == not enabled)
+        if enabled then
+            local x, y = snowflake.Position.X.Offset, snowflake.Position.Y.Offset
+            snowflake.AbsoluteSize = roblox.Vector2.new(64, 64)
+            snowflake.AbsolutePosition = roblox.Vector2.new(x - 32, y - 32)
+            local tapIcon = pointer(touch, x, y)
+            snowflake.InputBegan.fire(tapIcon)
+            release(tapIcon)
+            assert(panel.Visible and not active.Minimized and not snowflake.Visible)
+            assert(active.State.HopEnabled and not active.Window.Dirty)
+        end
+        active.Destroy()
+    end
+    print("Normal startup, delayed player, repeated minimized arrivals and tap to reopen passed")
+end
 
 -- Exercise the UI-only model in a separate ScreenGui with no directory or wallet.
 gui = roblox.Instance.new("ScreenGui")

@@ -102,6 +102,8 @@ do
     end
     assert(#scanner:stackCandidates({ name = "Shared Identifier" }) == 2, "legacy targets keep both categories")
     local state = { Mode = "Single", Single = { name = "Titanic Dragon", class = "Pet" } }
+    state.IncludeWatchlist = true
+    state.Items = { { name = "Other", class = "Egg", maxGems = 10 } }
     scanner:hop(state)
     assert(calls[1] == "terminal:Pet:Titanic Dragon:1", "hop: Single targets the terminal search with the raw id")
     assert(calls[2] == "join:15588442388:job-1", "hop: Single joins the terminal server")
@@ -167,6 +169,18 @@ do
         "All Titanics requires a known Pet category")
     assert(Booths.itemMatch({ tier = "Huge" }, offer("u4", "Huge Sloth", "Pet", 50)) == true, "match: huge tier rule")
     assert(Booths.itemMatch({ tier = "Gargantuan" }, offer("u5", "Gargantuan Whale", "Pet", 50)) == true, "match: gargantuan tier rule")
+    -- Any uses the existing unrestricted preset shape and retains the Pet category.
+    for _, tier in ipairs({ "Huge", "Titanic", "Gargantuan" }) do
+        local any = { tier = tier, class = "Pet" }
+        for _, pt in ipairs({ 0, 1, 2 }) do
+            for _, sh in ipairs({ false, true }) do
+                local data = { pt = pt, sh = sh }
+                assert(Booths.itemMatch(any, offer("u", tier .. " Cat", "Pet", 50, data)))
+                assert(not Booths.itemMatch(any, offer("u", tier .. " Egg", "Egg", 50, data)))
+                assert(not Booths.itemMatch(any, offer("u", "Cat", "Pet", 50, data)))
+            end
+        end
+    end
     -- Combined tier + finish rules still apply the finish.
     assert(Booths.itemMatch({ tier = "Titanic", finish = "Golden" },
         offer("u6", "Titanic Dragon", "Pet", 50, { id = "Titanic Dragon", pt = 1 })) == true, "match: tier+finish golden hit")

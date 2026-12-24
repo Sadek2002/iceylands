@@ -368,3 +368,70 @@ for _, autoBuy in ipairs({ false, true }) do
     assert(hops == 1 and charges == (if autoBuy then 2 else 0))
 end
 print("Manual and automatic batches with an overpriced listing left behind passed")
+
+-- An enabled watchlist match arriving at the deadline holds a Single Item
+-- search here. Turning inclusion off must leave the selected target alone.
+scanner = fresh()
+local combined = scanner.state
+combined.Mode, combined.Single = "Single", { name = "Dog", maxGems = 50 }
+combined.AutoBuy, combined.HopEnabled, combined.IncludeWatchlist = false, true, true
+combined.HopDelay = 7
+rows = {}
+scanner:cycle()
+clock += 4
+scanner:cycle()
+assert(scanner.pendingHop)
+rows = { offer("list-only", 30) }
+clock += 3
+assert(scanner:cycle().present and not scanner.pendingHop and hops == 0 and charges == 0)
+clock += 10
+assert(scanner:cycle().present and hops == 0)
+combined.IncludeWatchlist = false
+scanner:setState(combined)
+assert(not scanner:cycle().present)
+clock += 7
+scanner:cycle()
+assert(hops == 1 and combined.Single.name == "Dog")
+
+-- Resolve overlaps once, with the tightest cap and the same session ledger.
+scanner = fresh()
+local s = scanner.state
+s.Mode, s.IncludeWatchlist = "Single", true
+s.Single = { name = "Cat", maxGems = 30 }
+s.Items = { { name = "Cat", maxGems = 60 }, { name = "Other", maxGems = 10 } }
+assert(not scanner:cycle().present and charges == 0)
+s.Single.maxGems, s.Items[1].maxGems = 60, 30
+assert(not scanner:cycle().present and charges == 0)
+rows[1].diamondCost = 30
+rows[2] = { uid = "other", id = "Other", amount = 1, diamondCost = 10 }
+result = scanner:cycle()
+assert(charges == 2 and result.purchases == 2 and result.sessionSpend == 40)
+s.Items[2].enabled = false
+assert(not Booths.ruleMatch(s, rows[2]))
+s.Items[2] = { name = "Oth", maxGems = 10, partial = true }
+assert(not Booths.ruleMatch(s, rows[2]))
+s.AutoBuy = false
+assert(Booths.ruleMatch(s, rows[2]) == s.Items[2])
+s.Single = nil
+assert(not scanner:cycle().present, "a watchlist cannot replace the required Single target")
+print("Combined target and watchlist, cancellation, overlap and partial restrictions passed")
+
+-- An aborted transfer returns to ordinary checks and respects the retry cooldown.
+scanner = fresh()
+rows = {}
+scanner.state.HopEnabled, scanner.state.HopDelay, scanner.state.HopCooldown = true, 7, 10
+scanner:cycle()
+clock += 7
+scanner:cycle()
+assert(hops == 1)
+scanner:setInTransit(true)
+assert(scanner:cycle().blocked)
+scanner:setInTransit(false)
+scanner:cycle()
+clock += 7
+scanner:cycle()
+assert(hops == 1)
+clock += 3
+scanner:cycle()
+assert(hops == 2)
+print("Failed transfer retry after cooldown passed")
