@@ -162,6 +162,49 @@ local function loadModule(path)
 end
 environment._G.IceylandsLoader = { LoadModule = loadModule }
 
+-- Model the game's cached price lookup without connecting to a live client.
+local rapPrices = {}
+do
+    local lib = services.ReplicatedStorage.Library
+    local function pet(id)
+        return {
+            id = id,
+            SetType = function(self, value) self.kind = value end,
+            SetShiny = function(self, value) self.shiny = value end,
+        }
+    end
+    lib.Items.PetItem = pet
+    lib.Items.EggItem = function(id) return { id = id, kind = "Egg" } end
+    lib.Balancing = { Constants = { PetTypes = { Normal = 0, Golden = 1, Rainbow = 2 } } }
+    lib.Client = { RAPCmds = { Get = function(item)
+        local key = item.id .. "/" .. item.kind .. (item.shiny and "/shiny" or "")
+        return rapPrices[key]
+    end } }
+    local env = table.clone(environment)
+    env.require = function(module) return module end
+    local path = "src/core/Rap.lua"
+    local Rap = luau.load(fs.readFile(path), { environment = env, debugName = path })()
+    cache[path] = Rap
+    for i, finish in ipairs(loadModule("src/core/Presets.lua").Finishes) do
+        local key = "Cat/" .. ((i - 1) % 3) .. (i > 3 and "/shiny" or "")
+        rapPrices[key] = i * 100
+        assert(Rap.reader({ class = "Pet", name = "Cat", finish = finish })() == i * 100)
+    end
+    assert(Rap.reader({ class = "Pet", name = "Cat", variants = { "Shiny Golden" } })() == 500)
+    assert(not Rap.reader({ class = "Pet", name = "Cat", variants = { "Normal", "Shiny" } }))
+    assert(not Rap.reader({ class = "Pet", name = "Cat" }))
+    assert(not Rap.reader({ class = "Pet", tier = "Huge", finish = "Normal" }))
+    assert(not Rap.reader({ class = "Pet", name = "Cat", finish = "Normal", partial = true }))
+    local read = Rap.reader({ class = "Egg", name = "Cat" })
+    for _, bad in ipairs({ 0, -1, 0/0, math.huge, "1000" }) do
+        rapPrices["Cat/Egg"] = bad
+        assert(read() == nil)
+    end
+    rapPrices["Cat/Egg"] = 999
+    assert(read() == 999)
+    table.clear(rapPrices)
+end
+
 local loading = loadModule("src/ui/LoadingScreen.lua")
 local screen = roblox.Instance.new("Folder")
 gui.Parent = screen
@@ -289,6 +332,53 @@ do
 end
 label("RAP")
 label("No RAP")
+do
+    local thread = latestThread
+    local row = label("No RAP").Parent
+    click("Review")
+    assert(row.Visible)
+    rapPrices["Exclusive Egg 75/Egg"] = 165e6
+    assert(coroutine.resume(thread))
+    assert(not row.Visible and find("TextLabel", "165M", row))
+    rapPrices["Exclusive Egg 75/Egg"] = 155e6
+    assert(coroutine.resume(thread))
+    assert(row.Visible and find("TextLabel", "155M", row))
+    click("All")
+    rapPrices["Robot/0"] = 20000001
+    rapPrices["Robot/1"] = 18e6
+    pick("robot", "Robot")
+    local box = find("TextBox", nil, find("TextLabel", "RAP", gui:FindFirstChild("Inspector", true)).Parent)
+    assert(box.Text == "" and box.PlaceholderText:find("20000001"))
+    fill("Max per item", "20M")
+    click("Gold")
+    assert(box.PlaceholderText:find("18M") and not app.ItemDraft.rap)
+    click("Add item")
+    label("Price above RAP")
+    click("Cancel")
+    fill("RAP", "24M")
+    click("Add item")
+    assert(app.State.Items[2].rap == 24e6)
+    edit("Robot")
+    find("TextBox", "24000000")
+    fill("RAP", "")
+    click("Normal")
+    click("Save changes")
+    assert(not app.ItemDraft and not app.State.Items[2].rap)
+    local imported = assert(config.Import(assert(config.Export(app.State)), app.State))
+    assert(imported.Items[2].maxGems == 20e6 and imported.Items[2].rap == nil)
+    gui.AbsoluteSize = roblox.Vector2.new(390, 844)
+    gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+    assert(window.Compact)
+    label("RAP 20000001")
+    rapPrices["Robot/0"] = 22e6
+    assert(coroutine.resume(latestThread))
+    label("RAP 22M")
+    gui.AbsoluteSize = roblox.Vector2.new(1280, 720)
+    gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+    table.remove(app.State.Items, 2)
+    table.clear(rapPrices)
+    window:SelectTab("Items")
+end
 do
     click("+ Add item")
     local box = gui:FindFirstChild("CatalogSearch", true)
@@ -493,16 +583,28 @@ do
         local knob = button:FindFirstChildOfClass("Frame")
         assert(knob.Position.X.Scale == (app.State.HopEnabled and 1 or 0))
     end
+    local expectedIcons = {
+        ["All Huges"] = "17846631169",
+        ["All Titanics"] = "15200206892",
+        ["All Gargantuan"] = "107212846292795",
+        ["All 85% Exclusives"] = "17846631605",
+        ["All 90% Exclusives"] = "17846631442",
+        ["All 95% Exclusives"] = "17846631307",
+    }
+    local function checkIcon(parent, name)
+        local tile = find("TextLabel", name, parent).Parent
+        local image = assert(tile:FindFirstChild("CatalogImage", true), name)
+        assert(image.Image == "rbxassetid://" .. expectedIcons[name], name)
+    end
     local function pickTier(action, text)
         click(action)
         local dialog = assert(gui:FindFirstChild("SingleItemPicker", true))
-        for _, name in ipairs({ "All Huges", "All Titanics", "All Gargantuan",
-            "All 85% Exclusives", "All 90% Exclusives", "All 95% Exclusives" }) do
-            find("TextLabel", name, dialog)
-        end
+        for name in pairs(expectedIcons) do checkIcon(dialog, name) end
         typeText(dialog:FindFirstChild("CatalogSearch", true), text)
         delayed[#delayed].run()
+        checkIcon(dialog, text)
         find("TextLabel", text, dialog).Parent.Activated.fire()
+        checkIcon(window.Content, text)
     end
     toggle()
     assert(not app.State.HopEnabled)
@@ -620,15 +722,19 @@ click("Presets")
 app.Scanner = loadModule("src/core/Scanner.lua").new()
 app.Scanner:setState(app.State)
 config.Profiles.Default.Reserve = 100000000
-click("Load")
+click("Reload")
+click("Discard edits")
 assert(app.Scanner.state == app.State and not app.State.AutoBuy and app.State.Reserve == 100000000)
 click("Import preset")
 fill("JSON", [[{"Name":"Default","Items":[],"Settings":{"AutoBuy":true,"HopEnabled":true,"Reserve":50000000}}]])
-click("Preview")
+click("Review")
 label("Default (2)  /  0 items  /  Session limit: None")
 assert(config.Active == "Default")
 click("Import")
-assert(config.Active == "Default (2)" and config.Profiles.Default.Reserve == 100000000)
+assert(config.Active == "Default" and config.Profiles.Default.Reserve == 100000000)
+assert(app.State.Reserve == 100000000 and config.Profiles["Default (2)"].Reserve == 50000000)
+click("Load")
+assert(config.Active == "Default (2)")
 assert(app.Scanner.state == app.State and not app.State.AutoBuy and not app.State.HopEnabled)
 assert(app.Scanner.state.Reserve == 50000000)
 click("Export preset")
@@ -967,10 +1073,74 @@ do
         local stall = roblox.Instance.new("Model")
         local other = roblox.Instance.new("Model")
         stall.Parent, other.Parent = services.Workspace, services.Workspace
+        local sent = {}
+        active.Webhooks.Send = function(data)
+            if data.Method == "GET" then
+                return { StatusCode = 200, Body = [[{"data":[{"targetId":75,"state":"Completed","imageUrl":"https://tr.rbxcdn.com/egg/Png"}]}]] }
+            end
+            table.insert(sent, data)
+            return { StatusCode = 200, Body = [[{"id":"456"}]] }
+        end
+        local hook = "https://discord.com/api/webhooks/123/fake-token"
+        if index == 1 then
+            local root = active.Window.Root
+            click("Settings", root)
+            click("Configure", root)
+            click("", find("TextLabel", "Item found", root).Parent)
+            local input = find("TextBox", nil, find("TextLabel", "Item found URL", root).Parent)
+            typeText(input, hook)
+            input.FocusLost.fire()
+            assert(input.Text == "")
+            assert(active.Webhooks.Routes["Item found"] == hook)
+            assert(#sent == 0, "enabling a route should not send a test")
+            local show = root:FindFirstChild("Reveal_Item found", true)
+            show.Activated.fire()
+            assert(delayed[#delayed].seconds == 15)
+            delayed[#delayed].run()
+            assert(input.Text == "" and show.Text == "Show")
+            show.Activated.fire()
+            assert(input.Text == hook and show.Text == "Hide")
+            show.Activated.fire()
+            assert(input.Text == "" and show.Text == "Show")
+            show.Activated.fire()
+            active.Window:Toggle()
+            assert(input.Text == "" and show.Text == "Show")
+            active.Window:Toggle()
+            local purchases = find("TextBox", nil, find("TextLabel", "Purchases URL", root).Parent)
+            typeText(purchases, hook)
+            purchases.FocusLost.fire()
+            assert(not active.Webhooks.Routes.Purchases)
+            click("", find("TextLabel", "Purchases", root).Parent)
+            assert(active.Webhooks.Routes.Purchases == hook and not purchases.TextEditable)
+            active.Catalog.entry = function()
+                return { icon = "rbxassetid://77", goldenIcon = "https://tr.rbxcdn.com/gold/Png" }
+            end
+            active.Toasts:Push("Bought Golden Cat", "success", "Purchases", {
+                id = "Cat", className = "Pet", finish = "Golden",
+            })
+            local receipt = serde.decode("json", sent[1].Body).embeds[1]
+            assert(receipt.thumbnail.url == "https://tr.rbxcdn.com/gold/Png")
+            assert(receipt.description == "Bought Golden Cat")
+            assert(coroutine.resume(latestThread))
+            table.clear(sent)
+            click("", find("TextLabel", "Purchases", root).Parent)
+            assert(not active.Webhooks.Routes.Purchases and purchases.TextEditable)
+            root:FindFirstChild("Test_Item found", true).Activated.fire()
+            assert(#sent == 1 and sent[1].Body:find("[TEST]", 1, true))
+            assert(active.Webhooks.Status["Item found"] == "Delivered")
+            assert(coroutine.resume(latestThread))
+            table.clear(sent)
+            click("Done", root)
+            assert(not active.Config.ExportPreset("Test", active.State):find("fake-token", 1, true))
+            click("Items", root)
+        end
+        active.Catalog.entry = function(id, class)
+            if id == "Exclusive Egg 75" and class == "Egg" then return { icon = "rbxassetid://75" } end
+        end
         local update = active.Scanner.onMatches
         local matches = {}
         for i = 1, 10 do
-            matches[i] = { cost = 624e6, offer = {
+            matches[i] = { cost = 624e6, offer = { id = "Exclusive Egg 75",
                 booth = i == 10 and other or stall, uid = tostring(i), sellerUserId = 21,
                 className = "Egg", name = "Glitter Egg", amount = 4, diamondCost = 156e6,
             } }
@@ -998,6 +1168,17 @@ do
         local holder = active.Toasts.Holder
         local card = assert(holder:FindFirstChild("FoundOffers"))
         find("TextLabel", "10 offers found", card)
+        assert(card:FindFirstChild("ListingIcon", true))
+        assert(card:FindFirstChild("CatalogImage", true).Image == "rbxassetid://75")
+        if index == 1 then
+            assert(#sent == 1 and sent[1].Url == hook .. "?wait=true" and sent[1].Body:find("624M total"))
+            assert(not sent[1].Body:find("fake-token", 1, true))
+            local embeds = serde.decode("json", sent[1].Body).embeds
+            assert(#embeds == 5 and embeds[1].thumbnail.url == "https://tr.rbxcdn.com/egg/Png")
+            assert(embeds[5].description:find("5 more listings"))
+        else
+            assert(#sent == 0)
+        end
         find("TextLabel", "Glitter Egg x4", card)
         find("TextLabel", "Egg  •  156M each  /  624M total", card)
         local list = find("ScrollingFrame", nil, card)
@@ -1021,7 +1202,12 @@ do
             update({ matches[10] })
             find("TextLabel", "Last Egg x4", banner)
             click("×", holder:FindFirstChild("FoundOffers"))
+            local recorded = #active.Toasts.History
+            local prior = active.Webhooks.Emit
+            active.Webhooks.Emit = function() error("Reopening a toast must not send a webhook") end
             banner.Activated.fire()
+            active.Webhooks.Emit = prior
+            assert(#active.Toasts.History == recorded)
             local reopened = assert(holder:FindFirstChild("FoundOffers"))
             find("TextLabel", "1 offer found", reopened)
             find("TextLabel", "Last Egg x4", reopened)
@@ -1160,7 +1346,8 @@ assert(not gui:FindFirstChild("Inspector", true))
 find("TextBox", "Second")
 click("Close")
 click("Presets")
-click("Load")
+click("Reload")
+click("Discard edits")
 assert(not studio.LowDetail and not studio.Window.Backdrop.Visible)
 click("Items")
 assert(#studio.State.Items == 1 and studio.State.Items[1].rap == 105e6)
@@ -1214,7 +1401,71 @@ label("No RAP available")
 toggleRow("Other")
 click("Save anyway")
 assert(studio.State.Items[2].enabled and not studio.State.Items[2].rap)
-studio.Toasts:Push("Preview")
+do
+    click("Presets")
+    click("Save as")
+    fill("Preset name", "Original")
+    click("Create and switch")
+    assert(studio.Config.Active == "Original" and #studio.State.Items == 2)
+    click("New preset")
+    fill("Preset name", "Blank")
+    click("Create and switch")
+    assert(studio.Config.Active == "Blank" and #studio.State.Items == 0 and not studio.State.Single)
+    assert(studio.State.Reserve == 0 and studio.State.SessionCap == 0)
+    click("Items")
+    assert(not named("Prices_Huge"):FindFirstChild("CatalogImage", true), "Keep group artwork independent")
+    named("Prices_Huge").Activated.fire()
+    click("Per variant")
+    local finishes = loadModule("src/core/Presets.lua").Finishes
+    for i, name in ipairs(finishes) do editField(name, i .. "M") end
+    click("Apply prices")
+    assert(#studio.State.Items == 6)
+    for i, rule in ipairs(studio.State.Items) do
+        assert(rule.finish == finishes[i] and rule.maxGems == i * 1e6 and rule.enabled)
+    end
+    named("Prices_Huge").Activated.fire()
+    click("", label("Shiny Rainbow").Parent)
+    click("Apply prices")
+    assert(not studio.State.Items[6].enabled and studio.State.Items[6].maxGems == 6e6)
+    named("TierSwitch").Activated.fire()
+    assert(studio.State.Items[1].groupPaused and not studio.State.Items[1].enabled)
+    assert(not studio.State.Items[6].groupPaused)
+    local roundTrip = studio.Config:PreviewPreset(studio.Config.ExportPreset("Paused", studio.State), studio.State)
+    assert(roundTrip.state.Items[1].groupPaused)
+    named("TierSwitch").Activated.fire()
+    assert(studio.State.Items[1].enabled and not studio.State.Items[6].enabled)
+    click("Exclusives  ›")
+    named("Prices_Exclusive 95").Activated.fire()
+    editField("Any finish", "99M")
+    click("Apply prices")
+    assert(#studio.State.Items == 7 and studio.State.Items[7].tier == "Exclusive 95")
+    assert(not studio.State.Items[7].finish and not studio.State.Items[7].variants)
+    click("Presets")
+    click("Overwrite with current setup", label("Original").Parent)
+    click("Cancel")
+    assert(#studio.Config.Profiles.Original.Items == 2)
+    click("Overwrite with current setup", label("Original").Parent)
+    click("Overwrite")
+    assert(studio.Config.Active == "Blank" and studio.Window.Dirty)
+    assert(#studio.Config.Profiles.Original.Items == 7 and #studio.Config.Profiles.Blank.Items == 0)
+    click("Save changes")
+    click("Duplicate", label("Original").Parent)
+    assert(studio.Config.Profiles["Original copy"].Items[6].maxGems == 6e6)
+    studio.State.Reserve = 300000
+    studio.State.Single = { name = "Egg", class = "Egg", maxGems = 1 }
+    click("New preset")
+    fill("Preset name", "Preferences")
+    click("Settings", studio.Window.Content)
+    click("Create and switch")
+    assert(studio.State.Reserve == 300000 and not studio.State.Single and #studio.State.Items == 0)
+    print("Tier prices, settings-only copies, blank presets, saved duplicates and overwrite passed")
+end
+studio.Toasts:Push("New alert")
+assert(studio.Window.AlertDot.Visible)
+named("Alerts").Activated.fire()
+assert(not studio.Window.AlertDot.Visible)
+find("TextLabel", "New alert", studio.Window.Content)
+click("Back to settings")
 assert(#studio.Toasts.Visible > 0)
 studio.Window:SetLowDetail(true)
 studio.Destroy()

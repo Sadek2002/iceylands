@@ -51,13 +51,13 @@ function MatchFeedback.new(toasts)
     local marks, seen = {}, {}
     return function(matches)
         local wanted, current = {}, {}
-        local fresh = false
+        local fresh = {}
         if matches then
             for _, match in ipairs(matches) do
                 local offer = match.offer
                 if offer.booth and offer.booth.Parent then wanted[offer.booth] = true end
                 local key = tostring(offer.sellerUserId) .. "/" .. tostring(offer.uid)
-                if seen[key] ~= offer.diamondCost then fresh = true end
+                if seen[key] ~= offer.diamondCost then table.insert(fresh, match) end
                 current[key] = offer.diamondCost
             end
         end
@@ -71,8 +71,8 @@ function MatchFeedback.new(toasts)
             if not marks[booth] then marks[booth] = outline(booth) end
         end
         seen = current
-        if fresh then toasts:Found(matches) end
-        if not matches then toasts:ClearFinds() end
+        if #fresh > 0 then toasts:Found(matches, fresh) end
+        if not matches or #matches == 0 then toasts:ClearFinds() end
     end
 end
 

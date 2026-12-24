@@ -259,7 +259,8 @@ function Presets.Items(rows)
         end
         result[i] = { name = name, uid = uid, class = class, tier = tier, finish = finish, rap = rap,
             variants = variants, maxGems = gems, partial = row.partial or nil,
-            enabled = row.enabled ~= false }
+            enabled = row.enabled ~= false,
+            groupPaused = (tier and row.enabled == false and row.groupPaused == true) or nil }
     end
     return result
 end

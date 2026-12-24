@@ -2,14 +2,26 @@ local Runtime = _G.IceylandsLoader
 local Components = Runtime.LoadModule("src/ui/Components.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local colors = Runtime.LoadModule("src/shared/Theme.lua").Colors
+local Badges = Runtime.LoadModule("src/ui/Badges.lua")
 local Picker = {}
 local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 local tiers, tierOrder = Constants.TierLabels, Constants.TierOrder
 local itemsStart = #tierOrder + 1
 
+-- Native Pet UI badges for the compact picker and selected-item cards.
+local tierIcons = {
+    Huge = "rbxassetid://17846631169",
+    Titanic = "rbxassetid://15200206892",
+    Gargantuan = "rbxassetid://107212846292795",
+    ["Exclusive 85"] = "rbxassetid://17846631605",
+    ["Exclusive 90"] = "rbxassetid://17846631442",
+    ["Exclusive 95"] = "rbxassetid://17846631307",
+}
+
 function Picker.describe(app, item)
     local entry = app.Catalog and item.name and app.Catalog.entry(item.name, item.class)
-    return (entry and entry.name) or item.name or item.uid or tiers[item.tier], entry and entry.icon
+    local icon = (entry and entry.icon) or tierIcons[item.tier]
+    return (entry and entry.name) or item.name or item.uid or tiers[item.tier], icon
 end
 
 function Picker.finishLabel(item)
@@ -19,32 +31,30 @@ function Picker.finishLabel(item)
     return nil
 end
 
-function Picker.tile(row, title, icon, tier, size)
-    local tile
-    if type(icon) == "string" and icon ~= "" then
-        tile = Instance.new("ImageLabel")
-        tile.Image = icon
-        tile.Parent = row
-    else
-        local symbol = tier and utf8.char(0x2655) or (title:match(utf8.charpattern) or "?"):upper()
-        local stars = Constants.ExclusiveLevels[tier]
-        if stars then symbol = string.rep(utf8.char(0x2605), stars) end
-        local fontSize = stars and math.min(16, math.floor(size / stars)) or (tier and 19 or 14)
-        tile = Layout.Text(row, symbol, fontSize, tier and colors.Warning or colors.AccentSoft, true)
-        tile.TextXAlignment = Enum.TextXAlignment.Center
-    end
+function Picker.tile(row, title, icon, tier, size, style)
+    local symbol = tier and utf8.char(0x2655) or (title:match(utf8.charpattern) or "?"):upper()
+    local stars = Constants.ExclusiveLevels[tier]
+    if stars then symbol = string.rep(utf8.char(0x2605), stars) end
+    local fontSize = stars and math.min(16, math.floor(size / stars)) or (tier and 19 or 14)
+    local tile = Layout.Text(row, symbol, fontSize, tier and colors.Warning or colors.AccentSoft, true)
+    tile.TextXAlignment = Enum.TextXAlignment.Center
     tile.BackgroundColor3 = colors.PanelLight
     tile.BackgroundTransparency = 0.3
     tile.Size = UDim2.fromOffset(size, size)
     tile.Position = UDim2.new(0, 8, 0.5, -size / 2)
     Layout.Round(tile, 7)
+    if tier and style ~= "native" then
+        Badges.mount(tile, tier)
+    elseif type(icon) == "string" and icon ~= "" then
+        Badges.catalog(tile, icon)
+    end
     return tile
 end
 
 function Picker.identity(parent, app, draft, change)
     local card = Components.Card(parent, 58)
     local title, icon = Picker.describe(app, draft)
-    Picker.tile(card, title, icon, draft.tier, 34)
+    Picker.tile(card, title, icon, draft.tier, 34, "native")
     local label = Layout.Text(card, title, 13, colors.Text, true)
     label.Position = UDim2.fromOffset(50, 8)
     label.Size = UDim2.new(1, -130, 0, 21)
@@ -98,7 +108,7 @@ function Picker.mount(list, app, choose, options)
         end
         if entry.label.Text ~= title or entry.icon ~= icon or entry.tier ~= draft.tier then
             if entry.tile then entry.tile:Destroy() end
-            entry.tile = Picker.tile(entry.row, title, icon, draft.tier, 28)
+            entry.tile = Picker.tile(entry.row, title, icon, draft.tier, 28, "native")
             entry.icon, entry.tier = icon, draft.tier
         end
         local showId = draft.name ~= nil and draft.name ~= title
@@ -133,7 +143,9 @@ function Picker.mount(list, app, choose, options)
             for _, tier in ipairs(tierOrder) do
                 if tiers[tier]:lower():find(query, 1, true) or tier:lower():find(query, 1, true) then
                     count += 1
-                    option(count, tiers[tier], "Pet", nil, { tier = tier, class = "Pet", finish = "Normal" })
+                    option(count, tiers[tier], "Pet", tierIcons[tier], {
+                        tier = tier, class = "Pet", finish = "Normal",
+                    })
                 end
             end
             tiersHeading.Visible = count > 0

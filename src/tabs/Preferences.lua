@@ -2,6 +2,7 @@ local Runtime = _G.IceylandsLoader
 local Components = Runtime.LoadModule("src/ui/Components.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local Presets = Runtime.LoadModule("src/core/Presets.lua")
+local AlertSettings = Runtime.LoadModule("src/ui/AlertSettings.lua")
 local Preferences = {}
 
 local colors = Runtime.LoadModule("src/shared/Theme.lua").Colors
@@ -121,6 +122,7 @@ function Preferences.Settings(page, app)
         app.State.ToastDuration = value
         app.Window:SetDirty(true)
     end)
+    AlertSettings.mount(list, page, app)
     windowControls(list, app)
 end
 

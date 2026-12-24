@@ -52,8 +52,14 @@ local function showTimeout(self, seconds)
     if self.onCoverage then self.onCoverage(coverage) end
 end
 
+local function clearHopNotice(self)
+    if self.pendingHop and self.notifier and self.notifier.ClearHop then self.notifier:ClearHop() end
+    self.pendingHop = nil
+end
+
 local function clearWait(self)
-    self.idleSince, self.pendingHop = nil, nil
+    clearHopNotice(self)
+    self.idleSince = nil
     showTimeout(self, nil)
 end
 
@@ -303,14 +309,14 @@ function Scanner:hop(state, automatic)
     return regularHop(self, version, automatic)
 end
 
-local function notify(self, message, tone)
-    if self.notifier and not self.stopped then self.notifier:Push(message, tone) end
+local function notify(self, message, tone, event, offer)
+    if self.notifier and not self.stopped then self.notifier:Push(message, tone, event, offer) end
 end
 
 local function hopNow(self, version, automatic)
     local state = self.state
     if not state then return false, "Scanner idle" end
-    self.pendingHop = nil
+    clearHopNotice(self)
     if not automatic then clearWait(self) end
     if not self.session:checkpoint() then
         clearWait(self)
@@ -318,7 +324,7 @@ local function hopNow(self, version, automatic)
     end
     if not self:current(version) then return false, "Cancelled" end
     if state.Mode == "Single" and state.Single and state.Single.name then
-        notify(self, "Searching for a server with the selected item...")
+        notify(self, "Looking for a plaza with your target.")
     end
     local moved, err = self:hop(state, automatic)
     if not automatic or self.idleSince then self.lastHop = os.clock() end
@@ -340,7 +346,7 @@ local function checkIdle(self, version, result)
     if not self.state.HopEnabled or result.present or result.blocked or result.invalid > 0
         or result.coverage.unreadable then
         if self.pendingHop and result.present and self.state.HopEnabled then
-            notify(self, "Match found. Auto hop paused.")
+            notify(self, "Staying here while a matching listing is available.")
         end
         clearWait(self)
         return
@@ -351,10 +357,10 @@ local function checkIdle(self, version, result)
     showTimeout(self, math.max(0, math.ceil(due - now)))
     if now >= due then
         local moved, err = hopNow(self, version, true)
-        if not moved and self:current(version) then notify(self, err or "Hop failed") end
+        if not moved and self:current(version) then notify(self, err or "Could not switch plazas.", nil, "Hop failed") end
     elseif not self.pendingHop and due - now <= WARNING_SECONDS then
         self.pendingHop = due
-        notify(self, ("Hop check in %ds - turn off Auto hop to cancel"):format(math.ceil(due - now)))
+        notify(self, ("Hopping in %ds if no matches appear. Stop auto hop to stay."):format(math.ceil(due - now)), nil, "Hop pending")
     end
 end
 
@@ -402,9 +408,9 @@ local function charge(self, version, offer, cost, balance, result)
         result.blocked = session.warning
     elseif self:current(version) then
         if confirmed then
-            notify(self, "Bought " .. offerSummary(offer, cost), "success")
+            notify(self, "Bought " .. offerSummary(offer, cost), "success", "Purchases", offer)
         else
-            notify(self, reason or "Purchase declined")
+            notify(self, reason or "Purchase declined", nil, "Purchase declined", offer)
         end
     end
 end
@@ -432,6 +438,12 @@ local function process(self, version, match, result)
     local balance = result.available
     if not self:current(version) then return end
     if not Wallet.canSpend(balance, cost, self.session.spent, state.Reserve, state.SessionCap) then
+        if not result.budgetOffer then
+            result.budgetOffer = offer
+            result.budgetReason = if cost > balance then "Not enough gems."
+                elseif cost > balance - (state.Reserve or 0) then "This would dip into your gem reserve."
+                else "This would exceed your session limit."
+        end
         result.budgetDenied += 1
         return
     end
@@ -467,8 +479,18 @@ local function run(self, version)
         if not result.blocked then self.lastWarning = nil end
         if result.blocked and result.blocked ~= self.lastWarning then
             self.lastWarning = result.blocked
-            notify(self, result.blocked)
+            notify(self, result.blocked, nil, "Spending paused")
         end
+        if result.budgetOffer and not result.blocked then
+            if self.budgetWarning ~= result.budgetReason then
+                notify(self, "Purchase skipped. " .. result.budgetReason, nil,
+                    "Over budget", result.budgetOffer)
+            end
+            self.budgetWarning = result.budgetReason
+        else
+            self.budgetWarning = nil
+        end
+        result.budgetOffer, result.budgetReason = nil, nil
         checkIdle(self, version, result)
     end
     return result
@@ -498,7 +520,7 @@ function Scanner:start()
         local ok, err = pcall(tick, self)
         if not ok and self.worker == worker then
             clearWait(self)
-            notify(self, tostring(err))
+            notify(self, tostring(err), nil, "Scan interrupted")
         end
     end
     task.spawn(function()

@@ -159,7 +159,19 @@ function Config:Load(name)
     return Presets.Validate(self.Profiles[name])
 end
 
-function Config:Save(name, state)
+function Config:Select(name)
+    local profile = self.Profiles[name]
+    if not profile then return nil, "Preset not found" end
+    local state, err = validate(profile)
+    if not state then return nil, err end
+    if name ~= self.Active then
+        local ok, reason = commit(self, self.Profiles, name)
+        if not ok then return nil, reason end
+    end
+    return state
+end
+
+function Config:Save(name, state, keepActive)
     name = Presets.Name(name)
     if not name then
         return false, "Invalid preset name"
@@ -168,7 +180,26 @@ function Config:Save(name, state)
     if not saved then return false, err end
     local profiles = table.clone(self.Profiles)
     profiles[name] = saved
-    return commit(self, profiles, name, self.Files and "Preset saved" or "Saved for this session")
+    return commit(self, profiles, keepActive and self.Active or name, self.Files and "Preset saved" or "Saved for this session")
+end
+
+function Config:Create(name, source, mode)
+    name = Presets.Name(name)
+    if not name then return nil, "Use a name of 1 to 32 bytes." end
+    if self.Profiles[name] then return nil, "Name taken. Use Overwrite to replace a saved preset." end
+    local state = Presets.Defaults()
+    if mode == "Settings" or mode == "Full setup" then
+        local copy, err = validate(source)
+        if not copy then return nil, err end
+        state = copy
+        if mode == "Settings" then state.Items, state.Single = {}, nil end
+    elseif mode ~= "Empty" then
+        return nil, "Select a starting point."
+    end
+    state.AutoBuy, state.HopEnabled = false, false
+    local ok, message = self:Save(name, state)
+    if not ok then return nil, message end
+    return state
 end
 
 function Config:Rename(old, new)

@@ -61,6 +61,20 @@ are per frame. They do not measure total CPU utilization or power consumption.
 
 ## Items
 
+The watchlist has shortcut cards for Huges, Titanics and Gargantuans. Switch to
+**Exclusives** for the 85%, 90% and 95% groups. Each card uses its own 48-frame
+sprite sheet where local images are supported. The picker and selected-item
+cards show the native tier badges, including one, two or three stars for
+Exclusives. Watchlist groups keep their animated artwork. Individual items
+use catalog thumbnails. A symbol remains visible if tier artwork cannot load.
+
+Choose **One price** for all six finishes or **Per variant** to give each
+finish a different maximum. A disabled price stays saved. Clear its field to
+remove it. The tier switch pauses the group and restores only the finishes
+that were on. Each separately priced finish counts toward the 100-rule limit.
+Named items keep their own rules. Overlapping legacy rules must be resolved
+in the list before editing their group.
+
 - Use **+ Add item** to search the catalog by display name or ID. Pick a result
   to fill in its class and identity. In Studio, enter the name and class manually.
 - Choose **All Huges**, **All Titanics** or **All Gargantuan** for an entire
@@ -71,14 +85,18 @@ are per frame. They do not measure total CPU utilization or power consumption.
   **Any** clears individual finishes and hides Shiny. Choosing a specific finish
   turns **Any** off. New tier rules still start at Normal.
   **Multiple** groups finishes under one price. **Add another finish** starts a
-  separate rule for the next unused finish with blank price and RAP.
+  separate rule for the next unused finish with a blank cap and no RAP override.
 - Choose **All 85% Exclusives**, **All 90% Exclusives** or **All 95% Exclusives**
   in either picker. One, two and three stars correspond to those percentages.
   Each rule has its own price and finish selection. Only pets qualify. A known
   pet ID takes priority over the display name. Unknown IDs can use a unique
   directory name. Missing or ambiguous levels do not match.
-- Enter whole gems or shorthand like `20.3M`. RAP is an optional reference
-  price you enter. **Review** shows rules with missing RAP or a cap above RAP.
+- Enter whole gems or shorthand like `20.3M`. The watchlist and item editor
+  refresh RAP from the game for specific items and individual pet finishes.
+  Type a RAP to override it, or clear the field to use live prices again.
+  Presets keep manual overrides only. Groups and multi-finish rules have no
+  single live RAP. **Review** shows rules with missing RAP or a cap above RAP.
+  RAP is advisory and never changes your maximum price.
 - Search up to 100 saved rules by name, class or UID. Select a column heading
   to sort by name, price or enabled status. Use the switch to pause a rule.
 - Watchlist names usually hold the directory id, so matching accepts the id or
@@ -243,15 +261,49 @@ Check your balance and transaction history first. To start over, switch to
 spending file requires the same confirmation because it has no account ID.
 If another window changed the file, reload before continuing.
 
+## Notifications and Discord webhooks
+
+Bottom-right notifications stay visible when the window is minimized. Tap the bell or open
+**Settings → View alerts** for up to 40 recent updates in this plaza.
+
+**Settings → Discord webhooks → Configure** offers three independent routes.
+All start off. Paste a Discord webhook URL and enable the event. You can also
+turn it on first and then paste the URL. Changes apply immediately. Switch the
+event off to replace its destination. **Show** reveals the current URL for 15
+seconds. **Hide** or minimizing the window conceals it immediately.
+
+**Send test** posts the displayed sample to the configured channel with a
+`[TEST]` label. It never triggers a purchase or changes a setting. **Delivered**
+means Discord returned a message ID. The status shows rejected URLs and
+connection errors. Delivery requires a client with HTTP request support.
+The Studio model stays offline.
+
+Item found sends up to five new listings per batch with prices. Purchases
+sends confirmed purchases. Both include catalog thumbnails when available.
+Only public asset IDs go to Roblox's thumbnail service. If the lookup fails,
+the listing text still goes to Discord. Warnings cover hop notices, budget
+issues and failures. No player, server or account identifiers are included.
+
+URLs are secrets. By default they last only until leaving the server. With
+file support, **Remember on device** stores URLs in plaintext in an account-specific
+file under `Iceylands/`. Turn it off to clear that file's contents.
+URLs are excluded from presets, JSON exports and travel state.
+
 ## Presets
 
-Enter a name to save a separate preset. Saving an existing name
-replaces that preset. **Load** restores a snapshot. **Export preset** produces
-one JSON object with `Name`, `Items` and `Settings`. Use **Copy JSON** if clipboard
-access is available. To import, paste the JSON, select **Preview** and check
-the name, item count and session limit before confirming. Import saves a new
-preset and pauses automatic actions. Duplicate names get a suffix such as
-`(2)`. Save any unsaved changes before importing.
+**New preset** defaults to **Empty**. Choose **Settings** to retain preferences
+and spending limits without the watchlist or target. **Save as** starts with
+**Full setup**, including your current edits. **Duplicate** copies the last
+saved version and leaves the active preset open. To replace another preset,
+use **Overwrite with current setup** on its row and confirm.
+
+The active card indicates unsaved changes. Load or reload a saved preset to
+switch setups with automation paused. Session spending carries over.
+**Export preset** produces JSON with `Name`, `Items` and `Settings`.
+Use **Copy JSON** when clipboard access is available. To import, paste JSON,
+select **Review** and check the name, item count and session limit before
+confirming. Import adds a saved copy without switching. Duplicate names get
+a suffix such as `(2)`.
 
 Studio uses session storage. Export JSON to keep settings across sessions.
 With local file support, the last saved preset loads from
@@ -285,6 +337,8 @@ same selection as `"variants": ["Golden"]`. Omit both fields for any finish.
 A UID is unique across rows regardless of finish.
 
 ## Tests
+
+Run `lune run tests/webhooks.luau` for isolated webhook and storage tests.
 
 Run `lune run tests/lowdetail.luau` for restoration, failure handling and camera swaps.
 Run `lune run tests/performance.luau` to check the sampler with synthetic frame data.
