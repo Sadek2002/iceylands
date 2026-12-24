@@ -558,6 +558,7 @@ click("Auto buy")
 assert(app.State.AutoBuy)
 click("", label("Auto hop").Parent)
 assert(app.State.HopEnabled and label("Hop delay (s)").Parent.Parent.Visible)
+assert(window.Frame.Visible and not app.Minimized, "Enabling Auto hop must leave the editor open")
 assert(not pcall(label, "Idle time (s)"))
 local delayBox = find("TextBox", nil, label("Hop delay (s)").Parent)
 for _, value in ipairs({ "7,5", "7", "0", "7.1", "invalid" }) do
@@ -816,6 +817,62 @@ controls.InputChanged.fire(pointer(movement, 250, 160))
 release(pointer(mouse, 250, 160))
 assert(icon.Visible and pixels == 4)
 print("Dragging, snow cleanup, bounds, tap, focus loss, reversal and reduced motion passed")
+
+-- Exercise startup with a simulated transfer, without any live services.
+do
+    pauseMotion = false
+    services.GuiService.ReducedMotionEnabled = false
+    local container = roblox.Instance.new("Folder")
+    local env = table.clone(environment)
+    local startup = {
+        CoreGui = container,
+        RunService = { IsStudio = function() return false end },
+        Players = { PlayerRemoving = signal(container, "leaving") },
+    }
+    env.game = { GetService = function(_, name) return startup[name] or assert(services[name]) end }
+    local resumed, active, showedIntro
+    local function noop() end
+    local mocks = {
+        ["src/core/Guard.lua"] = { IsAllowed = function() return true end },
+        ["src/core/LiveCatalog.lua"] = { start = noop, stop = noop, observe = noop },
+        ["src/core/Scanner.lua"] = { new = function()
+            return { session = {}, setState = noop, start = noop, stop = noop }
+        end },
+        ["src/core/TravelState.lua"] = {
+            restore = function(session)
+                active = session
+                session.State.HopEnabled = resumed
+                session.State.Mode = "Single"
+                session.State.Single = { name = "Test", class = "Pet", maxGems = 1 }
+                return false
+            end,
+            bind = function() return noop end,
+        },
+        ["src/ui/LoadingScreen.lua"] = { play = function() showedIntro = true end },
+    }
+    env._G = { IceylandsLoader = { LoadModule = function(path) return mocks[path] or loadModule(path) end } }
+    local main = luau.load(fs.readFile("src/main.lua"), { environment = env })()
+    for _, enabled in ipairs({ false, true, true }) do
+        resumed, showedIntro = enabled, false
+        main.Start()
+        local panel = active.Window.Frame
+        local snowflake = assert(active.Window.Root:FindFirstChild("MinimizedIcon"))
+        assert(active.Minimized == enabled and snowflake.Visible == enabled)
+        assert(panel.Visible == not enabled and showedIntro == not enabled)
+        if enabled then
+            local x, y = snowflake.Position.X.Offset, snowflake.Position.Y.Offset
+            snowflake.AbsoluteSize = roblox.Vector2.new(64, 64)
+            snowflake.AbsolutePosition = roblox.Vector2.new(x - 32, y - 32)
+            local tapIcon = pointer(touch, x, y)
+            snowflake.InputBegan.fire(tapIcon)
+            release(tapIcon)
+            assert(panel.Visible and not active.Minimized and not snowflake.Visible)
+            assert(active.State.HopEnabled and not active.Window.Dirty)
+        end
+        active.Destroy()
+    end
+    print("Normal startup, repeated minimized arrivals and tap to reopen passed")
+end
 
 -- Exercise the UI-only model in a separate ScreenGui with no directory or wallet.
 gui = roblox.Instance.new("ScreenGui")

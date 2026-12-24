@@ -186,6 +186,9 @@ function Main.Start()
     services.Scanner = scanner
     local dirty, resumeWarning = TravelState.restore(services)
     scanner:setState(services.State)
+    -- Only a validated resume can leave Auto hop on. Start at the icon without
+    -- playing a minimize animation or changing visibility on later edits.
+    services.Minimized = services.State.HopEnabled == true
     local app = Window.new(root, services)
     services.Window = app
     local players = game:GetService("Players")
@@ -208,7 +211,9 @@ function Main.Start()
     services.Destroy = destroy
 
     Workspace.mount(services)
-    if not services.LowDetail then LoadingScreen.play(root, config.Active, #services.State.Items) end
+    if not services.Minimized and not services.LowDetail then
+        LoadingScreen.play(root, config.Active, #services.State.Items)
+    end
     if not root.Parent then return end
     app:SetHotkey(services.State.ToggleKey)
     if resumeWarning then toasts:Push(resumeWarning) end

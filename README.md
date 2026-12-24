@@ -18,6 +18,9 @@ or purchase module is packaged.
 
 The intro shows the active preset and item count over falling pixel snow.
 The progress bar tracks the intro animation. Reduced motion skips the intro.
+When Auto hop resumes on another server, the draggable snowflake appears
+immediately. The intro is skipped and the full window stays hidden until you open it.
+Turning on Auto hop while editing keeps your current window open.
 
 Press Right Shift or the minimize button to collapse the window into a floating
 snowflake. Drag the circle with a mouse or finger and tap it to restore the

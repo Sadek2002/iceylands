@@ -55,8 +55,8 @@ function FloatingWindow.attach(root, frame, header, options)
     local frameScale = Instance.new("UIScale", frame)
     local iconScale = Instance.new("UIScale", icon)
     local progress = Instance.new("NumberValue", frame)
-    progress.Value = 1
-    local compact = false
+    local compact = not frame.Visible
+    progress.Value = compact and 0 or 1
     local hovered = false
     local transition, drag
     local viewport, windowSize, windowPosition, iconPosition
