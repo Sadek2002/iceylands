@@ -306,12 +306,19 @@ end
 -- Verify the same controls at desktop, tablet, landscape and phone sizes.
 do
     local oldSize = gui.AbsoluteSize
-    for _, size in ipairs({ {1440,900}, {900,650}, {844,390}, {390,844}, {320,568} }) do
+    for _, size in ipairs({ {1440,900}, {900,650}, {868,580}, {844,390}, {390,844}, {320,568} }) do
         gui.AbsoluteSize = roblox.Vector2.new(size[1],size[2])
         gui:GetPropertyChangedSignal("AbsoluteSize").fire()
         local panel = window.Frame
         assert(panel.BackgroundTransparency == 0 and window.Rail.BackgroundTransparency == 0)
-        assert(panel:FindFirstChild("WindowHeader").BackgroundTransparency == 0)
+        local header = panel:FindFirstChild("WindowHeader")
+        assert(header.BackgroundTransparency == 0)
+        -- In the short layout the top of the header fill crosses the scan text.
+        for _, child in ipairs(header:GetChildren()) do
+            if child:IsA("Frame") and child.Size.X.Scale == 1 and child.BackgroundTransparency == 0 then
+                assert(child.BorderSizePixel == 0, "header fills must not draw borders through the status row")
+            end
+        end
         local cap = window.Rail:FindFirstChild("RailCap")
         assert(cap.BorderSizePixel == 0, "the rail cap must not draw a line through the tab icons")
         assert(window.Tabs.Items.Button.Text == "Watchlist")
