@@ -351,7 +351,11 @@ end
 
 function Window:ShowCoverage(coverage)
     local text = "Waiting for booths..."
-    if coverage and coverage.total > 0 then
+    if coverage and coverage.hopIn then
+        local count = coverage.total > 0 and ("%d/%d booths"):format(coverage.ready, coverage.total) or "No booths"
+        local detail = coverage.hopIn == 0 and "Checking..." or ("Hop in %ds"):format(coverage.hopIn)
+        text = count .. "  •  " .. detail
+    elseif coverage and coverage.total > 0 then
         local detail = coverage.complete and ("%d offers"):format(coverage.offers) or "Loading"
         text = ("%d/%d booths  •  %s"):format(coverage.ready, coverage.total, detail)
     end

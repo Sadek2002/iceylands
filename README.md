@@ -122,26 +122,31 @@ rule in Item List, depending on the active mode. Partial rules count only in
 Manual mode. Clearing the last usable target or switching to a mode without
 one turns Auto hop off and cancels its countdown. Enable it again when ready.
 
-**Hop delay** defaults to seven seconds. The empty timer starts on the first
-complete pass with no matches. Auto hop checks every 0.5 seconds, even while
+**Hop delay** defaults to seven seconds when all visible booths are ready.
+Auto hop checks every 0.5 seconds, even while
 a server lookup or purchase is waiting for a response. These extra checks
 are read-only. Only one purchase or hop can be in flight. A busy client can
 still delay an individual check.
 
 **Booth coverage** appears in Sniping and below the minimized stop button.
-The count covers claimed booths visible to the client. A missing booth
-folder, zero claimed booths, a missing listing panel or an unreadable or
-pending row keeps the timer off. Readable offers still count during loading.
-New or replaced booths restart the wait. The live preview shows up to eight
-offers. The scanner checks the whole list.
+The count covers claimed booths visible to the client. If a booth never
+loads or no booths appear, Auto hop allows **10 seconds** for loading
+before it tries to leave. This overlaps the hop delay and cooldown. A longer
+configured wait still applies. The countdown appears beside the booth count.
+
+Partial scans still check all readable offers. After the timeout, an
+unreadable booth may contain a missed match. If all booths become ready
+before departure, the normal empty wait starts fresh. The live preview
+shows up to eight offers, while the scanner checks the whole list.
 
 Manual leaves matching listings for you. Auto buy uses the existing purchase,
 budget and retry checks. Both modes stay while a listing meets the active
 filter and price cap, even if the remaining budget prevents a purchase.
-When the last match disappears, the next complete scan starts a fresh wait.
+When the last match disappears, the next empty scan starts a fresh wait.
 
 Both automatic routes recheck coverage and matches after looking up a
-destination. A partial scan or new match cancels departure. The countdown
+destination. A new match or a change between complete and partial coverage
+cancels departure and starts a fresh wait on the next empty scan. The countdown
 warning fits inside the delay. Cooldown runs concurrently with the empty
 wait. **Hop now** remains a manual override if a booth never finishes loading.
 

@@ -21,6 +21,7 @@ local Targets = Runtime.LoadModule("src/core/Targets.lua")
 local Scanner = {}
 Scanner.__index = Scanner
 
+local BOOTH_TIMEOUT = 10
 local ATTEMPT_COOLDOWN = 8 -- seconds between purchase attempts
 local TERMINAL_CLASSES = { "Pet", "Egg" } -- classes the trading terminal indexes
 
@@ -44,8 +45,16 @@ function Scanner:current(version)
     return not self.stopped and not self.inTransit and self.generation == version
 end
 
+local function showTimeout(self, seconds)
+    local coverage = self.coverage
+    if not coverage or coverage.complete or coverage.hopIn == seconds then return end
+    coverage.hopIn = seconds
+    if self.onCoverage then self.onCoverage(coverage) end
+end
+
 local function clearWait(self)
     self.idleSince, self.pendingHop = nil, nil
+    showTimeout(self, nil)
 end
 
 -- Include manual actions and yielded calls in the same critical section.
@@ -163,8 +172,12 @@ local function capture(self, version)
         error(ok and "Missing booth coverage" or offers, 0)
     end
     local previous = self.coverage
-    if not coverage.complete then
+    if previous and previous.complete ~= coverage.complete then
+        -- Start a fresh wait when loading begins or the last booth becomes readable.
         clearWait(self)
+    elseif previous and not coverage.complete then
+        -- Keep a single deadline even when the number of stalled booths changes.
+        coverage.hopIn = previous.hopIn
     elseif previous and self.idleSince then
         -- A newly claimed or replaced booth deserves a full observation window.
         for booth, owner in pairs(coverage.owners) do
@@ -184,12 +197,23 @@ local function capture(self, version)
     return offers, coverage
 end
 
+-- The loading timeout overlaps the configured wait and cooldown.
+local function hopDeadline(self)
+    local delay = self.state.HopDelay
+    if not self.coverage.complete then delay = math.max(delay, BOOTH_TIMEOUT) end
+    local due = self.idleSince + delay
+    if self.lastHop then
+        due = math.max(due, self.lastHop + (self.state.HopCooldown or 10))
+    end
+    return due
+end
+
 -- Recheck after either kind of lookup. Only explicit Hop now bypasses the idle policy.
 local function allowDeparture(self, version, automatic)
     if not self:current(version) then return false, "Cancelled" end
     if not automatic then return true end
-    local offers, coverage = capture(self, version)
-    if not offers or not coverage.complete then return false, "Waiting for booths to load." end
+    local offers = capture(self, version)
+    if not offers then return false, "Waiting for booths to load." end
     for _, offer in ipairs(offers) do
         local cost, invalid = matchingCost(self.state, offer)
         if cost or invalid then
@@ -197,7 +221,9 @@ local function allowDeparture(self, version, automatic)
             return false, "Listing changed. Checking again."
         end
     end
-    if not self.idleSince or not self:current(version) then return false, "Scan changed. Checking again." end
+    if not self:current(version) or not self.idleSince or os.clock() < hopDeadline(self) then
+        return false, "Scan changed. Checking again."
+    end
     return true
 end
 
@@ -282,18 +308,8 @@ end
 
 local WARNING_SECONDS = 3
 
--- One deadline from the first empty scan. A recent attempt can extend the
--- deadline, but cooldown and idle time elapse together.
-local function hopDeadline(self)
-    local due = self.idleSince + self.state.HopDelay
-    if self.lastHop then
-        due = math.max(due, self.lastHop + (self.state.HopCooldown or 10))
-    end
-    return due
-end
-
 local function checkIdle(self, version, result)
-    if not self.state.HopEnabled or result.present or result.blocked or result.invalid > 0 or result.incomplete then
+    if not self.state.HopEnabled or result.present or result.blocked or result.invalid > 0 then
         if self.pendingHop and result.present and self.state.HopEnabled then
             notify(self, "Match found. Auto hop paused.")
         end
@@ -303,6 +319,7 @@ local function checkIdle(self, version, result)
     local now = os.clock()
     self.idleSince = self.idleSince or now
     local due = hopDeadline(self)
+    showTimeout(self, math.max(0, math.ceil(due - now)))
     if now >= due then
         local moved, err = hopNow(self, version, true)
         if not moved and self:current(version) then notify(self, err or "Hop failed") end

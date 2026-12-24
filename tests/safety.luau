@@ -465,7 +465,7 @@ for _, stop in ipairs({ true, false }) do
 end
 print("Stop and late matches during destination lookup passed")
 
--- An empty timer requires continuous, complete coverage, including replacement owners.
+-- Switching between partial and complete coverage starts a fresh observation window.
 do
     scanner = fresh()
     scanner.state.AutoBuy, scanner.state.HopEnabled, scanner.state.HopDelay = false, true, 7
@@ -475,7 +475,7 @@ do
         return rows, { ready = ready and 1 or 0, total = 1, complete = ready, owners = { stall = owner } }
     end
     Plaza.find = function() return "other" end
-    assert(scanner:cycle().incomplete and not scanner.idleSince)
+    assert(scanner:cycle().incomplete and scanner.idleSince == clock and scanner.coverage.hopIn == 10)
     clock += 30
     ready = true
     scanner:cycle()
@@ -486,7 +486,7 @@ do
     ready = false
     clock += 0.5
     scanner:cycle()
-    assert(hops == 0 and not scanner.idleSince and not scanner.pendingHop)
+    assert(hops == 0 and scanner.idleSince == clock and not scanner.pendingHop)
     rows = { offer("visible", 10) }
     assert(scanner:cycle().present, "a partial pass still reports visible matches")
     ready, rows = true, {}
@@ -576,3 +576,87 @@ for _, buying in ipairs({ false, true }) do
     scanner:stop()
 end
 print("Half-second observation during slow actions without duplicate side effects passed")
+
+-- Partial scans can time out on either route. Readable offers still veto the final move.
+do
+    local ready, total, lookups, late
+    Booths.readyListings = function()
+        return rows, { ready = ready, total = total, complete = total > 0 and ready == total, owners = {} }
+    end
+    local function lookup()
+        lookups += 1
+        if late then rows = { offer("last-second", 30) } end
+    end
+    Plaza.find = function() lookup() return "other" end
+    Purchase.terminalSearch = function() lookup() return true, { place_id = 1, job_id = "other" } end
+    Purchase.joinInstance = function() hops += 1 return true end
+    local function startPartial(single, count, claimed)
+        scanner = fresh()
+        scanner.state.HopEnabled, scanner.state.HopDelay, scanner.state.AutoBuy = true, 7, false
+        scanner.state.Mode = single and "Single" or "List"
+        scanner.state.Single = { name = "Dog", class = "Pet", maxGems = 90 }
+        scanner.state.IncludeWatchlist = true
+        ready, total, lookups, late, rows = count, claimed, 0, false, {}
+    end
+    for _, single in ipairs({ false, true }) do
+        for _, counts in ipairs({ { 0, 3 }, { 2, 3 }, { 0, 0 } }) do
+            startPartial(single, counts[1], counts[2])
+            for half = 0, 19 do
+                local pass = scanner:cycle()
+                assert(pass.incomplete and pass.coverage.hopIn == math.ceil(10 - half / 2))
+                assert(hops == 0 and lookups == 0)
+                clock += 0.5
+            end
+            scanner:cycle()
+            assert(hops == 1 and lookups == 1 and scanner.state.HopEnabled and charges == 0)
+        end
+        startPartial(single, 0, 3)
+        scanner:cycle()
+        clock += 10
+        late = true
+        scanner:cycle()
+        assert(lookups == 1 and hops == 0 and not scanner.idleSince)
+        clock += 20
+        assert(scanner:cycle().present and not scanner.coverage.hopIn and hops == 0)
+        late, rows = false, {}
+        scanner:cycle()
+        clock += 9.5
+        scanner:cycle()
+        assert(hops == 0)
+        clock += 0.5
+        scanner:cycle()
+        assert(hops == 1)
+    end
+    startPartial(false, 0, 3)
+    scanner:cycle()
+    clock += 9.5
+    ready = 3
+    scanner:cycle()
+    assert(not scanner.coverage.hopIn and scanner.idleSince == clock)
+    clock += 6.5
+    scanner:cycle()
+    assert(hops == 0)
+    clock += 0.5
+    scanner:cycle()
+    assert(hops == 1)
+
+    startPartial(false, 0, 3)
+    scanner.state.HopDelay, scanner.state.HopCooldown, scanner.lastHop = 12, 15, clock
+    scanner:cycle()
+    clock += 10
+    ready = 2
+    scanner:cycle()
+    assert(hops == 0 and scanner.coverage.hopIn == 5)
+    clock += 5
+    scanner:cycle()
+    assert(hops == 1)
+    startPartial(false, 0, 3)
+    scanner:cycle()
+    clock += 9.5
+    scanner.state.HopEnabled = false
+    scanner:setState(scanner.state)
+    clock += 2
+    scanner:cycle()
+    assert(hops == 0 and not scanner.idleSince and not scanner.coverage.hopIn)
+end
+print("Stalled booths time out on both routes with match, stop and cooldown guards intact")
