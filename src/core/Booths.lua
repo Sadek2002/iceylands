@@ -7,6 +7,7 @@
 -- Broadcast item shape (remote captures): { uid, data = {id, _am, tn}, class }.
 -- Both shapes are accepted by normalizeItem below.
 local Runtime = _G.IceylandsLoader
+local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 local Targets = Runtime.LoadModule("src/core/Targets.lua")
 local LiveCatalog = Runtime.LoadModule("src/core/LiveCatalog.lua")
 
@@ -35,48 +36,43 @@ end
 -- _data.pt 1 = Golden, 2 = Rainbow, nil/0 = Normal; _data.sh = Shiny.
 -- Observed combos: Golden Shiny (pt 1 + sh), Rainbow Shiny (pt 2 + sh), Shiny (sh only).
 Booths.Finishes = { "Normal", "Golden", "Rainbow", "Shiny", "Shiny Golden", "Shiny Rainbow" }
-Booths.Tiers = { "Titanic", "Huge", "Gargantuan", "Exclusive 85", "Exclusive 90", "Exclusive 95" }
+Booths.Tiers = Constants.TierOrder
 
--- Exclusive tiers are not name-based: the game stores the perk on the pet
--- directory entry (exclusiveLevel) and maps it through
--- Balancing.Constants.ExclusiveLevelMultipliers (1 = 85%, 2 = 90%, 3 = 95%).
--- Listings carry no percentage, so tiers resolve through the directory.
-local EXCLUSIVE_LEVELS = { ["Exclusive 85"] = 1, ["Exclusive 90"] = 2, ["Exclusive 95"] = 3 }
-local exclusiveLevels, exclusiveResolver
-
-function Booths.setExclusiveResolver(resolve)
-    exclusiveResolver = resolve
-    exclusiveLevels = nil
+-- Keep IDs and display names separate. A known non-exclusive ID must never
+-- inherit a level from another pet with the same name.
+local petIndex, retryAt
+local function indexPets()
+    local pets = game:GetService("ReplicatedStorage").Library.Directory.Pets
+    if typeof(pets) == "Instance" then pets = require(pets) end
+    if type(pets) ~= "table" then return nil end
+    local byId, byName, hasLevels = {}, {}, false
+    for id, pet in pairs(pets) do
+        if type(pet) == "table" then
+            local level = tonumber(pet.exclusiveLevel)
+            if level ~= 1 and level ~= 2 and level ~= 3 then level = false end
+            if level then hasLevels = true end
+            byId[id] = level
+            local name = pet.name or pet.DisplayName or pet.Name
+            if type(name) == "string" and name ~= "" then
+                if byName[name] ~= nil then byName[name] = false else byName[name] = level end
+            end
+        end
+    end
+    if hasLevels then return { byId = byId, byName = byName } end
 end
 
--- Resolves a listing id (or display name) to its exclusiveLevel. Cached from
--- the live Pets directory; tests may inject a resolver instead.
-local function exclusiveLevelOf(id)
-    if type(id) ~= "string" or id == "" then
-        return nil
+local function exclusiveLevelOf(offer)
+    if not petIndex then
+        local now = os.clock()
+        if retryAt and now < retryAt then return nil end
+        retryAt = now + 3
+        local ok, index = pcall(indexPets)
+        if not ok or not index then return nil end
+        petIndex = index
     end
-    if exclusiveResolver then
-        return exclusiveResolver(id)
-    end
-    if not exclusiveLevels then
-        exclusiveLevels = {}
-        pcall(function()
-            local RS = game:GetService("ReplicatedStorage")
-            local pets = require(RS.Library.Directory.Pets)
-            for key, pet in pairs(pets) do
-                local level = type(pet) == "table" and tonumber(pet.exclusiveLevel)
-                if level then
-                    if type(key) == "string" and exclusiveLevels[key] == nil then
-                        exclusiveLevels[key] = level
-                    end
-                    if type(pet.name) == "string" and exclusiveLevels[pet.name] == nil then
-                        exclusiveLevels[pet.name] = level
-                    end
-                end
-            end
-        end)
-    end
-    return exclusiveLevels[id]
+    local level = petIndex.byId[offer.id]
+    if level ~= nil then return level end
+    return petIndex.byName[offer.name or offer.id]
 end
 
 function Booths.finishOf(offer)
@@ -269,9 +265,9 @@ function Booths.itemMatch(target, offer)
         if offer.className ~= "Pet" then
             return false
         end
-        local level = EXCLUSIVE_LEVELS[target.tier]
+        local level = Constants.ExclusiveLevels[target.tier]
         if level then
-            if exclusiveLevelOf(offer.id) ~= level and exclusiveLevelOf(offer.name) ~= level then
+            if exclusiveLevelOf(offer) ~= level then
                 return false
             end
         else

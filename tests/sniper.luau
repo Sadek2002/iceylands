@@ -14,11 +14,11 @@ local json = {
     JSONEncode = function(_, value) return require("@lune/serde").encode("json", value) end,
 }
 
-local types = {}
+local types, directory, now = {}, {}, 0
 local mockGame = {
     GetService = function(_, service)
         if service == "Players" then return { LocalPlayer = { UserId = 1 } } end
-        if service == "ReplicatedStorage" then return { Library = { Items = { Types = types } } } end
+        if service == "ReplicatedStorage" then return { Library = { Items = { Types = types }, Directory = directory } } end
         assert(service == "HttpService")
         return json
     end,
@@ -34,6 +34,7 @@ local function loadModule(path)
             return modules[key] or loadModule(key)
         end } },
         game = mockGame,
+        os = if path == "src/core/Booths.lua" then { clock = function() return now end } else os,
         isfile = function(path) return disk[path] ~= nil end,
         readfile = function(path) return disk[path] end,
         isfolder = function() return true end,
@@ -331,17 +332,20 @@ do
     assert(Booths.itemMatch({ tier = "Titanic", variants = { "Normal", "Golden", "Shiny", "Shiny Golden", "Shiny Rainbow" } }, shinyTitanic) == true,
         "match: broad variant list")
 
-    -- Exclusive tiers: matched through the pet directory exclusiveLevel, not
-    -- the name. Resolvers are injectable for tests; live uses RS.Library.Directory.Pets.
-    Booths.setExclusiveResolver(function(id)
-        local levels = {
-            ["Tokusatsu Sabertooth"] = 1,
-            ["Sock Corgi"] = 2,
-            ["Anime Agony"] = 3,
-        }
-        return levels[id]
-    end)
     local exclusive85 = { tier = "Exclusive 85", class = "Pet" }
+    local pet = offer("x1", "Tokusatsu Sabertooth", "Pet", 50)
+    assert(not Booths.itemMatch(exclusive85, pet), "no directory at startup")
+    now += 4
+    directory.Pets = {}
+    assert(not Booths.itemMatch(exclusive85, pet), "empty directory stays retryable")
+    now += 4
+    directory.Pets = {
+        ["Tokusatsu Sabertooth"] = { exclusiveLevel = 1, name = "Shared" },
+        ["Sock Corgi"] = { exclusiveLevel = "2", name = "Shared" },
+        ["Anime Agony"] = { exclusiveLevel = 3, name = "Anime Agony" },
+        ["Regular"] = { name = "Cat" },
+        ["Wrong"] = { exclusiveLevel = 4 },
+    }
     assert(Booths.itemMatch(exclusive85, offer("x1", "Tokusatsu Sabertooth", "Pet", 50)) == true,
         "match: exclusive 85 rule hits a level 1 pet")
     assert(Booths.itemMatch({ tier = "Exclusive 90", class = "Pet" }, offer("x2", "Sock Corgi", "Pet", 50)) == true,
@@ -358,7 +362,13 @@ do
     assert(Booths.itemMatch({ tier = "Exclusive 95", class = "Pet" },
         { uid = "x7", id = "unknown-id", name = "Anime Agony", className = "Pet", diamondCost = 50 }),
         "match: exclusive rule accepts the display name when the id is unknown")
-    Booths.setExclusiveResolver(nil)
+    local exclusive95 = { tier = "Exclusive 95" }
+    for _, wrong in ipairs({ "Regular", "Sock Corgi", "Wrong" }) do
+        assert(not Booths.itemMatch(exclusive95, { className = "Pet", id = wrong, name = "Anime Agony" }))
+    end
+    assert(not Booths.itemMatch(exclusive85, { className = "Pet", id = "Missing", name = "Shared" }))
+    assert(not Booths.itemMatch({ tier = "Exclusive 85", finish = "Golden" }, pet))
+    assert(Booths.itemMatch({ tier = "Exclusive 85", variants = { "Normal", "Rainbow" } }, pet))
 
     -- Preset-shaped targets (name+uid identity) keep working with variants.
     assert(Booths.itemMatch({ name = "Titanic Dragon", uid = "u8", variants = { "Golden" } }, goldenTitanic) == true,

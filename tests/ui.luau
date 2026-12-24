@@ -496,7 +496,8 @@ do
     local function pickTier(action, text)
         click(action)
         local dialog = assert(gui:FindFirstChild("SingleItemPicker", true))
-        for _, name in ipairs({ "All Huges", "All Titanics", "All Gargantuan" }) do
+        for _, name in ipairs({ "All Huges", "All Titanics", "All Gargantuan",
+            "All 85% Exclusives", "All 90% Exclusives", "All 95% Exclusives" }) do
             find("TextLabel", name, dialog)
         end
         typeText(dialog:FindFirstChild("CatalogSearch", true), text)
@@ -548,6 +549,12 @@ do
     fill("Max per item", "2B")
     click("Set target")
     assert(app.State.Single.tier == "Gargantuan" and app.State.HopEnabled)
+    pickTier("Change", "All 95% Exclusives")
+    assert(app.SingleDraft.tier == "Exclusive 95")
+    click("Any")
+    fill("Max per item", "5M")
+    click("Set target")
+    assert(app.State.Single.tier == "Exclusive 95" and not app.State.Single.finish)
     click("Item List")
     label("Plaza hop • checks a different server in this plaza (Item List mode)")
     assert(app.State.HopEnabled)
