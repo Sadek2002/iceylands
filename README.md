@@ -139,16 +139,20 @@ Older presets keep their place ID for compatibility.
 
 ### Server changes
 
-A hop between supported servers keeps Auto buy and Auto hop exactly as
-you set them. It carries the active preset name, applied edits, watchlist,
-Single Item target, limits and session total. Unapplied editor drafts and
-server-specific listing counters stay behind. Saved presets are unchanged.
+A verified transfer between supported servers keeps Auto buy and Auto hop
+as you set them, including when you use the in-game server menu. You can
+switch without saving the preset first. The transfer carries the active
+preset name, applied edits, watchlist, Single Item target, limits and session
+total. Unapplied editor drafts and server-specific listing counters stay
+behind. Saved presets are unchanged.
 
 On arrival, startup waits for the local player and account ID before it
 opens the window or reads the saved session. The destination consumes a
 local transfer once, for the same account and a different server, within five
 minutes. An invalid transfer, conflicting spending history or unresolved
 charge prevents automatic resumption. A fresh launch still starts paused.
+If your preset has Auto hop on and no transfer arrives, a notification
+explains why the switch is off.
 
 If a teleport fails and you stay in the current server, Auto hop resumes
 checking listings. It waits for the normal empty interval and cooldown before

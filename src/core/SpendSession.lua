@@ -76,6 +76,17 @@ function Session:checkpoint()
     return true
 end
 
+-- A server-menu transfer can skip the normal pre-hop checkpoint. Refresh only
+-- when the wallet has caught up or the record could expire during the move.
+function Session:prepareTransfer(maxAge)
+    if not self.files or not self.revision or self.spent == 0 then return true end
+    local saved = game:GetService("HttpService"):JSONDecode(self.revision)
+    if saved.ceiling == self.ceiling and os.time() - saved.updated + maxAge < MAX_AGE then
+        return true
+    end
+    return self:checkpoint()
+end
+
 function Session:reset()
     local spent, pending, ceiling = self.spent, self.pending, self.ceiling
     self.spent, self.pending, self.ceiling, self.warning = 0, 0, nil, nil

@@ -167,6 +167,46 @@ transfer = earlier
 local changed = open("g", pro)
 paused(changed)
 assert(changed.Scanner.sessionSpend == 35000)
+-- The server menu can bypass Scanner:hopNow and its spending checkpoint.
+local menu = open("menu", normal, 77)
+menu.State.Mode, menu.State.HopEnabled = "Single", true
+menu.State.Single = { name = "Cat", class = "Pet", maxGems = 25000 }
+menu.State.HopDelay = 7
+assert(menu.Config:Save("Menu", menu.State))
+assert(menu.Scanner.session:reserve(5000) and menu.Scanner.session:settle(true, 45000))
+assert(menu.Scanner.session:balance(40000) == 40000 and menu.Scanner.session.ceiling == nil)
+depart(menu, normal)
+local arrived = open("arrived", normal, 77)
+assert(arrived.State.HopEnabled and not arrived.State.AutoBuy and not arrived.warning, "menu lost Auto Hop after balance settled")
+assert(arrived.Scanner.sessionSpend == 5000 and arrived.State.HopDelay == 7)
+now += 1801
+arrived.Player.OnTeleport.fire(phases.RequestedFromServer, pro)
+arrived.Player.OnTeleport.fire(phases.WaitingForServer, pro)
+arrived.Player.OnTeleport.fire(phases.Started, 0)
+arrived.Player.OnTeleport.fire(phases.InProgress, nil)
+local switched = open("switched", pro, 77)
+assert(switched.State.HopEnabled and not switched.State.AutoBuy and switched.Scanner.sessionSpend == 5000)
+switched.Player.OnTeleport.fire(phases.Started, normal)
+switched.Player.OnTeleport.fire(phases.InProgress, 0)
+assert(open("return", normal, 77).State.HopEnabled)
+local fresh = open("fresh", normal, 77)
+paused(fresh)
+assert(fresh.warning and fresh.warning:find("Auto hop", 1, true))
+fresh.State.HopEnabled = true
+fresh.Player.OnTeleport.fire(phases.RequestedFromServer, normal)
+assert(transfer ~= "" and fresh.Scanner.inTransit)
+fresh.Player.OnTeleport.fire(phases.Failed, normal)
+fresh.Player.OnTeleport.fire(phases.InProgress, 0)
+assert(transfer == "" and not fresh.Scanner.inTransit)
+fresh.Player.OnTeleport.fire(phases.WaitingForServer, normal)
+assert(transfer ~= "" and fresh.Scanner.inTransit)
+fresh.Player.OnTeleport.fire(phases.InProgress, 123)
+assert(transfer == "" and not fresh.Scanner.inTransit and fresh.Window.suspended)
+fresh.Player.OnTeleport.fire(phases.Failed, 123)
+assert(not fresh.Window.suspended)
+paused(open("unsupported", normal, 77))
+print("Manual server changes, settled balances, missing IDs and fresh starts passed")
+
 local empty = open("empty", normal, 84, true)
 empty.State.AutoBuy, empty.State.HopEnabled = true, true
 depart(empty, normal)

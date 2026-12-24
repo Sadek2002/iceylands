@@ -24,6 +24,7 @@ local function save(services, destination)
         clear()
         return
     end
+    assert(session:prepareTransfer(MAX_AGE))
     local state = assert(Config.snapshot(services.State))
     state.LowDetail = services.LowDetail == true
     local data = {
@@ -35,9 +36,12 @@ local function save(services, destination)
     Teleport:SetTeleportSetting(KEY, Http:JSONEncode(data))
 end
 
-local function take(services)
+local function take(services, savedHop)
     local text = Teleport:GetTeleportSetting(KEY)
-    if text == nil or text == "" then return false end
+    if text == nil or text == "" then
+        if savedHop then return false, "Auto hop paused. No server transfer found. Turn it on to resume." end
+        return false
+    end
     clear()
     local data = Http:JSONDecode(text)
     assert(type(data.source) == "string" and data.source ~= "" and data.source ~= game.JobId)
@@ -78,22 +82,28 @@ local function take(services)
 end
 
 function TravelState.restore(services)
+    local savedHop = services.State.HopEnabled
     services.State.AutoBuy, services.State.HopEnabled = false, false
-    local ok, dirty = pcall(take, services)
+    local ok, dirty, warning = pcall(take, services, savedHop)
     if not ok then return false, PAUSED end
-    return dirty
+    return dirty, warning
 end
 
 function TravelState.bind(services)
     local player = services.Player
     local scanner = services.Scanner
+    local pendingDestination
     local function suspend(value)
         if services.Window.SuspendGraphics then services.Window:SuspendGraphics(value) end
     end
-    local function cancel()
-        suspend(false)
+    local function clearTransfer()
+        pendingDestination = nil
         scanner:setInTransit(false)
         pcall(clear)
+    end
+    local function cancel()
+        clearTransfer()
+        suspend(false)
     end
     local function onFailure()
         local resume = scanner.inTransit and not scanner.stopped and services.State.HopEnabled
@@ -105,13 +115,17 @@ function TravelState.bind(services)
     local changed = player.OnTeleport:Connect(function(phase, destination)
         if phase == Enum.TeleportState.Failed then
             onFailure()
-        elseif phase == Enum.TeleportState.Started or phase == Enum.TeleportState.InProgress then
+        elseif phase == Enum.TeleportState.RequestedFromServer or phase == Enum.TeleportState.Started
+            or phase == Enum.TeleportState.WaitingForServer or phase == Enum.TeleportState.InProgress then
+            -- Only reuse a verified destination within this transfer.
+            if phase == Enum.TeleportState.RequestedFromServer then pendingDestination = nil end
+            if destination == nil or destination == 0 then destination = pendingDestination end
             suspend(true)
             if destination ~= Constants.PlaceIds.Normal and destination ~= Constants.PlaceIds.Pro then
-                scanner:setInTransit(false)
-                pcall(clear)
+                clearTransfer()
                 return
             end
+            pendingDestination = destination
             scanner:setInTransit(true)
             if not pcall(save, services, destination) then
                 pcall(clear)
