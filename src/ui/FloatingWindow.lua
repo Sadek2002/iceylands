@@ -127,6 +127,10 @@ function FloatingWindow.attach(root, frame, header, options)
 
     local function toggle()
         compact = not compact
+        if options then
+            options.Minimized = compact
+            if options.Window then options.Window:Refresh() end
+        end
         drag, hovered = nil, false
         if transition then
             transition:Cancel()

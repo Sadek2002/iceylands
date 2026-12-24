@@ -18,7 +18,7 @@ function PresetTab.Mount(page, services)
         end
         services.State = state
         services.ItemDraft, services.ItemIndex, services.ItemSource = nil, nil, nil
-        services.LowDetail = state.LowDetail
+        window:SetLowDetail(state.LowDetail, true)
         services.Picking, services.PickerQuery, services.MultiFinish = nil, nil, nil
         services.ItemQuery = ""
         services.ItemFilter = "All"

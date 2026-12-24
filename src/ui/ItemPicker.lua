@@ -26,6 +26,7 @@ function Picker.tile(row, title, icon, tier, size)
     tile.Size = UDim2.fromOffset(size, size)
     tile.Position = UDim2.new(0, 8, 0.5, -size / 2)
     Layout.Round(tile, 7)
+    return tile
 end
 
 function Picker.identity(parent, app, draft, change)
@@ -47,53 +48,93 @@ end
 function Picker.mount(list, app, choose)
     local search = Components.StackedField(list, "Item name", app.PickerQuery or "", "Search items or pet tiers")
     search.Name = "CatalogSearch"
-    local results = {}
-    local function add(row)
-        table.insert(results, row)
-        return row
-    end
-    local function option(title, class, icon, draft)
-        local row = add(Layout.Action(list, "", 1, 0, function() choose(draft) end))
-        row.AnchorPoint = Vector2.zero
-        row.Size = UDim2.new(1, 0, 0, 40)
-        row.BackgroundTransparency = 0.78
-        Picker.tile(row, title, icon, draft.tier, 28)
-        local label = Layout.Text(row, title, 13, colors.Text, true)
-        label.Position = UDim2.fromOffset(44, 0)
-        label.Size = UDim2.new(1, -125, 1, 0)
-        local kind = Layout.Text(row, class, 12, colors.Muted)
-        kind.Position = UDim2.new(1, -78, 0, 0)
-        kind.Size = UDim2.new(0, 70, 1, 0)
-        kind.TextXAlignment = Enum.TextXAlignment.Right
-    end
-    local function update()
-        app.PickerQuery = search.Text
-        local request = search.Text
-        local query = request:lower():match("^%s*(.-)%s*$")
-        local hits = {}
-        if app.Catalog then
-            hits = query == "" and app.Catalog.suggestions(6) or app.Catalog.search(query, 12)
+    local pool, generation = {}, 0
+    local tiersHeading = Layout.Section(list, "Pet tiers").Parent
+    local itemsHeading = Layout.Section(list, "Items").Parent
+    itemsHeading.LayoutOrder = 5
+    local empty = Layout.Section(list, "No matching items.")
+    empty.Parent.LayoutOrder = 20
+
+    local function option(slot, title, class, icon, draft)
+        local entry = pool[slot]
+        if not entry then
+            entry = {}
+            pool[slot] = entry
+            local row = Layout.Action(list, "", 1, 0, function()
+                if entry.draft and entry.generation == generation and list.Parent then
+                    choose(entry.draft)
+                end
+            end)
+            entry.row = row
+            row.AnchorPoint = Vector2.zero
+            row.Size = UDim2.new(1, 0, 0, 40)
+            row.BackgroundTransparency = 0.78
+            row.LayoutOrder = slot
+            local label = Layout.Text(row, "", 13, colors.Text, true)
+            label.Position = UDim2.fromOffset(44, 0)
+            label.Size = UDim2.new(1, -125, 1, 0)
+            local kind = Layout.Text(row, "", 12, colors.Muted)
+            kind.Position = UDim2.new(1, -78, 0, 0)
+            kind.Size = UDim2.new(0, 70, 1, 0)
+            kind.TextXAlignment = Enum.TextXAlignment.Right
+            entry.label, entry.kind = label, kind
         end
-        if not list.Parent or app.PickerQuery ~= request then return end
-        for _, row in ipairs(results) do row:Destroy() end
-        table.clear(results)
-        list.CanvasPosition = Vector2.zero
-        for _, tier in ipairs({ "Titanic", "Huge", "Gargantuan" }) do
-            if tiers[tier]:lower():find(query, 1, true) then
-                if #results == 0 then add(Layout.Section(list, "Pet tiers").Parent) end
-                option(tiers[tier], "Pet", nil, { tier = tier, class = "Pet", finish = "Normal" })
+        if entry.label.Text ~= title or entry.icon ~= icon then
+            if entry.tile then entry.tile:Destroy() end
+            entry.tile = Picker.tile(entry.row, title, icon, draft.tier, 28)
+            entry.icon = icon
+        end
+        entry.label.Text, entry.kind.Text = title, class
+        entry.draft, entry.generation = draft, generation
+        entry.row.Visible = true
+    end
+
+    local function update(immediate)
+        if not list.Parent then return end
+        generation += 1
+        local job = generation
+        app.PickerQuery = search.Text
+        local query = search.Text:lower():match("^%s*(.-)%s*$")
+        local function current()
+            return job == generation and list.Parent ~= nil
+        end
+        local function render()
+            if not current() then return end
+            local hits = {}
+            if app.Catalog then
+                hits = query == "" and app.Catalog.suggestions(6) or app.Catalog.search(query, 12, current)
+            end
+            if not current() then return end
+            list.CanvasPosition = Vector2.zero
+            local count = 0
+            for _, tier in ipairs({ "Titanic", "Huge", "Gargantuan" }) do
+                if tiers[tier]:lower():find(query, 1, true) then
+                    count += 1
+                    option(count, tiers[tier], "Pet", nil, { tier = tier, class = "Pet", finish = "Normal" })
+                end
+            end
+            tiersHeading.Visible = count > 0
+            itemsHeading.Visible = #hits > 0
+            empty.Text = app.Catalog and app.Catalog.isLoading() and "Loading catalog..." or "No matching items."
+            empty.Parent.Visible = count == 0 and #hits == 0
+            for i, hit in ipairs(hits) do
+                option(i + 5, hit.name or hit.id, hit.class, hit.icon, {
+                    class = hit.class, name = hit.id, finish = hit.class == "Pet" and "Normal" or nil,
+                })
+            end
+            for _, entry in pairs(pool) do
+                if entry.generation ~= job then
+                    entry.draft = nil
+                    entry.label.Text = ""
+                    entry.row.Visible = false
+                end
             end
         end
-        if #hits > 0 then add(Layout.Section(list, "Items").Parent) end
-        for _, hit in ipairs(hits) do
-            option(hit.name or hit.id, hit.class, hit.icon, {
-                class = hit.class, name = hit.id, finish = hit.class == "Pet" and "Normal" or nil,
-            })
-        end
-        if #results == 0 then add(Layout.Section(list, "No matching items.").Parent) end
+        if immediate or query == "" then render() else task.delay(0.12, render) end
     end
-    search:GetPropertyChangedSignal("Text"):Connect(update)
-    update()
+    search:GetPropertyChangedSignal("Text"):Connect(function() update(false) end)
+    if app.Catalog then app.Catalog.observe(list, function() update(true) end) end
+    update(true)
 end
 
 return Picker

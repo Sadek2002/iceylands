@@ -119,8 +119,65 @@ function Sniping.Mount(page, services)
     local priceBox = Components.Field(list, "Max price", state.Single and tostring(state.Single.maxGems) or "",
         "Diamonds, e.g. 20.3M", false)
     table.insert(singleControls, priceBox.Parent)
+    local selected = state.Single
+    local function detail(item)
+        local finish = item.finish or (item.variants and table.concat(item.variants, ", "))
+        if item.class and finish then return item.class .. " / " .. finish end
+        return item.class or finish or ""
+    end
+    local function describe(item)
+        local meta = detail(item)
+        return (item.name or item.uid or item.tier) .. (meta ~= "" and " / " .. meta or "")
+    end
+    local pickerRow = Layout.Row(list, 38)
+    table.insert(singleControls, pickerRow)
+    local selection = Layout.Text(pickerRow, "", 12, colors.Muted)
+    selection.Size = UDim2.new(1, -166, 1, 0)
+    local choices
+    local function closeChoices()
+        if choices then choices:Destroy() end
+        choices = nil
+        list.Visible = true
+    end
+    local function updateSelection()
+        selection.Text = selected and describe(selected) or "Custom name"
+    end
+    updateSelection()
+    nameBox:GetPropertyChangedSignal("Text"):Connect(function()
+        if selected and selected.name ~= nameBox.Text then selected = nil end
+        updateSelection()
+    end)
+    Layout.Action(pickerRow, "Copy from Items", 158, 0, function()
+        if choices then closeChoices() return end
+        choices = Layout.List(page, 0)
+        choices.BackgroundTransparency = 0
+        choices.BackgroundColor3 = colors.Background
+        choices.ZIndex = 5
+        choices.Active = true
+        list.Visible = false
+        Layout.Action(Layout.Row(choices, 40), "Cancel", 94, 0, closeChoices)
+        local count = 0
+        for _, rule in ipairs(state.Items) do
+            if rule.name and not rule.uid and not rule.partial and not rule.tier then
+                count += 1
+                Components.Button(choices, rule.name, gems(rule.maxGems) .. "  " .. detail(rule),
+                    "Choose", function()
+                        -- Copy this exact row, even when two finishes share a name.
+                        selected = Presets.Draft(rule)
+                        selected.enabled, selected.rap = nil, nil
+                        nameBox.Text, priceBox.Text = selected.name, tostring(selected.maxGems)
+                        updateSelection()
+                        closeChoices()
+                    end)
+            end
+        end
+        if count == 0 then Layout.Section(choices, "No exact named items saved.") end
+    end)
     local targetRow = Layout.Row(list, 44)
     Layout.Action(targetRow, "Clear", 90, 128, function()
+        selected = nil
+        nameBox.Text, priceBox.Text = "", ""
+        updateSelection()
         change("Single", nil)
         refreshTargetSummary()
     end)
@@ -135,13 +192,15 @@ function Sniping.Mount(page, services)
             services.Toasts:Push("Enter a valid max price, e.g. 20.3M")
             return
         end
-        local draft = state.Single and state.Single.name == name and Presets.Draft(state.Single) or { name = name }
+        local draft = selected and selected.name == name and Presets.Draft(selected) or { name = name }
         draft.maxGems = maxGems
         local target, err = Presets.Target(draft)
         if not target then
             services.Toasts:Push(err or "Invalid target")
             return
         end
+        selected = target
+        updateSelection()
         change("Single", target)
         refreshTargetSummary()
     end, "primary")
@@ -149,7 +208,7 @@ function Sniping.Mount(page, services)
     refreshTargetSummary = function()
         local target = state.Single
         if target then
-            targetSummary.Text = ("Target: %s • max %s"):format(target.name or target.uid or target.tier, gems(target.maxGems))
+            targetSummary.Text = ("Target: %s • max %s"):format(describe(target), gems(target.maxGems))
             targetSummary.TextColor3 = colors.Success
         else
             targetSummary.Text = "No target selected • Single Item mode is idle"
@@ -228,43 +287,39 @@ function Sniping.Mount(page, services)
     local offersLayout = Instance.new("UIListLayout")
     offersLayout.FillDirection = Enum.FillDirection.Vertical
     offersLayout.Parent = offersBox
-    local function offerRow(parent, text, color)
-        local label = Layout.Text(parent, text, 12, color)
-        label.Size = UDim2.new(1, 0, 0, 22)
-        return label
+    local rows = {}
+    local function show(index, text, color)
+        local label = rows[index]
+        if not label then
+            label = Layout.Text(offersBox, "", 12, color)
+            label.Size = UDim2.new(1, 0, 0, 22)
+            label.LayoutOrder = index
+            rows[index] = label
+        end
+        if label.Text ~= text then label.Text = text end
+        if label.TextColor3 ~= color then label.TextColor3 = color end
+        label.Visible = true
     end
 
-    local function refreshOffers()
+    services.Window:Poll(offersBox, function(current)
         local ok, results = pcall(function()
             local Booths = Runtime.LoadModule("src/core/Booths.lua")
             return Booths.readyListings(8)
         end)
-        for _, child in ipairs(offersBox:GetChildren()) do
-            if child:IsA("TextLabel") then
-                child:Destroy()
+        if not current() then return end
+        local count = 1
+        if not ok then
+            show(1, "Offer scan failed", colors.Danger)
+        elseif #results == 0 then
+            show(1, "No ready offers", colors.Muted)
+        else
+            count = #results
+            for i, offer in ipairs(results) do
+                show(i, offerLabel(offer), i == 1 and colors.AccentSoft or colors.Text)
             end
         end
-        if not ok then
-            offerRow(offersBox, "Offer scan failed", colors.Danger)
-            offersBox.Size = UDim2.new(1, 0, 0, 22)
-            return
-        end
-        if #results == 0 then
-            offerRow(offersBox, "No ready offers", colors.Muted)
-            offersBox.Size = UDim2.new(1, 0, 0, 22)
-            return
-        end
-        for i, offer in ipairs(results) do
-            offerRow(offersBox, offerLabel(offer), i == 1 and colors.AccentSoft or colors.Text)
-        end
-        offersBox.Size = UDim2.new(1, 0, 0, #results * 22)
-    end
-
-    task.spawn(function()
-        while offersBox.Parent do
-            pcall(refreshOffers)
-            task.wait(3)
-        end
+        for i = count + 1, #rows do rows[i].Visible = false end
+        offersBox.Size = UDim2.new(1, 0, 0, count * 22)
     end)
 end
 

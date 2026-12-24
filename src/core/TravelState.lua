@@ -81,7 +81,11 @@ end
 
 function TravelState.bind(services)
     local scanner = services.Scanner
+    local function suspend(value)
+        if services.Window.SuspendGraphics then services.Window:SuspendGraphics(value) end
+    end
     local function cancel()
+        suspend(false)
         scanner:setInTransit(false)
         pcall(clear)
     end
@@ -89,8 +93,10 @@ function TravelState.bind(services)
         if phase == Enum.TeleportState.Failed then
             cancel()
         elseif phase == Enum.TeleportState.Started or phase == Enum.TeleportState.InProgress then
+            suspend(true)
             if destination ~= Constants.PlaceIds.Normal and destination ~= Constants.PlaceIds.Pro then
-                cancel()
+                scanner:setInTransit(false)
+                pcall(clear)
                 return
             end
             scanner:setInTransit(true)

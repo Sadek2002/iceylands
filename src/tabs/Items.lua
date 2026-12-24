@@ -159,7 +159,7 @@ function Watchlist.Mount(page, app)
         local meta = item.class or item.tier or "Item"
         if finish then meta ..= "  /  " .. finish:gsub("Golden", "Gold") end
         if item.partial then meta ..= "  /  Partial (manual only)" end
-        Picker.tile(row, titleText, icon, item.tier, 36)
+        local tile = Picker.tile(row, titleText, icon, item.tier, 36)
         local label = cell(row, titleText, 52, priceX - 60, colors.Text, true)
         label.Position = UDim2.fromOffset(52, 9)
         label.Size = UDim2.new(1, priceX - 60, 0, 23)
@@ -188,10 +188,27 @@ function Watchlist.Mount(page, app)
             if app.ItemSort == "Status" then sortRows() end
             if app.ItemFilter == "Enabled" or app.ItemFilter == "Disabled" then filter(false) end
         end, app)
-        table.insert(rows, { index = i, row = row, item = item, name = label, warn = warn,
+        table.insert(rows, { index = i, row = row, item = item, name = label, warn = warn, tile = tile, icon = icon, meta = meta,
             text = (titleText .. " " .. meta .. " " .. (item.name or "") .. " " .. (item.uid or "")):lower() })
     end
     sortRows()
+    if app.Catalog then
+        app.Catalog.observe(list, function()
+            if not list.Parent then return end
+            for _, record in ipairs(rows) do
+                local item = record.item
+                local name, icon = Picker.describe(app, item)
+                if name ~= record.name.Text or icon ~= record.icon then
+                    record.tile:Destroy()
+                    record.tile = Picker.tile(record.row, name, icon, item.tier, 36)
+                    record.icon, record.name.Text = icon, name
+                    record.text = (name .. " " .. record.meta .. " " .. (item.name or "") .. " " .. (item.uid or "")):lower()
+                end
+            end
+            sortRows()
+            filter(false)
+        end)
+    end
     search:GetPropertyChangedSignal("Text"):Connect(function() filter(true) end)
     filter(false)
 end

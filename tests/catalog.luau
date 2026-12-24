@@ -73,3 +73,51 @@ suggestions[1].id = "Changed"
 assert(catalog.suggestions(1)[1].id == original)
 assert(#catalog.search("   ") == 0 and before == calls)
 print("Delayed directories, collisions, refresh rollback and sorted search parity passed")
+
+-- Exercise the interactive build with a deterministic clock and scheduler.
+local queue, slices, now = {}, 0, 0
+local function drain()
+    while #queue > 0 do
+        local thread = table.remove(queue, 1)
+        local ok, err = coroutine.resume(thread)
+        assert(ok, tostring(err))
+        if coroutine.status(thread) ~= "dead" then
+            table.insert(queue, thread)
+            slices += 1
+        end
+    end
+end
+local async = luau.load(fs.readFile("src/core/LiveCatalog.lua"), { environment = {
+    game = { GetService = function() return { Library = { Items = { Types = types } } } end },
+    os = { clock = function() now += 0.0004 return now end },
+    task = {
+        defer = function(fn) table.insert(queue, coroutine.create(fn)) end,
+        wait = coroutine.yield,
+    },
+} })()
+local notifications = 0
+local view = { Destroying = { Once = function(self, fn) self.remove = fn end } }
+async.observe(view, function() notifications += 1 end)
+async.start()
+assert(not async.names())
+drain()
+assert(slices > 10 and notifications == 1)
+local all = async.search("item", 20000)
+assert(#all == 10000)
+for i, row in ipairs(all) do assert(row.id == ("Item %05d"):format(i)) end
+local old = async.names()
+types.ToolEnchant = { Directory = { Late = { Name = "Tool", goldenThumbnail = "gold" } } }
+local worker = coroutine.create(async.refresh)
+assert(coroutine.resume(worker) and coroutine.status(worker) == "suspended")
+assert(async.names() == old and async.name("Late", "ToolEnchant") == nil)
+table.insert(queue, worker)
+drain()
+assert(notifications == 2 and async.names() ~= old and async.icon("Late", "ToolEnchant") == "gold")
+assert(#async.search("late", 5) == 3)
+view.Destroying.remove()
+local stopped = coroutine.create(async.refresh)
+assert(coroutine.resume(stopped) and coroutine.status(stopped) == "suspended")
+async.stop()
+local ok, published = coroutine.resume(stopped)
+assert(ok and not published and coroutine.status(stopped) == "dead" and notifications == 2)
+print("Sliced sort, snapshot isolation, additional classes and cancellation passed")

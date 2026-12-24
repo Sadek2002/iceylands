@@ -180,20 +180,26 @@ function Main.Start()
     }
     toasts:Configure(services)
 
-    task.defer(services.Catalog.names)
+    services.Catalog.start()
+    root.Destroying:Once(services.Catalog.stop)
     local scanner = Scanner.new(toasts)
     services.Scanner = scanner
     local dirty, resumeWarning = TravelState.restore(services)
     scanner:setState(services.State)
     local app = Window.new(root, services)
     services.Window = app
+    local players = game:GetService("Players")
+    local leaving = players.PlayerRemoving:Connect(function(player)
+        if player == players.LocalPlayer then app:SuspendGraphics(true) end
+    end)
+    root.Destroying:Once(function() leaving:Disconnect() end)
     app:SetDirty(dirty)
     local disconnect = TravelState.bind(services)
 
     local function destroy()
+        app:Destroy()
         disconnect()
         scanner:stop()
-        app:Destroy()
         if getgenv then
             getgenv().IceylandsDestroy = nil
         end
@@ -202,7 +208,7 @@ function Main.Start()
     services.Destroy = destroy
 
     Workspace.mount(services)
-    LoadingScreen.play(root, config.Active, #services.State.Items)
+    if not services.LowDetail then LoadingScreen.play(root, config.Active, #services.State.Items) end
     if not root.Parent then return end
     app:SetHotkey(services.State.ToggleKey)
     if resumeWarning then toasts:Push(resumeWarning) end
