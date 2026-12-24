@@ -24,6 +24,7 @@ Scanner.__index = Scanner
 
 local BOOTH_TIMEOUT = 10
 local ATTEMPT_COOLDOWN = 8 -- seconds between purchase attempts
+local BUSY_RETRY = 2 -- seconds to wait when the server says a transaction is in progress
 local TERMINAL_CLASSES = { "Pet", "Egg" } -- classes the trading terminal indexes
 
 function Scanner.new(notifier)
@@ -384,9 +385,20 @@ local function charge(self, version, offer, cost, balance, result)
         session:settle(false, balance)
         return
     end
-    self.attempts[offer.uid] = (self.attempts[offer.uid] or 0) + 1
     local ok, confirmed, reason = pcall(Purchase.purchase, offer)
     if not ok or type(confirmed) ~= "boolean" then confirmed = nil end
+    local busy = confirmed == false and type(reason) == "string"
+        and reason:find("Transaction already in progress", 1, true) ~= nil
+    if busy then
+        -- Another transaction holds the seller's booth (often the buyer's own
+        -- manual purchase). Wait it out without consuming a listing attempt.
+        session:settle(false, balance)
+        self.sessionSpend = session.spent
+        result.sessionSpend = session.spent
+        self.nextAttempt = os.clock() + BUSY_RETRY
+        return
+    end
+    self.attempts[offer.uid] = (self.attempts[offer.uid] or 0) + 1
     -- A switch or stop cannot undo a charge already sent.
     local saved = session:settle(confirmed, balance)
     self.sessionSpend = session.spent

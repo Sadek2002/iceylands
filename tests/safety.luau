@@ -59,6 +59,7 @@ Purchase.purchase = function()
     charges += 1
     if suspend then coroutine.yield() end
     if outcome == "throw" then error("Interrupted") end
+    if outcome == "busy" then return false, "Transaction already in progress!" end
     return outcome
 end
 local Plaza = load("src/core/Plaza.lua")
@@ -98,6 +99,10 @@ assert(Purchase.outcome(true, true) == true)
 assert(Purchase.outcome(true, false) == false)
 assert(Purchase.outcome(true, nil) == nil and Purchase.outcome(true, {}) == nil)
 assert(Purchase.outcome(false, "timeout") == nil)
+assert(select(2, Purchase.outcome(true, false)) == "Purchase declined")
+assert(select(2, Purchase.outcome(true, false, "Unable to purchase. That listing has expired!"))
+    == "Unable to purchase. That listing has expired!", "server decline reasons pass through")
+assert(select(2, Purchase.outcome(true, false, 42)) == "Purchase declined")
 
 local scanner = fresh()
 rows[2] = offer("b", 40)
@@ -139,7 +144,17 @@ assert(scanner:cycle().purchases == 0 and charges == 1)
 clock += 9
 scanner:cycle()
 assert(scanner:cycle().exhausted == 1 and charges == 2)
-print("Whole amounts, projected reserve, retries and denial accounting passed")
+-- A busy transaction (the buyer's own manual purchase) must not consume a
+-- listing attempt; the scanner waits briefly and retries the same offer.
+scanner = fresh()
+outcome = "busy"
+local busyResult = scanner:cycle()
+assert(busyResult.purchases == 0 and busyResult.blocked == nil and charges == 1)
+assert(not scanner.attempts.a and scanner.sessionSpend == 0, "busy leaves the attempt count alone")
+clock += 3
+outcome = true
+assert(scanner:cycle().purchases == 1 and charges == 2 and scanner.attempts.a == 1)
+print("Whole amounts, projected reserve, retries, busy transactions and denial accounting passed")
 
 scanner = fresh()
 scanner.state.SessionCap = 50
