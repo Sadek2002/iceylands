@@ -67,6 +67,19 @@ function Window.new(root, services)
     Layout.Round(square, 2)
     self.StopHop = stop
 
+    local status = Layout.Text(root, "", 12, colors.Text, true)
+    status.Name = "BoothCoverage"
+    status.AnchorPoint = Vector2.new(0.5, 0)
+    status.Size = UDim2.fromOffset(204, 28)
+    status.TextXAlignment = Enum.TextXAlignment.Center
+    status.ZIndex = 5
+    status.Visible = false
+    Layout.FloatingSurface(status, 0.24)
+    self.ScanStatus = status
+    if services.Scanner then
+        services.Scanner.onCoverage = function(coverage) self:ShowCoverage(coverage) end
+    end
+
     local frame = Instance.new("Frame")
     frame.Name = "MainWindow"
     frame.Visible = not services.Minimized
@@ -258,6 +271,7 @@ end
 function Window:Destroy()
     if self.Destroyed then return end
     self.Destroyed = true
+    if self.Services.Scanner then self.Services.Scanner.onCoverage = nil end
     local ok, reason = self.Graphics:Stop()
     if not ok then
         local graphics = self.Graphics
@@ -268,7 +282,8 @@ function Window:Destroy()
         end)
     end
     if self.Root.Parent then
-        self.Backdrop.Visible, self.Restore.Visible, self.StopHop.Visible = false, false, false
+        self.Backdrop.Visible, self.Restore.Visible = false, false
+        self.StopHop.Visible, self.ScanStatus.Visible = false, false
         if self.Root.DisplayOrder == self.Raised then self.Root.DisplayOrder = self.NormalOrder end
         self.Root:SetAttribute("LowDetailActive", nil)
     end
@@ -334,6 +349,20 @@ function Window:SetLowDetail(value, loading)
     end
 end
 
+function Window:ShowCoverage(coverage)
+    local text = "Waiting for booths..."
+    if coverage and coverage.total > 0 then
+        local detail = coverage.complete and ("%d offers"):format(coverage.offers) or "Loading"
+        text = ("%d/%d booths  •  %s"):format(coverage.ready, coverage.total, detail)
+    end
+    local color = coverage and coverage.complete and colors.AccentSoft or colors.Text
+    self.ScanStatus.Text, self.ScanStatus.TextColor3 = text, color
+    if self.ScanLabel then
+        self.ScanLabel.Text = Targets.blockReason(self.Services.State) or text
+        self.ScanLabel.TextColor3 = color
+    end
+end
+
 function Window:Refresh()
     local items = self.Services.State.Items
     local enabled = 0
@@ -356,7 +385,10 @@ function Window:Refresh()
     local top = self.Compact and 60 or 12
     self.StopHop.Visible = state.HopEnabled and self.Services.Minimized == true
     self.StopHop.Position = UDim2.new(0.5, 0, 0, top)
-    self.Restore.Position = UDim2.new(0.5, 0, 0, top + (self.StopHop.Visible and 52 or 0))
+    self.ScanStatus.Visible = self.StopHop.Visible
+    self.ScanStatus.Position = UDim2.new(0.5, 0, 0, top + 50)
+    self:ShowCoverage(self.Services.Scanner and self.Services.Scanner.coverage)
+    self.Restore.Position = UDim2.new(0.5, 0, 0, top + (self.StopHop.Visible and 86 or 0))
     if active and not self.Raised then
         self.NormalOrder = self.Root.DisplayOrder
         self.Raised = math.max(100, self.NormalOrder)
@@ -450,7 +482,7 @@ end
 function Window:SelectTab(name)
     local tab = assert(self.Tabs[name], name)
     local switching = self.Selected and self.Selected ~= name
-    self.OnHopStopped = nil
+    self.OnHopStopped, self.ScanLabel = nil, nil
     self.Selected = name
     self.PageName.Text = name
     self.Save.Visible = name ~= "Presets" and not (name == "Items" and self.Services.ItemDraft)

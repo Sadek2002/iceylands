@@ -64,6 +64,9 @@ function Sniping.Mount(page, services)
             services.Toasts:Push(tostring(result))
         elseif result.blocked then
             services.Toasts:Push(result.blocked)
+        elseif result.incomplete and result.purchases == 0 then
+            services.Toasts:Push(("Waiting for booths. %d/%d ready."):format(
+                result.coverage.ready, result.coverage.total))
         elseif result.purchases > 0 then
             services.Toasts:Push(("Bought %d offer(s), session spend %s"):format(
                 result.purchases, gems(result.sessionSpend)), "success")
@@ -85,6 +88,10 @@ function Sniping.Mount(page, services)
             services.Toasts:Push(err or "hop failed")
         end
     end, "primary")
+    local status = Layout.Text(list, "", 12, colors.AccentSoft, true)
+    status.Size = UDim2.new(1, 0, 0, 20)
+    services.Window.ScanLabel = status
+    services.Window:ShowCoverage(services.Scanner and services.Scanner.coverage)
     local listing = Layout.Row(list, 76)
     slider(listing, 0, "ScanInterval", "Scan interval (s)", "When Auto hop is off.")
     slider(listing, 1, "MaxTriesPerListing", "Attempt limit", "Attempts per listing.")
@@ -207,6 +214,8 @@ function Sniping.Mount(page, services)
 
     services.Window:Poll(offersBox, function(current)
         local ok, results = pcall(function()
+            local scanner = services.Scanner
+            if scanner and scanner.preview then return scanner.preview end
             local Booths = Runtime.LoadModule("src/core/Booths.lua")
             return Booths.readyListings(8)
         end)

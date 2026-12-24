@@ -109,7 +109,7 @@ determines the hop destination. In each server, both the target and enabled
 watchlist rules count for Manual alerts, Auto buy and the Auto hop countdown.
 A listing that matches several rules uses the lowest matching maximum and
 is processed once. Turn this switch off for target-only checks. An applied
-target is still required. Item List mode keeps its usual first-match order.
+target is still required. Item List mode also uses the lowest matching cap.
 An older Single Item session already in transit keeps target-only checks
 until you turn on **Include watchlist**.
 
@@ -122,18 +122,28 @@ rule in Item List, depending on the active mode. Partial rules count only in
 Manual mode. Clearing the last usable target or switching to a mode without
 one turns Auto hop off and cancels its countdown. Enable it again when ready.
 
-**Hop delay** is the whole wait with zero matching listings. While Auto hop is
-on, checks run every 0.5 seconds, one at a time. Manual leaves matching listings
-for you. Auto buy uses the existing purchase, budget and retry checks. Both
-modes stay while any listing meets the active filter and maximum price, even
-if the remaining budget prevents a purchase. Above-limit listings do not count.
+**Hop delay** defaults to seven seconds. The empty timer starts on the first
+complete pass with no matches. Auto hop checks every 0.5 seconds, even while
+a server lookup or purchase is waiting for a response. These extra checks
+are read-only. Only one purchase or hop can be in flight. A busy client can
+still delay an individual check.
 
-When the last match sells or disappears, the next empty check starts a fresh
-wait. A match arriving before departure cancels the countdown. With a 7-second
-delay, the warning falls inside those 7 seconds. A named target may take
-additional time to find a server. Load times and long-running operations can
-also affect timing. Cooldown sets the minimum interval after an attempt in the
-same server and runs concurrently with the empty wait.
+**Booth coverage** appears in Sniping and below the minimized stop button.
+The count covers claimed booths visible to the client. A missing booth
+folder, zero claimed booths, a missing listing panel or an unreadable or
+pending row keeps the timer off. Readable offers still count during loading.
+New or replaced booths restart the wait. The live preview shows up to eight
+offers. The scanner checks the whole list.
+
+Manual leaves matching listings for you. Auto buy uses the existing purchase,
+budget and retry checks. Both modes stay while a listing meets the active
+filter and price cap, even if the remaining budget prevents a purchase.
+When the last match disappears, the next complete scan starts a fresh wait.
+
+Both automatic routes recheck coverage and matches after looking up a
+destination. A partial scan or new match cancels departure. The countdown
+warning fits inside the delay. Cooldown runs concurrently with the empty
+wait. **Hop now** remains a manual override if a booth never finishes loading.
 
 Drag the slider or type seconds in half-second steps. When loading older
 profiles with the original 45-second idle setting and an edited, positive

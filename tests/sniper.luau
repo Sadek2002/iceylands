@@ -131,6 +131,62 @@ do
     assert(#calls == 1 and calls[1] == "hop", "hop: Single without target falls back to a plain hop")
 end
 
+-- Simulated booth trees exercise the real traversal without any game services.
+do
+    local Booths = modules["src/core/Booths.lua"]
+    local function child(class, parent)
+        local object = roblox.Instance.new(class)
+        object.Parent = parent
+        return object
+    end
+    local folder = child("Folder")
+    local listings = {}
+    local function scan(limit)
+        return Booths.scan(folder, 100, function(button) return listings[button:GetDebugId()] end, limit)
+    end
+    local _, missing = Booths.scan(nil, 100)
+    assert(not missing.complete and missing.total == 0)
+    local unclaimed = child("Model", folder)
+    local _, empty = scan()
+    assert(not empty.complete and empty.total == 0 and unclaimed)
+    local booth = child("Model", folder)
+    booth:SetAttribute("Owner", 42)
+    local _, loading = scan()
+    assert(not loading.complete and loading.total == 1 and loading.ready == 0)
+    local scroll = child("ScrollingFrame", child("SurfaceGui", booth))
+    scroll.Name = "PetScroll"
+    child("UIListLayout", scroll)
+    local _, ready = scan()
+    assert(ready.complete and ready.ready == 1)
+    local row = child("Frame", scroll)
+    local _, partial = scan()
+    assert(not partial.complete)
+    local button = child("TextButton", row)
+    button.Name = "Buy"
+    local _, unreadable = scan()
+    assert(not unreadable.complete)
+    listings[button:GetDebugId()] = { ReadyTimestamp = 101, DiamondCost = 25, Item = { data = { id = "Cat" }, class = "Pet" } }
+    local waiting, pending = scan()
+    assert(#waiting == 0 and not pending.complete)
+    listings[button:GetDebugId()].ReadyTimestamp = 100
+    local other = child("Model", folder)
+    other:SetAttribute("Owner", 84)
+    local readable, mixed = scan()
+    assert(#readable == 1 and readable[1].id == "Cat" and not mixed.complete and mixed.ready == 1 and mixed.total == 2)
+    other:Destroy()
+    for i = 1, 20 do
+        local frame = child("Frame", scroll)
+        frame.Name = tostring(i)
+        local buy = child("TextButton", frame)
+        buy.Name = "Buy"
+        listings[buy:GetDebugId()] = { ReadyTimestamp = 90, DiamondCost = i, Item = { data = { id = "Other" }, class = "Pet" } }
+    end
+    local full, covered = scan()
+    assert(covered.complete and #full == 21 and full[21].id == "Cat" and #scan(8) == 8)
+    folder:Destroy()
+    print("Missing, incomplete, unclaimed and delayed booths and full listing coverage passed")
+end
+
 -- Offer matching: exact identity, finish variants, pet tier categories.
 do
     local Booths = modules["src/core/Booths.lua"]
@@ -239,7 +295,7 @@ do
         return {
             { uid = "aaa111", id = "Titanic Dragon", amount = 1, diamondCost = 2_000_000, className = "Pet" },
             { uid = "bbb222", id = "Titanic Dragon", amount = 2, diamondCost = 1_500_000, className = "Pet" },
-        }
+        }, { ready = 1, total = 1, complete = true, owners = { stall = 1 } }
     end
     Purchase.purchase = function(offer)
         purchases[#purchases + 1] = offer.uid

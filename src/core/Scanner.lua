@@ -44,6 +44,10 @@ function Scanner:current(version)
     return not self.stopped and not self.inTransit and self.generation == version
 end
 
+local function clearWait(self)
+    self.idleSince, self.pendingHop = nil, nil
+end
+
 -- Include manual actions and yielded calls in the same critical section.
 local function exclusive(self, fn)
     if self.stopped then return nil, "Stopped" end
@@ -53,7 +57,7 @@ local function exclusive(self, fn)
     local ok, value, reason = pcall(fn, self, self.generation)
     self.busy = false
     if not ok then
-        self.idleSince, self.pendingHop = nil, nil
+        clearWait(self)
         error(value, 0)
     end
     return value, reason
@@ -142,19 +146,67 @@ local function matchingCost(state, offer)
     return nil
 end
 
+-- Publish the same snapshot used for decisions. Only the preview is trimmed.
+local function capture(self, version)
+    if self.reading then
+        clearWait(self)
+        return nil
+    end
+    self.reading = true
+    local ok, offers, coverage = pcall(Booths.readyListings)
+    self.reading = false
+    if not self:current(version) then return nil end
+    if not ok or not coverage then
+        clearWait(self)
+        self.coverage, self.preview = nil, nil
+        if self.onCoverage then self.onCoverage(nil) end
+        error(ok and "Missing booth coverage" or offers, 0)
+    end
+    local previous = self.coverage
+    if not coverage.complete then
+        clearWait(self)
+    elseif previous and self.idleSince then
+        -- A newly claimed or replaced booth deserves a full observation window.
+        for booth, owner in pairs(coverage.owners) do
+            if previous.owners[booth] ~= owner then
+                clearWait(self)
+                break
+            end
+        end
+    end
+    coverage.offers = #offers
+    self.coverage = coverage
+    self.preview = table.move(offers, 1, math.min(8, #offers), 1, {})
+    if self.onCoverage and (not previous or previous.ready ~= coverage.ready
+        or previous.total ~= coverage.total or previous.offers ~= coverage.offers) then
+        self.onCoverage(coverage)
+    end
+    return offers, coverage
+end
+
+-- Recheck after either kind of lookup. Only explicit Hop now bypasses the idle policy.
+local function allowDeparture(self, version, automatic)
+    if not self:current(version) then return false, "Cancelled" end
+    if not automatic then return true end
+    local offers, coverage = capture(self, version)
+    if not offers or not coverage.complete then return false, "Waiting for booths to load." end
+    for _, offer in ipairs(offers) do
+        local cost, invalid = matchingCost(self.state, offer)
+        if cost or invalid then
+            clearWait(self)
+            return false, "Listing changed. Checking again."
+        end
+    end
+    if not self.idleSince or not self:current(version) then return false, "Scan changed. Checking again." end
+    return true
+end
+
 local function regularHop(self, version, automatic)
     local job, reason = Plaza.find(self.lastPlaza)
     if not self:current(version) then return false, "Cancelled" end
     if not job then return false, reason end
-
-    -- The public list request yields. A new match gets priority over departure.
-    if automatic then
-        for _, offer in ipairs(Booths.readyListings()) do
-            local cost, invalid = matchingCost(self.state, offer)
-            if cost or invalid then return false, "Listing changed. Checking again." end
-        end
-        if not self:current(version) then return false, "Cancelled" end
-    end
+    local allowed, err = allowDeparture(self, version, automatic)
+    if not allowed then return false, err end
 
     -- OnTeleport can fire before the call returns.
     self.lastPlaza = job
@@ -182,6 +234,8 @@ function Scanner:hop(state, automatic)
             end
             if result then
                 if type(result.place_id) == "number" and type(result.job_id) == "string" then
+                    local allowed, reason = allowDeparture(self, version, automatic)
+                    if not allowed then return false, reason end
                     local joined, err = Purchase.joinInstance(
                         result.place_id, result.job_id, result.booth, candidate.stackKey, candidate.className)
                     if joined then
@@ -205,14 +259,19 @@ end
 local function hopNow(self, version, automatic)
     local state = self.state
     if not state then return false, "Scanner idle" end
-    self.pendingHop, self.idleSince = nil, nil
-    if not self.session:checkpoint() then return false, self.session.warning end
+    self.pendingHop = nil
+    if not automatic then clearWait(self) end
+    if not self.session:checkpoint() then
+        clearWait(self)
+        return false, self.session.warning
+    end
     if not self:current(version) then return false, "Cancelled" end
     if state.Mode == "Single" and state.Single and state.Single.name then
         notify(self, "Searching for a server with the selected item...")
     end
     local moved, err = self:hop(state, automatic)
-    self.lastHop = os.clock()
+    if not automatic or self.idleSince then self.lastHop = os.clock() end
+    clearWait(self)
     if moved then self.attempts, self.found = {}, {} end
     return moved, err
 end
@@ -234,11 +293,11 @@ local function hopDeadline(self)
 end
 
 local function checkIdle(self, version, result)
-    if not self.state.HopEnabled or result.present or result.blocked or result.invalid > 0 then
+    if not self.state.HopEnabled or result.present or result.blocked or result.invalid > 0 or result.incomplete then
         if self.pendingHop and result.present and self.state.HopEnabled then
             notify(self, "Match found. Auto hop paused.")
         end
-        self.idleSince, self.pendingHop = nil, nil
+        clearWait(self)
         return
     end
     local now = os.clock()
@@ -253,8 +312,7 @@ local function checkIdle(self, version, result)
     end
 end
 
--- Keep one worker. A slow manual scan preference must not delay a newly
--- enabled watch. While waiting, only check for configuration changes.
+-- The scan interval is measured from the start of the previous pass.
 local function waitForScan(self, worker, started)
     local state, version = self.state, self.generation
     local interval = state and (state.ScanInterval or 1.5) or 5
@@ -345,12 +403,15 @@ local function run(self, version)
     local result = { scanned = 0, purchases = 0, sessionSpend = self.session.spent,
         exhausted = 0, budgetDenied = 0, eligible = 0, invalid = 0 }
     if not state or Targets.blockReason(state) then
-        self.idleSince, self.pendingHop = nil, nil
+        clearWait(self)
         return result
     end
     if state.AutoBuy then result.blocked = self.session:blocked(state.SessionCap) end
     if not result.blocked then
-        for _, offer in ipairs(Booths.readyListings()) do
+        local offers, coverage = capture(self, version)
+        if not offers then return result end
+        result.coverage, result.incomplete = coverage, not coverage.complete
+        for _, offer in ipairs(offers) do
             if not self:current(version) then return result end
             process(self, version, offer, result)
             if result.blocked then break end
@@ -372,15 +433,32 @@ function Scanner:cycle()
     return result or { scanned = 0, purchases = 0, sessionSpend = self.session.spent, blocked = reason }
 end
 
+-- While a lookup or charge yields, keep watching without issuing another action.
+local function tick(self)
+    if self.inTransit or self.stopped or self.reading then return end
+    if not self.busy then
+        self:cycle()
+    elseif self.state and self.state.HopEnabled then
+        allowDeparture(self, self.generation, true)
+    end
+end
+
 function Scanner:start()
     if self.running then return end
     local worker = {}
     self.running, self.stopped, self.worker = true, false, worker
+    local function step()
+        if self.worker ~= worker then return end
+        local ok, err = pcall(tick, self)
+        if not ok and self.worker == worker then
+            clearWait(self)
+            notify(self, tostring(err))
+        end
+    end
     task.spawn(function()
         while self.worker == worker do
             local started = os.clock()
-            local ok, err = pcall(self.cycle, self)
-            if not ok then notify(self, tostring(err)) end
+            task.spawn(step)
             if self.worker ~= worker then return end
             waitForScan(self, worker, started)
         end
@@ -392,20 +470,22 @@ function Scanner:setInTransit(value)
     if self.inTransit == value then return end
     self.inTransit = value
     self.generation += 1
-    self.pendingHop, self.idleSince = nil, nil
+    clearWait(self)
 end
 
 function Scanner:stop()
     self.running, self.stopped, self.worker = false, true, nil
     self.generation += 1
-    self.pendingHop, self.idleSince = nil, nil
+    clearWait(self)
 end
 
 function Scanner:setState(state)
     self.generation += 1
     self.state = state
+    self.coverage, self.preview = nil, nil
     self.found = {}
-    self.pendingHop, self.idleSince, self.lastWarning = nil, nil, nil
+    clearWait(self)
+    self.lastWarning = nil
 end
 
 return Scanner

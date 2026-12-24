@@ -67,7 +67,9 @@ local function open(job, place, user, memoryOnly)
         notices = notices,
         Player = player, teleport = teleport, game = game }
     function app.Window:SuspendGraphics(value) self.suspended = value end
-    load("src/core/Booths.lua").readyListings = function() return {} end
+    load("src/core/Booths.lua").readyListings = function()
+        return {}, { ready = 1, total = 1, complete = true, owners = { stall = 1 } }
+    end
     app.Window.Dirty, app.warning = travel.restore(app)
     scanner:setState(app.State)
     app.disconnect = travel.bind(app)
