@@ -181,29 +181,24 @@ function Notifications:ClearFinds()
     clear(self, "FoundOffers")
 end
 
+local function findSummary(match)
+    local offer = match.offer
+    return ("%s x%d  /  %s"):format(offer.name or offer.id, offer.amount,
+        Prices.describe(offer.diamondCost, offer.amount, match.cost))
+end
+
 function Notifications:Found(matches, fresh)
-    local count = #matches
-    if count == 0 then return end
+    if #matches == 0 then return end
     if fresh then
-        local lines, items = {}, {}
         for i = 1, math.min(40, #fresh) do
-            local match = fresh[i]
-            local offer = match.offer
-            local text = ("%s x%d  /  %s"):format(offer.name or offer.id, offer.amount,
-                Prices.describe(offer.diamondCost, offer.amount, match.cost))
-            self:_record("Item found", text)
-            if i <= 5 then
-                table.insert(lines, text)
-                table.insert(items, { text = text, icon = ToastView.offerIcon(self.Services, offer) })
-            end
-        end
-        if #fresh > 5 then
-            local extra = ("+%d more listings"):format(#fresh - 5)
-            table.insert(lines, extra)
-            items[5].text ..= "\n" .. extra
+            self:_record("Item found", findSummary(fresh[i]))
         end
         local hooks = self.Services and self.Services.Webhooks
-        if hooks then hooks:Emit("Item found", table.concat(lines, "\n"), items) end
+        if hooks then
+            hooks:EmitFinds(fresh, function(match)
+                return findSummary(match), ToastView.offerIcon(self.Services, match.offer)
+            end)
+        end
     end
     self:_show("FoundOffers", ToastView.matches(matches, self.Services))
 end

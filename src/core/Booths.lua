@@ -162,6 +162,11 @@ local function readBooth(scroll, booth, owner, now, results, readListing)
             if frame:IsA("Frame") then reason = reason or "Row loading" end
             continue
         end
+        local listingId = frame.Name
+        if listingId == "" then
+            reason = reason or "Row loading"
+            continue
+        end
         -- A single row can disappear during a refresh. Keep the others readable.
         local ok, listing = pcall(readListing, buy)
         if not ok or not isListing(listing) then
@@ -192,9 +197,12 @@ local function readBooth(scroll, booth, owner, now, results, readListing)
             end
             item.className, item.name = entry.class, entry.name
         end
-        -- The server keys its pending-offers table by the listing frame's UID.
-        -- The item's own _uid is a different identifier and gets rejected.
-        item.uid = frame.Name
+        if frame.Name ~= listingId or frame.Parent ~= scroll or buy.Parent ~= frame then
+            reason = reason or "Row changed"
+            continue
+        end
+        -- Keep the item identity for saved rules and the listing identity for this offer.
+        item.itemUid, item.uid = item.uid, listingId
         item.booth = booth
         item.sellerUserId = owner
         item.diamondCost = listing.DiamondCost
@@ -280,7 +288,8 @@ function Booths.itemMatch(target, offer)
         end
     end
     if target.uid then
-        if offer.uid ~= target.uid then
+        -- Older rules refer to the item itself, even when it is relisted.
+        if (offer.itemUid or offer.uid) ~= target.uid then
             return false
         end
     elseif target.name then

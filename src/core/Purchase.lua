@@ -95,7 +95,8 @@ end
 function Purchase.outcome(ok, result, reason)
     if ok and result == true then return true end
     if ok and result == false then
-        return false, type(reason) == "string" and reason or "Purchase declined"
+        if type(reason) == "string" and reason:find("%S") then return false, reason end
+        return false, "Purchase declined"
     end
     return nil, "Purchase outcome unknown"
 end

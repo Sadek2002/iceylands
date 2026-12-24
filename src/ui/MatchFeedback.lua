@@ -48,16 +48,20 @@ end
 -- Keep one outline per actual model, even when several rows or rules match.
 -- A nil snapshot means the old scan is no longer valid.
 function MatchFeedback.new(toasts)
-    local marks, seen = {}, {}
+    local marks, seen, wanted, current = {}, {}, {}, {}
     return function(matches)
-        local wanted, current = {}, {}
-        local fresh = {}
+        -- Reuse the two snapshot maps on each half-second refresh.
+        table.clear(current)
+        local fresh
         if matches then
             for _, match in ipairs(matches) do
                 local offer = match.offer
                 if offer.booth and offer.booth.Parent then wanted[offer.booth] = true end
-                local key = tostring(offer.sellerUserId) .. "/" .. tostring(offer.uid)
-                if seen[key] ~= offer.diamondCost then table.insert(fresh, match) end
+                local key = match.key or (tostring(offer.sellerUserId) .. "/" .. tostring(offer.uid))
+                if not current[key] and seen[key] ~= offer.diamondCost then
+                    fresh = fresh or {}
+                    table.insert(fresh, match)
+                end
                 current[key] = offer.diamondCost
             end
         end
@@ -70,8 +74,9 @@ function MatchFeedback.new(toasts)
         for booth in pairs(wanted) do
             if not marks[booth] then marks[booth] = outline(booth) end
         end
-        seen = current
-        if #fresh > 0 then toasts:Found(matches, fresh) end
+        table.clear(wanted)
+        seen, current = current, seen
+        if fresh then toasts:Found(matches, fresh) end
         if not matches or #matches == 0 then toasts:ClearFinds() end
     end
 end

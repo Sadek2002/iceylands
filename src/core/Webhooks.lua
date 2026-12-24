@@ -86,6 +86,7 @@ function Webhooks:Save(routes, remember)
         if clean[key] ~= self.Routes[key] then
             self.Revision[key] = (self.Revision[key] or 0) + 1
             self.Status[key], self.Recent[key] = nil, nil
+            if key == "Item found" then self.FindHistory = nil end
             for i = #self.Queue, 1, -1 do
                 if self.Queue[i].key == key then table.remove(self.Queue, i) end
             end
@@ -189,14 +190,15 @@ function Webhooks:Emit(key, message, items, test)
     end
     local now = os.clock()
     local last = self.Recent[key]
-    if not test and key ~= "Purchases" and last and last.message == message and now - last.time < 20 then
+    local throttle = not test and key ~= "Purchases" and not (key == "Item found" and items)
+    if throttle and last and last.message == message and now - last.time < 20 then
         return false
     end
     if #self.Queue >= 24 then
         self.Status[key] = "Queue full. Update skipped."
         return false
     end
-    if not test then self.Recent[key] = { message = message, time = now } end
+    if throttle then self.Recent[key] = { message = message, time = now } end
     self.Status[key] = "Queued"
     table.insert(self.Queue, { key = key, text = message, items = items, test = test })
     if not self.Busy then
@@ -208,6 +210,47 @@ function Webhooks:Emit(key, message, items, test)
             end
             self.Busy = false
         end)
+    end
+    return true
+end
+
+-- Only keep local keys and prices. A temporary gap in booth data or a
+-- settings refresh must not cause another Discord post for the same listing.
+local FIND_LIMIT = 4096
+function Webhooks:EmitFinds(matches, describe)
+    if self.Stopped or not self.Routes["Item found"] then return false end
+    local history = self.FindHistory or { prices = {}, keys = {}, cursor = 1 }
+    local pending, lines, items = {}, {}, {}
+    local count = 0
+    for _, match in ipairs(matches) do
+        local offer = match.offer
+        local key = match.key or (tostring(offer.sellerUserId) .. "/" .. tostring(offer.uid))
+        if not pending[key] and history.prices[key] ~= offer.diamondCost then
+            pending[key] = offer.diamondCost
+            count += 1
+            if count <= 5 then
+                local text, icon = describe(match)
+                table.insert(lines, text)
+                table.insert(items, { text = text, icon = icon })
+            end
+        end
+    end
+    if count == 0 then return false end
+    if count > 5 then
+        local extra = ("+%d more listings"):format(count - 5)
+        table.insert(lines, extra)
+        items[5].text ..= "\n" .. extra
+    end
+    if not self:Emit("Item found", table.concat(lines, "\n"), items) then return false end
+    self.FindHistory = history
+    for key, price in pairs(pending) do
+        if not history.prices[key] then
+            local old = history.keys[history.cursor]
+            if old then history.prices[old] = nil end
+            history.keys[history.cursor] = key
+            history.cursor = history.cursor % FIND_LIMIT + 1
+        end
+        history.prices[key] = price
     end
     return true
 end
@@ -236,6 +279,7 @@ end
 
 function Webhooks:Stop()
     self.Stopped = true
+    self.FindHistory = nil
     self.Queue, self.Routes, self.Status = {}, {}, {}
 end
 
