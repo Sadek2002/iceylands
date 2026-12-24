@@ -44,6 +44,7 @@ local function caption(card, title, description, right)
     return hint
 end
 
+-- Return false from the callback to reject a click. The setter syncs external changes silently.
 function Components.Switch(card, initial, callback, options)
     local button = Instance.new("TextButton")
     button.AnchorPoint = Vector2.new(1, 0.5)
@@ -63,8 +64,9 @@ function Components.Switch(card, initial, callback, options)
     corner(knob, UDim.new(1, 0))
 
     local enabled = initial
-    button.Activated:Connect(function()
-        enabled = not enabled
+    local function set(value)
+        if enabled == value then return end
+        enabled = value
         local duration = (game:GetService("GuiService").ReducedMotionEnabled or (options and options.LowDetail)) and 0 or 0.16
         TweenService:Create(button, TweenInfo.new(duration), {
             BackgroundColor3 = enabled and Theme.Colors.Accent or Theme.Colors.PanelLight,
@@ -73,17 +75,20 @@ function Components.Switch(card, initial, callback, options)
             BackgroundColor3 = enabled and colors.Background or colors.Muted,
             Position = enabled and UDim2.new(1, -19, 0.5, -8) or UDim2.fromOffset(3, 3),
         }):Play()
-        callback(enabled)
+    end
+    button.Activated:Connect(function()
+        local value = not enabled
+        if callback(value) ~= false then set(value) end
     end)
 
-    return button
+    return button, set
 end
 
 function Components.Toggle(parent, title, description, initial, callback, options)
     local card = Components.Card(parent, 68)
-    caption(card, title, description, 96)
-    Components.Switch(card, initial, callback, options)
-    return card
+    local hint = caption(card, title, description, 96)
+    local _, set = Components.Switch(card, initial, callback, options)
+    return card, set, hint
 end
 
 function Components.Slider(parent, title, description, min, max, initial, callback, step, format)

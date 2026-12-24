@@ -10,6 +10,7 @@ local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 local SnowflakeSymbol = utf8.char(0x2744)
 
 local LowDetail = Runtime.LoadModule("src/core/LowDetail.lua")
+local Targets = Runtime.LoadModule("src/core/Targets.lua")
 local Window = {}
 Window.__index = Window
 
@@ -265,7 +266,9 @@ end
 
 function Window:RulesChanged()
     local app = self.Services
+    local reason = Targets.pauseIfInvalid(app.State)
     if app.Scanner then app.Scanner:setState(app.State) end
+    if reason then app.Toasts:Push("Auto hop turned off. " .. reason) end
     self:SetDirty(true)
     self:Refresh()
 end

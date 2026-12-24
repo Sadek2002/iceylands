@@ -4,6 +4,7 @@ local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local Theme = Runtime.LoadModule("src/shared/Theme.lua")
 local Presets = Runtime.LoadModule("src/core/Presets.lua")
 
+local Targets = Runtime.LoadModule("src/core/Targets.lua")
 local SingleTarget = Runtime.LoadModule("src/ui/SingleTarget.lua")
 local Sniping = {}
 
@@ -21,10 +22,14 @@ end
 function Sniping.Mount(page, services)
     local list = Layout.List(page, 0)
     local state = services.State
+    local refreshHop
     local function change(key, value)
         if state[key] ~= value then
             state[key] = value
             services.Window:RulesChanged()
+            if key == "Mode" or key == "Single" or key == "AutoBuy" or key == "HopEnabled" then
+                refreshHop()
+            end
         end
     end
     local function slider(row, side, key, title, description)
@@ -92,18 +97,12 @@ function Sniping.Mount(page, services)
 
     Layout.Text(Layout.Row(list, 22), "Partial rules are available in Manual mode only.", 12, colors.Muted)
 
-    -- Mode selector: exactly one mode is active. The hop route follows it:
-    -- Single Item searches the trading terminal, Item List hops randomly.
     Layout.Section(list, "Mode")
-    local refreshRouteLabel
     local updateModeVisibility
     Components.Segments(list, { "Single Item", "Item List" },
         state.Mode == "Single" and "Single Item" or "Item List", function(name)
             change("Mode", name == "Single Item" and "Single" or "List")
             updateModeVisibility()
-            if refreshRouteLabel then
-                refreshRouteLabel()
-            end
         end)
 
     local showTarget = SingleTarget.mount(page, list, services, function(target)
@@ -136,29 +135,18 @@ function Sniping.Mount(page, services)
     updateModeVisibility()
 
     Layout.Section(list, "Plaza preferences")
-    local hopControls = {}
-    local function updateVisibility()
-        for _, control in ipairs(hopControls) do
-            control.Visible = state.HopEnabled
+    local _, setHop, hopHint = Components.Toggle(list, "Auto hop", "", state.HopEnabled, function(enabled)
+        local reason = enabled and Targets.blockReason(state)
+        if reason then
+            services.Toasts:Push(reason)
+            return false
         end
-    end
-    Components.Toggle(list, "Auto hop", "Hops to the Trading Plaza when no eligible offers remain.", state.HopEnabled, function(enabled)
         change("HopEnabled", enabled)
-        updateVisibility()
-    end)
-    -- The hop route follows the mode: Single Item searches the trading terminal
-    -- for a server selling the target (random plaza move as fallback); Item List
-    -- always takes the random Trading Plaza move.
+    end, services)
     Layout.Section(list, "Hop route")
     local routeLabel = Layout.Text(list, "", 12, colors.Muted)
     routeLabel.TextWrapped = true
     routeLabel.Size = UDim2.new(1, 0, 0, services.Window.Compact and 44 or 20)
-    refreshRouteLabel = function()
-        routeLabel.Text = state.Mode == "Single"
-            and "Item hop • terminal search for the target, random plaza as fallback (Single Item mode)"
-            or "Random plaza hop • joins any Trading Plaza server (Item List mode)"
-    end
-    refreshRouteLabel()
     local delayRow = Layout.Row(list, 76)
     slider(delayRow, 0, "HopDelay", "Hop delay (s)", "Wait before a hop starts.")
     local destination = Layout.Row(list, 22)
@@ -166,8 +154,23 @@ function Sniping.Mount(page, services)
     local timing = Layout.Row(list, 76)
     slider(timing, 0, "HopScanInterval", "Idle time (s)", "Wait before a hop.")
     slider(timing, 1, "HopCooldown", "Cooldown (s)", "Time between hops.")
-    hopControls = { delayRow, destination, timing }
-    updateVisibility()
+    refreshHop = function()
+        local reason = Targets.blockReason(state)
+        setHop(state.HopEnabled)
+        hopHint.Text = reason or "Hops to the Trading Plaza when no eligible offers remain."
+        hopHint.TextColor3 = reason and colors.Warning or colors.Muted
+        delayRow.Visible, destination.Visible, timing.Visible = state.HopEnabled, state.HopEnabled, state.HopEnabled
+        if state.Mode ~= "Single" then
+            routeLabel.Text = "Random plaza hop • joins any Trading Plaza server (Item List mode)"
+        elseif not state.Single then
+            routeLabel.Text = "Set a target to choose the hop route."
+        elseif not state.Single.name then
+            routeLabel.Text = "Random plaza hop • checks each plaza for the selected target"
+        else
+            routeLabel.Text = "Item hop • terminal search for the target, random plaza as fallback (Single Item mode)"
+        end
+    end
+    refreshHop()
 
     -- Live offers: cheapest ready listings, refreshed while this page exists.
     Layout.Section(list, "Live offers")

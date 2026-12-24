@@ -7,6 +7,7 @@ local Wallet = Runtime.LoadModule("src/core/Wallet.lua")
 local Http = game:GetService("HttpService")
 local Teleport = game:GetService("TeleportService")
 local player = game:GetService("Players").LocalPlayer
+local Targets = Runtime.LoadModule("src/core/Targets.lua")
 local TravelState = {}
 
 local KEY = "Iceylands.Session.v1"
@@ -55,6 +56,7 @@ local function take(services)
         assert(data.state[key] ~= nil)
     end
     local state = assert(Config.snapshot(data.state))
+    Targets.pauseIfInvalid(state)
     assert(not session:blocked(state.SessionCap) and session.files == data.files)
     if session.files then
         -- Never replace a newer charge, an unresolved outcome or a changed ledger.

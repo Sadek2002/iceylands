@@ -88,13 +88,19 @@ budget before enabling either setting.
 In **Single Item**, click **Select item** or **Change**. Search by name or ID
 and choose the correct category. Results show the ID when it differs from
 the display name. Choose a finish for pets and enter a maximum price. Picking
-a different item or category resets the draft price and finish.
+a different item or category resets the draft price and finish. You can also
+select **All Huges**, **All Titanics** or **All Gargantuan** here or copy a
+saved tier from Items. A whole tier uses random plazas because there is no
+single item ID to look up.
 
 **Copy from Items** fills the draft with a saved rule's class, finish and price.
 Only **Set target** applies the draft. Changing the watchlist leaves the target
 alone. **Clear** removes the target.
 
-Item List mode uses enabled rules. Partial rules never authorize a purchase.
+**Auto hop** requires an applied Single Item target or at least one enabled
+rule in Item List, depending on the active mode. Partial rules count only in
+Manual mode. Clearing the last usable target or switching to a mode without
+one turns Auto hop off and cancels its countdown. Enable it again when ready.
 
 Only one scan or manual action can run at a time. The scan interval has a
 0.5-second minimum. Idle time must pass before the hop countdown starts.
