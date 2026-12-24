@@ -39,14 +39,17 @@ local function caption(card, title, description, right)
     label.Size = UDim2.new(1, -right, 0, 20)
     local hint = Layout.Text(card, description, 12, colors.Muted)
     hint.Position = UDim2.fromOffset(14, 30)
-    hint.Size = UDim2.new(1, -right, 0, 18)
+    hint.TextWrapped = true
+    hint.Size = UDim2.new(1, -right, 0, 32)
+    return hint
 end
 
+-- Return false from the callback to reject a click. The setter syncs external changes silently.
 function Components.Switch(card, initial, callback, options)
     local button = Instance.new("TextButton")
     button.AnchorPoint = Vector2.new(1, 0.5)
     button.Position = UDim2.new(1, -14, 0.5, 0)
-    button.Size = UDim2.fromOffset(52, 26)
+    button.Size = UDim2.fromOffset(38, 22)
     button.Text = ""
     button.AutoButtonColor = false
     button.BackgroundColor3 = initial and Theme.Colors.Accent or Theme.Colors.PanelLight
@@ -54,172 +57,49 @@ function Components.Switch(card, initial, callback, options)
     corner(button, UDim.new(1, 0))
 
     local knob = Instance.new("Frame")
-    knob.Size = UDim2.fromOffset(20, 20)
-    knob.Position = initial and UDim2.new(1, -23, 0.5, -10) or UDim2.fromOffset(3, 3)
+    knob.Size = UDim2.fromOffset(16, 16)
+    knob.Position = initial and UDim2.new(1, -19, 0.5, -8) or UDim2.fromOffset(3, 3)
     knob.BackgroundColor3 = initial and colors.Background or colors.Muted
     knob.Parent = button
     corner(knob, UDim.new(1, 0))
 
     local enabled = initial
-    button.Activated:Connect(function()
-        enabled = not enabled
+    local function set(value)
+        if enabled == value then return end
+        enabled = value
         local duration = (game:GetService("GuiService").ReducedMotionEnabled or (options and options.LowDetail)) and 0 or 0.16
         TweenService:Create(button, TweenInfo.new(duration), {
             BackgroundColor3 = enabled and Theme.Colors.Accent or Theme.Colors.PanelLight,
         }):Play()
         TweenService:Create(knob, TweenInfo.new(duration), {
             BackgroundColor3 = enabled and colors.Background or colors.Muted,
-            Position = enabled and UDim2.new(1, -23, 0.5, -10) or UDim2.fromOffset(3, 3),
+            Position = enabled and UDim2.new(1, -19, 0.5, -8) or UDim2.fromOffset(3, 3),
         }):Play()
-        callback(enabled)
+    end
+    button.Activated:Connect(function()
+        local value = not enabled
+        if callback(value) ~= false then set(value) end
     end)
 
-    return button
-end
-
--- Collapsing dropdown. options is a list of { title = string, detail = string,
--- value = any }. The callback receives the selected option's value.
-function Components.Dropdown(card, title, options, initial, callback)
-    local button = Instance.new("TextButton")
-    button.AutoButtonColor = false
-    button.BackgroundTransparency = 1
-    button.Size = UDim2.new(1, 0, 0, 30)
-    button.Font = Theme.FontBold
-    button.TextSize = 13
-    button.TextColor3 = colors.Text
-    button.TextXAlignment = Enum.TextXAlignment.Left
-    button.Text = title
-    button.Parent = card
-
-    local arrow = Instance.new("TextButton")
-    arrow.AutoButtonColor = false
-    arrow.AnchorPoint = Vector2.new(1, 0)
-    arrow.BackgroundTransparency = 1
-    arrow.Position = UDim2.new(1, 0, 0, 0)
-    arrow.Size = UDim2.new(0, 30, 0, 30)
-    arrow.Font = Theme.FontBold
-    arrow.TextSize = 13
-    arrow.TextColor3 = colors.Muted
-    arrow.Text = "▸"
-    arrow.Parent = button
-
-    local panel = Instance.new("Frame")
-    panel.BackgroundTransparency = 1
-    panel.Position = UDim2.fromOffset(0, 30)
-    panel.Size = UDim2.new(1, 0, 0, 28)
-    panel.Visible = false
-    panel.Parent = card
-
-    local holder = Instance.new("UIListLayout")
-    holder.SortOrder = Enum.SortOrder.LayoutOrder
-    holder.Parent = panel
-
-    local rows = {}
-    local current = options or {}
-    local selected = initial
-
-    local function setOpen(visible)
-        panel.Visible = visible
-        arrow.Text = visible and "▾" or "▸"
-        card.Size = UDim2.new(1, 0, 0, visible and 30 + math.max(#current, 1) * 28 or 40)
-    end
-
-    local function setSelected(value)
-        selected = value
-        for index, row in ipairs(rows) do
-            row.Selected.ImageTransparency = rows[index].value == value and 0 or 1
-            row.Title.TextColor3 = rows[index].value == value and colors.Success or colors.Text
-        end
-    end
-
-    local function build()
-        -- The owning tab can be cleared while this dropdown's refresh loop is
-        -- suspended; reparenting rows into a destroyed panel panics the DOM
-        -- registry, so bail out once the panel has been detached.
-        if not panel.Parent then
-            return
-        end
-        for _, row in ipairs(rows) do
-            row.Title:Destroy()
-        end
-        rows = {}
-        for index, option in ipairs(current) do
-            local row = Instance.new("TextButton")
-            row.AutoButtonColor = false
-            row.BackgroundTransparency = 1
-            row.LayoutOrder = index
-            row.Size = UDim2.new(1, 0, 0, 28)
-            row.Font = Theme.Font
-            row.TextSize = 12
-            row.TextColor3 = colors.Text
-            row.TextXAlignment = Enum.TextXAlignment.Left
-            row.Text = option.title
-            row.Parent = panel
-
-            local selectedMark = Instance.new("ImageLabel")
-            selectedMark.AnchorPoint = Vector2.new(0, 0.5)
-            selectedMark.BackgroundTransparency = 1
-            selectedMark.Position = UDim2.new(1, -18, 0.5, 0)
-            selectedMark.Size = UDim2.fromOffset(12, 12)
-            selectedMark.ScaleType = Enum.ScaleType.Fit
-            selectedMark.ImageTransparency = 1
-            selectedMark.Image = "rbxassetid://13100013344"
-            selectedMark.Parent = row
-
-            rows[index] = { value = option.value, Title = row, Selected = selectedMark }
-
-            row.Activated:Connect(function()
-                setSelected(option.value)
-                if callback then
-                    callback(option.value, option)
-                end
-            end)
-        end
-        if panel.Visible then
-            setOpen(true)
-        end
-    end
-
-    build()
-    setSelected(initial)
-
-    arrow.Activated:Connect(function()
-        setOpen(not panel.Visible)
-    end)
-
-    return {
-        SetVisible = function(_, visible)
-            card.Visible = visible and true or false
-            if not visible then
-                setOpen(false)
-            end
-        end,
-        SetValue = function(_, value)
-            setSelected(value)
-        end,
-        SetOptions = function(_, nextOptions)
-            current = nextOptions or {}
-            build()
-            setSelected(selected)
-        end,
-    }
+    return button, set
 end
 
 function Components.Toggle(parent, title, description, initial, callback, options)
-    local card = Components.Card(parent, 56)
-    caption(card, title, description, 96)
-    Components.Switch(card, initial, callback, options)
-    return card
+    local card = Components.Card(parent, 68)
+    local hint = caption(card, title, description, 96)
+    local _, set = Components.Switch(card, initial, callback, options)
+    return card, set, hint
 end
 
-function Components.Slider(parent, title, description, min, max, initial, callback, step, format)
+function Components.Slider(parent, title, description, min, max, initial, callback, step, format, editable)
     step = step or 1
     local display = format or tostring
     local card = Components.Card(parent, 76)
     local value = initial
 
-    caption(card, title, description, 108)
-    local valueBox = Instance.new("TextLabel")
+    local hint = caption(card, title, description, 108)
+    hint.Size = UDim2.new(1, -108, 0, 18)
+    local valueBox = Instance.new(editable and "TextBox" or "TextLabel")
     valueBox.AnchorPoint = Vector2.new(1, 0)
     valueBox.Position = UDim2.new(1, -14, 0, 20)
     valueBox.Size = UDim2.fromOffset(74, 36)
@@ -243,7 +123,12 @@ function Components.Slider(parent, title, description, min, max, initial, callba
 
     local fill = Instance.new("Frame")
     fill.BackgroundColor3 = Theme.Colors.Accent
-    fill.Size = UDim2.new((value - min) / (max - min), 0, 1, 0)
+    -- Give short waits more room on long ranges. Typed values remain exact.
+    local exponent = editable and 3 or 1
+    local function fraction()
+        return ((value - min) / (max - min)) ^ (1 / exponent)
+    end
+    fill.Size = UDim2.new(fraction(), 0, 1, 0)
     fill.Parent = bar
     corner(fill, UDim.new(1, 0))
 
@@ -261,13 +146,28 @@ function Components.Slider(parent, title, description, min, max, initial, callba
     hit.Parent = bar
 
     local dragging = false
+    local function setValue(nextValue)
+        local changed = nextValue ~= value
+        value = nextValue
+        fill.Size = UDim2.new(fraction(), 0, 1, 0)
+        valueBox.Text = display(value)
+        if changed then callback(value) end
+    end
+    if editable then
+        valueBox.ClearTextOnFocus = false
+        valueBox.FocusLost:Connect(function()
+            local number = tonumber((valueBox.Text:gsub(",", ".")))
+            if number and number >= min and number <= max and (number - min) % step == 0 then
+                setValue(number)
+            else
+                valueBox.Text = display(value)
+            end
+        end)
+    end
     local function setFromX(x)
         local alpha = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
-        local steps = math.round((max - min) * alpha / step)
-        value = math.clamp(math.round((min + steps * step) * 100) / 100, min, max)
-        fill.Size = UDim2.new((value - min) / (max - min), 0, 1, 0)
-        valueBox.Text = display(value)
-        callback(value)
+        local steps = math.round((max - min) * alpha ^ exponent / step)
+        setValue(math.clamp(math.round((min + steps * step) * 100) / 100, min, max))
     end
 
     hit.MouseButton1Down:Connect(function(x)
@@ -335,6 +235,22 @@ function Components.Field(parent, title, initial, placeholder, multiline)
     return box
 end
 
+function Components.StackedField(parent, title, initial, placeholder)
+    local box = Components.Field(parent, title, initial, placeholder)
+    local card = box.Parent
+    card.Size = UDim2.new(1, 0, 0, 62)
+    card.BackgroundTransparency = 1
+    local edge = card:FindFirstChildOfClass("UIStroke")
+    if edge then edge.Parent = box end
+    local label = card:FindFirstChildOfClass("TextLabel")
+    label.Position = UDim2.fromOffset(0, 0)
+    label.Size = UDim2.new(1, 0, 0, 20)
+    label.TextColor3 = colors.Muted
+    box.Position = UDim2.fromOffset(0, 24)
+    box.Size = UDim2.new(1, 0, 0, 38)
+    return box
+end
+
 function Components.Segments(parent, names, current, callback)
     local row = Instance.new("Frame")
     row.BackgroundTransparency = 1
@@ -346,21 +262,21 @@ function Components.Segments(parent, names, current, callback)
         buttons[name] = button
         button.Size = UDim2.new(1 / #names, -4, 1, 0)
         button.Position = UDim2.fromScale((i - 1) / #names, 0)
-        button.BackgroundColor3 = name == current and Theme.Colors.Accent or Theme.Colors.PanelLight
+        button.BackgroundColor3 = name == current and colors.PanelLight or colors.Panel
         button.Font = Theme.FontBold
         button.TextSize = 13
-        button.TextColor3 = name == current and colors.Black or colors.Text
+        button.TextColor3 = name == current and colors.Accent or colors.Muted
         button.Text = name
         button.Parent = row
         corner(button)
         button.Activated:Connect(function()
             if buttons[current] then
-                buttons[current].BackgroundColor3 = Theme.Colors.PanelLight
-                buttons[current].TextColor3 = colors.Text
+                buttons[current].BackgroundColor3 = colors.Panel
+                buttons[current].TextColor3 = colors.Muted
             end
             current = name
-            button.BackgroundColor3 = Theme.Colors.Accent
-            button.TextColor3 = colors.Black
+            button.BackgroundColor3 = colors.PanelLight
+            button.TextColor3 = colors.Accent
             callback(name)
         end)
     end
@@ -368,14 +284,14 @@ function Components.Segments(parent, names, current, callback)
 end
 
 function Components.Button(parent, title, description, buttonText, callback, tone)
-    local card = Components.Card(parent, 58)
+    local card = Components.Card(parent, 68)
     caption(card, title, description, 146)
     Layout.Action(card, buttonText, 104, 14, callback, tone)
     return card
 end
 
 function Components.Keybind(parent, title, description, initial, callback, captureChanged)
-    local card = Components.Card(parent, 58)
+    local card = Components.Card(parent, 68)
     local current = initial or "RightShift"
     local waiting = false
     local captureConnection

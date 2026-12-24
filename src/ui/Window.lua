@@ -9,16 +9,80 @@ local GuiService = game:GetService("GuiService")
 local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 local SnowflakeSymbol = utf8.char(0x2744)
 
+local LowDetail = Runtime.LoadModule("src/core/LowDetail.lua")
+local Targets = Runtime.LoadModule("src/core/Targets.lua")
 local Window = {}
 Window.__index = Window
 
 function Window.new(root, services)
     local self = setmetatable({}, Window)
+    services.LowDetail = false
+    local ok, settings = pcall(function() return UserSettings().GameSettings end)
+    self.Graphics = LowDetail.new(game:GetService("Lighting"), game:GetService("Workspace"), function(err)
+        self:_graphicsFailure(err)
+    end, ok and settings or nil)
+    self.Root = root
     self.Services = services
     self.Tabs = {}
 
+    local backdrop = Layout.Row(root, 0)
+    backdrop.Name = "LowDetailBackdrop"
+    backdrop.BackgroundColor3 = Color3.new(0, 0, 0)
+    backdrop.BackgroundTransparency = 0
+    backdrop.BorderSizePixel = 0
+    backdrop.ZIndex = 0
+    backdrop.Active = true
+    backdrop.Size = UDim2.new(1, 200, 1, 200)
+    backdrop.Position = UDim2.fromOffset(-100, -100)
+    backdrop.Visible = false
+    self.Backdrop = backdrop
+    local restore = Layout.Action(root, "Restore graphics", 162, 0, function()
+        self:SetLowDetail(false)
+        if self.Selected == "Settings" then self:SelectTab("Settings") end
+    end)
+    restore.Name = "RestoreGraphics"
+    restore.AnchorPoint = Vector2.new(0.5, 0)
+    restore.Visible = false
+    self.Restore = restore
+
+    local stop = Layout.Action(root, "Stop auto hop", 150, 0, function()
+        if self.Destroyed or not services.Minimized or not services.State.HopEnabled then return end
+        services.State.HopEnabled = false
+        self:RulesChanged()
+        if self.OnHopStopped then self.OnHopStopped() end
+        services.Toasts:Push("Auto hop stopped.")
+    end, "floating")
+    stop.Name = "StopAutoHop"
+    stop.Visible = false
+    stop.AnchorPoint = Vector2.new(0.5, 0)
+    stop.Size = UDim2.fromOffset(150, 44)
+    stop.ZIndex = 5
+    Instance.new("UIPadding", stop).PaddingLeft = UDim.new(0, 18)
+    local square = Layout.Row(stop, 10)
+    square.Size = UDim2.fromOffset(10, 10)
+    square.BackgroundColor3 = colors.Accent
+    square.BackgroundTransparency = 0
+    square.BorderSizePixel = 0
+    square.Position = UDim2.new(0, 4, 0.5, -5)
+    Layout.Round(square, 2)
+    self.StopHop = stop
+
+    local status = Layout.Text(root, "", 12, colors.Text, true)
+    status.Name = "BoothCoverage"
+    status.AnchorPoint = Vector2.new(0.5, 0)
+    status.Size = UDim2.fromOffset(204, 28)
+    status.TextXAlignment = Enum.TextXAlignment.Center
+    status.ZIndex = 5
+    status.Visible = false
+    Layout.FloatingSurface(status, 0.24)
+    self.ScanStatus = status
+    if services.Scanner then
+        services.Scanner.onCoverage = function(coverage) self:ShowCoverage(coverage) end
+    end
+
     local frame = Instance.new("Frame")
     frame.Name = "MainWindow"
+    frame.Visible = not services.Minimized
     frame.AnchorPoint = Vector2.new(0.5, 0.5)
     frame.Position = UDim2.fromScale(0.5, 0.5)
     frame.BackgroundColor3 = colors.Background
@@ -57,20 +121,24 @@ function Window.new(root, services)
     rail.BackgroundColor3 = colors.Black
     rail.BackgroundTransparency = 0.53
     Layout.Round(rail, 12)
-    if services.SettingsTab then
-        self.Budget = Layout.Row(rail, 120)
-        self.Budget.Position = UDim2.new(0, 15, 1, -136)
-        self.Budget.Size = UDim2.new(1, -30, 0, 120)
-        self.Limit = Layout.Text(self.Budget, "", 13, colors.AccentSoft, true)
-        self.Limit.Size = UDim2.new(1, 0, 0, 24)
-        self.Reserve = Layout.Text(self.Budget, "", 12, colors.Muted)
-        self.Reserve.Position = UDim2.fromOffset(0, 26)
-        self.Reserve.Size = self.Limit.Size
-        local budgetButton = Layout.Action(self.Budget, "Edit budget", 160, 0, function()
-            self:SelectTab("Budget")
-        end)
-        budgetButton.Position = UDim2.new(1, 0, 1, -22)
+    self.Budget = Layout.Row(rail, 152)
+    self.Budget.Position = UDim2.new(0, 20, 1, -178)
+    self.Budget.Size = UDim2.new(1, -40, 0, 152)
+    local function amount(label, y)
+        local caption = Layout.Text(self.Budget, label, 12, colors.Muted)
+        caption.Position = UDim2.fromOffset(0, y)
+        caption.Size = UDim2.new(1, 0, 0, 20)
+        local value = Layout.Text(self.Budget, "", 16, colors.Text, true)
+        value.Position = UDim2.fromOffset(0, y + 21)
+        value.Size = UDim2.new(1, 0, 0, 24)
+        return value
     end
+    self.Limit = amount("Session limit", 0)
+    self.Reserve = amount("Stop at", 52)
+    local budgetButton = Layout.Action(self.Budget, "Edit budget", 150, 0, function()
+        self:SelectTab("Budget")
+    end)
+    budgetButton.Position = UDim2.new(1, 0, 1, -22)
     header.ZIndex = 2
     local tabArea = Layout.Row(rail, 42)
     local tabs = Instance.new("UIListLayout", tabArea)
@@ -79,31 +147,38 @@ function Window.new(root, services)
     local divider = Layout.Row(frame, 1)
     divider.BackgroundTransparency = 0
     divider.BackgroundColor3 = colors.PanelLight
+    local baseline = Layout.Row(frame, 1)
+    baseline.BackgroundTransparency = 0
+    baseline.BackgroundColor3 = colors.PanelLight
     local footer = Layout.Row(frame, 42)
     self.Summary = Layout.Text(footer, "", 12, colors.Muted)
     self.Summary.Size = UDim2.new(1, -170, 1, 0)
     self.Detail = Layout.Action(footer, "Low detail: Off", 135, 0, function()
-        local enabled = not services.LowDetailEnabled
-        services.LowDetailEnabled = enabled
-        if services.LowDetail then services.LowDetail.Set(enabled) end
-        self:Refresh()
+        self:SetLowDetail(not self.Graphics:Pending() and not services.LowDetail)
         if self.Selected == "Settings" then self:SelectTab("Settings") end
     end)
+    self.Detail.BackgroundTransparency = 1
     local content = Layout.Row(frame, 0)
     self.Content = content
     self.Frame = frame
     self.Navigation = tabs
     self.Rail = rail
     local function measure(size)
-        local width = math.clamp(math.max(math.round(size.X * 0.825), math.min(size.X - 24, 800)), 560, 1210)
-        local height = math.clamp(math.round(size.Y * 0.88), 490, 704)
+        local width = math.clamp(math.max(math.round(size.X * 0.825), math.min(size.X - 24, 800)), 360, 1210)
+        local height = width < 590 and math.clamp(size.Y - 20, 490, 850)
+            or math.clamp(math.round(size.Y * 0.88), 490, 704)
         local sidebar = width >= 850
-        local widthChanged = self.Wide ~= sidebar
+        local compact = width < 590
+        local widthChanged = self.Wide ~= sidebar or self.Compact ~= compact
+        self.Compact = compact
+        self.Profile.Visible = not compact
         local split = width >= 1050
         local changed = self.Split ~= nil and self.Split ~= split
         self.Split, self.Wide, self.Width = split, sidebar, width
         self.PageName.Visible = sidebar
-        if self.Budget then self.Budget.Visible = sidebar and height >= 540 end
+        local budgetVisible = sidebar and height >= 540
+        local budgetChanged = self.Budget.Visible ~= budgetVisible
+        self.Budget.Visible = budgetVisible
         rail.Position = UDim2.fromOffset(0, sidebar and 0 or 58)
         rail.Size = sidebar and UDim2.new(0, 190, 1, 0) or UDim2.new(1, 0, 0, 48)
         tabArea.Position = UDim2.fromOffset(14, sidebar and 80 or 3)
@@ -113,13 +188,17 @@ function Window.new(root, services)
         self.Origin = UDim2.fromOffset(left, top)
         content.Position = self.Origin
         content.Size = UDim2.new(1, -left - 18, 1, -top - 51)
+        baseline.Position = UDim2.new(0, sidebar and 190 or 0, 1, -48)
+        baseline.Size = UDim2.new(1, sidebar and -190 or 0, 0, 1)
         footer.Position = UDim2.new(0, left, 1, -45)
         footer.Size = UDim2.new(1, -left - 18, 0, 42)
         divider.Position = UDim2.fromOffset(sidebar and 190 or 0, sidebar and 60 or 106)
         divider.Size = UDim2.new(1, sidebar and -190 or 0, 0, 1)
         self:Arrange()
-        if self.Selected and (widthChanged or (changed and self.Selected == "Items" and services.SettingsTab)) then
+        if self.Selected and (widthChanged or (changed and self.Selected == "Items")) then
             self:SelectTab(self.Selected)
+        elseif budgetChanged then
+            self:Refresh()
         end
         return width, height
     end
@@ -128,9 +207,10 @@ function Window.new(root, services)
     local minimizeButton = Layout.Action(header, "—", 34, 20, self.Toggle)
     minimizeButton.TextSize = 17
 
-    self.Root = root
     self.TabArea = tabArea
-    self:Refresh()
+    root.Destroying:Once(function() self:Destroy() end)
+    frame.Destroying:Once(function() self:Destroy() end)
+    self:SetLowDetail(services.State.LowDetail == true, true)
     self.HotkeyConnection = nil
     self.HotkeyCapture = false
     return self
@@ -189,6 +269,24 @@ function Window:SetHotkeyCapture(enabled)
 end
 
 function Window:Destroy()
+    if self.Destroyed then return end
+    self.Destroyed = true
+    if self.Services.Scanner then self.Services.Scanner.onCoverage = nil end
+    local ok, reason = self.Graphics:Stop()
+    if not ok then
+        local graphics = self.Graphics
+        warn("Low detail cleanup will retry", reason)
+        task.defer(function()
+            local restored, err = graphics:Stop()
+            if not restored then warn("Low detail cleanup incomplete", err) end
+        end)
+    end
+    if self.Root.Parent then
+        self.Backdrop.Visible, self.Restore.Visible = false, false
+        self.StopHop.Visible, self.ScanStatus.Visible = false, false
+        if self.Root.DisplayOrder == self.Raised then self.Root.DisplayOrder = self.NormalOrder end
+        self.Root:SetAttribute("LowDetailActive", nil)
+    end
     if self.HotkeyConnection then
         self.HotkeyConnection:Disconnect()
         self.HotkeyConnection = nil
@@ -203,6 +301,83 @@ function Window:SetDirty(dirty)
     self.Save.TextColor3 = dirty and colors.Black or colors.Text
 end
 
+function Window:RulesChanged()
+    local app = self.Services
+    local reason = Targets.pauseIfInvalid(app.State)
+    if app.Scanner then app.Scanner:setState(app.State) end
+    if reason then app.Toasts:Push("Auto hop turned off. " .. reason) end
+    self:SetDirty(true)
+    self:Refresh()
+end
+
+function Window:_graphicsFailure(err)
+    self.Services.LowDetail, self.Services.State.LowDetail = false, false
+    warn("Low detail change failed", err)
+    self:Refresh()
+    if self.Selected == "Settings" then self:SelectTab("Settings") end
+    self.Services.Toasts:Push(self.Graphics:Pending()
+        and "Some effects could not be restored. Select Retry restore."
+        or "Low detail unavailable. Changes rolled back.")
+end
+
+function Window:SuspendGraphics(suspended)
+    if self.Destroyed or self.Suspended == suspended then return end
+    self.Suspended = suspended
+    self:SetLowDetail(self.Services.State.LowDetail, true)
+end
+
+function Window:SetLowDetail(value, loading)
+    if self.Destroyed then return end
+    local ok, reason = self.Graphics:Set(value and not self.Suspended)
+    if not ok then
+        self:_graphicsFailure(reason)
+        return
+    end
+    self.Services.LowDetail = value
+    self.Services.State.LowDetail = value
+    if not loading then self:SetDirty(true) end
+    self:Refresh()
+    if not loading and not self.Suspended then
+        if value then
+            local effects, shadows, lowest = self.Graphics:Status()
+            self.Services.Toasts:Push(("%s / %d effects paused / %s"):format(
+                lowest and "Quality 1" or "Quality unavailable", effects,
+                shadows and "Shadows paused" or "Shadows already off"))
+        else
+            self.Services.Toasts:Push("Low detail off. Graphics restored.")
+        end
+    end
+end
+
+function Window:ShowCoverage(coverage)
+    local text = "Waiting for booths..."
+    local detail
+    if coverage and coverage.unreadable then
+        local count = coverage.total > 0 and ("%d/%d read  •  "):format(coverage.readable or coverage.ready, coverage.total) or ""
+        text = count .. (coverage.reason or "No listing data")
+        detail = "0 offers, retrying"
+    elseif coverage and coverage.complete then
+        text = ("%d/%d booths  •  %d offers"):format(coverage.ready, coverage.total, coverage.offers)
+    elseif coverage then
+        text = "No booths"
+        if coverage.total > 0 then
+            text = ("%d/%d read  •  %d offers"):format(coverage.readable or coverage.ready, coverage.total, coverage.offers)
+            detail = coverage.reason or "Partial scan"
+        end
+        if coverage.hopIn then
+            local countdown = coverage.hopIn == 0 and "Checking" or ("%ds"):format(coverage.hopIn)
+            text ..= "  •  " .. countdown
+        end
+    end
+    local color = coverage and coverage.unreadable and colors.Warning
+        or coverage and coverage.complete and colors.AccentSoft or colors.Text
+    self.ScanStatus.Text, self.ScanStatus.TextColor3 = text, color
+    if self.ScanLabel then
+        self.ScanLabel.Text = Targets.blockReason(self.Services.State) or (detail and text .. "  /  " .. detail or text)
+        self.ScanLabel.TextColor3 = color
+    end
+end
+
 function Window:Refresh()
     local items = self.Services.State.Items
     local enabled = 0
@@ -211,17 +386,44 @@ function Window:Refresh()
     end
     local state = self.Services.State
     self.Summary.Text = ("%d of %d enabled"):format(enabled, #items)
-    if self.Services.SettingsTab then
-        local cap = state.SessionCap == 0 and utf8.char(0x221E) or tostring(state.SessionCap)
-        self.Limit.Text = "Session limit: " .. cap
-        self.Reserve.Text = "Stop at: " .. tostring(state.Reserve)
-        if not self.Budget.Visible then
-            self.Summary.Text ..= "    /    Session limit: " .. cap
-        end
+    local cap = state.SessionCap == 0 and "None" or Layout.Amount(state.SessionCap)
+    self.Limit.Text = cap
+    self.Reserve.Text = Layout.Amount(state.Reserve)
+    if self.Compact then
+        self.Summary.Text = ("%d/%d enabled  /  Limit: %s"):format(enabled, #items, cap)
+    elseif not self.Budget.Visible then
+        self.Summary.Text ..= "    /    Session limit: " .. cap
     end
-    self.Frame.BackgroundTransparency = self.Services.LowDetailEnabled and 0 or 0.045
-    self.Detail.Text = self.Services.LowDetailEnabled and "Low detail: On" or "Low detail: Off"
-    self.Detail.TextColor3 = self.Services.LowDetailEnabled and colors.Success or colors.Muted
+    local active = self.Services.LowDetail and not self.Suspended
+    self.Backdrop.Visible = active
+    self.Restore.Visible = active and self.Services.Minimized == true
+    local top = self.Compact and 60 or 12
+    self.StopHop.Visible = state.HopEnabled and self.Services.Minimized == true
+    self.StopHop.Position = UDim2.new(0.5, 0, 0, top)
+    self.ScanStatus.Visible = self.StopHop.Visible
+    self.ScanStatus.Position = UDim2.new(0.5, 0, 0, top + 50)
+    self:ShowCoverage(self.Services.Scanner and self.Services.Scanner.coverage)
+    self.Restore.Position = UDim2.new(0.5, 0, 0, top + (self.StopHop.Visible and 86 or 0))
+    if active and not self.Raised then
+        self.NormalOrder = self.Root.DisplayOrder
+        self.Raised = math.max(100, self.NormalOrder)
+        self.Root.DisplayOrder = self.Raised
+    elseif not active and self.Raised then
+        if self.Root.DisplayOrder == self.Raised then self.Root.DisplayOrder = self.NormalOrder end
+        self.Raised = nil
+    end
+    if self.Graphics:Pending() or self.Suspended then
+        self.Root:SetAttribute("LowDetailActive", nil)
+    else
+        self.Root:SetAttribute("LowDetailActive", active)
+    end
+    self.Frame.BackgroundTransparency = self.Services.LowDetail and 0 or 0.045
+    self.Summary.TextSize = self.Compact and 11 or 12
+    self.Summary.Size = UDim2.new(1, self.Compact and -112 or -148, 1, 0)
+    self.Detail.Size = UDim2.fromOffset(self.Compact and 108 or 135, 34)
+    self.Detail.TextSize = self.Compact and 11 or 13
+    self.Detail.Text = self.Graphics:Pending() and "Retry restore" or self.Services.LowDetail and "Low detail: On" or "Low detail: Off"
+    self.Detail.TextColor3 = self.Services.LowDetail and colors.Success or colors.Muted
 end
 
 function Window:Arrange()
@@ -229,11 +431,18 @@ function Window:Arrange()
     for _ in pairs(self.Tabs) do count += 1 end
     for _, tab in pairs(self.Tabs) do
         tab.Button.Size = self.Wide and UDim2.new(1, 0, 0, 42) or UDim2.new(1 / count, -6, 0, 42)
-        tab.Button.TextSize = self.Wide and 14 or 13
+        tab.Button.TextSize = self.Wide and 14 or self.Compact and 11 or 13
         tab.Button.TextXAlignment = self.Wide and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center
-        tab.Padding.PaddingLeft = UDim.new(0, self.Wide and 17 or 0)
+        tab.Padding.PaddingLeft = UDim.new(0, self.Wide and 39 or 0)
+        tab.Padding.PaddingBottom = UDim.new(0, self.Wide and 0 or 3)
+        tab.Button.TextYAlignment = self.Wide and Enum.TextYAlignment.Center or Enum.TextYAlignment.Bottom
+        tab.Icon.Position = self.Wide and UDim2.fromOffset(-29, 0) or UDim2.new(0.5, -11, 0, 0)
+        tab.Icon.Size = self.Wide and UDim2.new(0, 22, 1, 0) or UDim2.fromOffset(22, 22)
+        tab.Icon.TextSize = self.Wide and 18 or 16
     end
 end
+
+local icons = { Items = 0x25C7, Sniping = 0x25CE, Budget = 0x25A4, Presets = 0x2606, Settings = 0x2699 }
 
 function Window:AddTab(name, _, mount)
     local button = Instance.new("TextButton")
@@ -245,6 +454,10 @@ function Window:AddTab(name, _, mount)
     button.Parent = self.TabArea
     local padding = Instance.new("UIPadding", button)
     Layout.Round(button, 7)
+    local icon = Layout.Text(button, utf8.char(icons[name] or 0x2022), 18, colors.Muted)
+    icon.Position = UDim2.fromOffset(-29, 0)
+    icon.Size = UDim2.new(0, 22, 1, 0)
+    icon.TextXAlignment = Enum.TextXAlignment.Center
     local line = Layout.Row(button, 3)
     line.Size = UDim2.new(0, 3, 1, -16)
     line.Position = UDim2.fromOffset(0, 8)
@@ -254,13 +467,37 @@ function Window:AddTab(name, _, mount)
     button.Activated:Connect(function()
         if self.Selected ~= name then self:SelectTab(name) end
     end)
-    self.Tabs[name] = { Button = button, Line = line, Padding = padding, Mount = mount }
+    self.Tabs[name] = { Button = button, Icon = icon, Line = line, Padding = padding, Mount = mount }
     self:Arrange()
+end
+
+-- UI polling is scoped to the current view. A read may yield across a tab
+-- change, so the callback must check current() again before touching widgets.
+function Window:Poll(view, refresh)
+    local function current()
+        return not self.Destroyed and view.Parent ~= nil and not self.Services.Minimized
+    end
+    local busy = false
+    local function tick()
+        if busy or not current() then return end
+        busy = true
+        local ok, err = pcall(refresh, current)
+        busy = false
+        if not ok then warn("Could not refresh view", err) end
+    end
+    task.spawn(function()
+        while view.Parent and not self.Destroyed do
+            tick()
+            task.wait(3)
+        end
+    end)
+    return tick
 end
 
 function Window:SelectTab(name)
     local tab = assert(self.Tabs[name], name)
     local switching = self.Selected and self.Selected ~= name
+    self.OnHopStopped, self.ScanLabel = nil, nil
     self.Selected = name
     self.PageName.Text = name
     self.Save.Visible = name ~= "Presets" and not (name == "Items" and self.Services.ItemDraft)
@@ -272,17 +509,15 @@ function Window:SelectTab(name)
     end
     for tabName, item in pairs(self.Tabs) do
         local selected = tabName == name
-        item.Line.Visible = selected
+        item.Line.Visible = selected and not self.Wide
+        item.Icon.TextColor3 = selected and colors.Accent or colors.Muted
         item.Button.BackgroundTransparency = selected and 0.14 or 1
         item.Button.TextColor3 = selected and colors.Accent or colors.Muted
     end
     self:Refresh()
-    if Runtime.Mark then Runtime.Mark("selecttab-clear-" .. name) end
     self.Content:ClearAllChildren()
-    if Runtime.Mark then Runtime.Mark("selecttab-mount-" .. name) end
     tab.Mount(self.Content, self.Services)
-    if Runtime.Mark then Runtime.Mark("selecttab-done-" .. name) end
-    if switching and not self.Services.LowDetailEnabled and not GuiService.ReducedMotionEnabled then
+    if switching and not self.Services.LowDetail and not GuiService.ReducedMotionEnabled then
         self.Content.Position = self.Origin + UDim2.fromOffset(0, 7)
         TweenService:Create(self.Content, TweenInfo.new(0.18, Enum.EasingStyle.Quart), { Position = self.Origin }):Play()
     end

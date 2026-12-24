@@ -1,4 +1,5 @@
 -- Build actual GUI instances with simulated input signals. No game session required.
+local serde = require("@lune/serde")
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local roblox = require("@lune/roblox")
@@ -35,6 +36,7 @@ local function signal(object, event)
 end
 
 for event, class in pairs({
+    FocusLost = "TextBox", ChildAdded = "Instance", ChildRemoved = "Instance",
     MouseEnter = "GuiObject", MouseLeave = "GuiObject",
     Activated = "GuiButton", InputBegan = "GuiObject", MouseButton1Down = "GuiButton", Destroying = "Instance",
 }) do
@@ -72,6 +74,8 @@ local function tween(_, object, info, goal)
     }
 end
 local services = {
+    Lighting = roblox.Instance.new("Lighting"),
+    Workspace = roblox.Instance.new("Workspace"),
     GuiService = { ReducedMotionEnabled = false },
     RunService = { PreRender = {} },
     UserInputService = {
@@ -79,7 +83,10 @@ local services = {
         InputBegan = signal(input, "began"), InputChanged = signal(input, "changed"), InputEnded = signal(input, "ended"),
     },
     TweenService = { Create = tween },
-    HttpService = {},
+    HttpService = {
+        JSONEncode = function(_, value) return serde.encode("json", value) end,
+        JSONDecode = function(_, value) return serde.decode("json", value) end,
+    },
     -- Live directory shapes for the Items editor's catalog picker: pets carry
     -- "thumbnail", eggs "icon"; currency (absent here) has neither.
     ReplicatedStorage = {
@@ -89,12 +96,14 @@ local services = {
                     Types = {
                         Pet = {
                             Directory = {
+                                ["Shared Identifier"] = { name = "Matching Name" },
                                 ["Gourd Piggy"] = { name = "Gourd Piggy", thumbnail = "rbxassetid://100" },
                                 ["Robot"] = { name = "Robot", thumbnail = "rbxassetid://50" },
                             },
                         },
                         Egg = {
                             Directory = {
+                                ["Shared Identifier"] = { name = "Matching Name" },
                                 ["Exclusive Egg 75"] = { name = "Exclusive Egg 75", icon = "rbxassetid://75" },
                                 ["Test Egg Alpha"] = { name = "Luminous Test Egg", icon = "rbxassetid://900" },
                             },
@@ -109,46 +118,32 @@ local gui = roblox.Instance.new("ScreenGui")
 gui.AbsoluteSize = roblox.Vector2.new(1280, 720)
 local cache = {}
 local delayed = {}
-local mockLogPath = "C:/Users/shark/AppData/Local/Temp/opencode/ui-mock.log"
-local mockLogLines = {}
-local function logLine(s)
-    table.insert(mockLogLines, s)
-    fs.writeFile(mockLogPath, table.concat(mockLogLines, "\n") .. "\n")
-end
+local latestThread
+local graphicsSettings = { SavedQualityLevel = roblox.Enum.SavedQualitySetting.Automatic }
 local environment = {
+    UserSettings = function() return { GameSettings = graphicsSettings } end,
     os = { clock = function() return clock end },
     task = { delay = function(seconds, callback)
         table.insert(delayed, { seconds = seconds, run = callback })
     end,
-    spawn = function(callback) return coroutine.resume(coroutine.create(callback)) end,
+    spawn = function(callback, ...)
+        local thread = coroutine.create(callback)
+        local ok, err = coroutine.resume(thread, ...)
+        if not ok then error(err, 0) end
+        latestThread = thread
+        return thread
+    end,
     wait = function() if coroutine.isyieldable() then return coroutine.yield() end end },
     _G = {},
     game = { GetService = function(_, name) return assert(services[name], name) end },
     Instance = { new = function(class, parent)
-        local traceLines = {}
-        for line in debug.traceback("", 2):gmatch("[^\r\n]+") do
-            table.insert(traceLines, line)
+        local object = roblox.Instance.new(class)
+        if class == "ScreenGui" then
+            object.AbsoluteSize = gui.AbsoluteSize
+        elseif object:IsA("GuiObject") then
+            object.AbsoluteSize = roblox.Vector2.new(gui.AbsoluteSize.X - 49, 60)
         end
-        local trace = table.concat(traceLines, " | ", 1, math.min(#traceLines, 10))
-        logLine(tostring(class) .. "  from " .. trace)
-        local ok, object = xpcall(function() return roblox.Instance.new(class) end, tostring)
-        if not ok then
-            logLine("  NEW-FAIL " .. tostring(object))
-            error(object)
-        end
-        local aok, aerr = xpcall(function()
-            if object:IsA("GuiObject") then
-                object.AbsoluteSize = roblox.Vector2.new(gui.AbsoluteSize.X - 49, 60)
-            end
-        end, tostring)
-        if not aok then
-            logLine("  SIZE-FAIL child=" .. tostring(class) .. " err=" .. tostring(aerr))
-        end
-        local pok, err = xpcall(function() object.Parent = parent end, tostring)
-        if not pok then
-            logLine("  PARENT-FAIL child=" .. tostring(class) .. " parent=" .. tostring(parent and parent.Name or "nil") .. " err=" .. tostring(err))
-            error(err)
-        end
+        object.Parent = parent
         return object
     end },
     TweenInfo = { new = function(duration) return { duration = duration } end },
@@ -156,19 +151,16 @@ local environment = {
 for _, key in ipairs({ "Vector2", "UDim", "UDim2", "Color3", "ColorSequence", "Enum", "typeof" }) do
     environment[key] = roblox[key]
 end
+local success, failure = pcall(environment.task.spawn, function() error("spawn failure", 0) end)
+assert(not success and tostring(failure):find("spawn failure", 1, true))
+
 local function loadModule(path)
     if not cache[path] then
         cache[path] = luau.load(fs.readFile(path), { environment = environment, debugName = path })()
     end
     return cache[path]
 end
-local function step(name)
-    logLine("STEP " .. name)
-end
-local mountLog = "C:/Users/shark/AppData/Local/Temp/opencode/studio-mount.log"
-fs.writeFile(mountLog, "")
-environment._G.IceylandsLoader = { LoadModule = loadModule, Mark = function(s) fs.writeFile(mountLog, fs.readFile(mountLog) .. s .. "\n"); logLine("MARK " .. s) end }
-environment._G.IceylandsMockLog = logLine
+environment._G.IceylandsLoader = { LoadModule = loadModule }
 
 local loading = loadModule("src/ui/LoadingScreen.lua")
 local screen = roblox.Instance.new("Folder")
@@ -221,18 +213,17 @@ local notifications = loadModule("src/core/Notifications.lua").new(gui)
 local app = {
     Config = config, State = config:Load("Default"),
     Toasts = notifications,
+    Catalog = loadModule("src/core/LiveCatalog.lua"),
+    Wallet = { read = function() return 200e6 end },
+    SnipingTab = loadModule("src/tabs/Sniping.lua").Mount,
     Destroy = function() end,
 }
+assert(not app.State.AutoBuy and not app.State.HopEnabled and #app.State.Items == 0)
+app.State.Items = { { name = "Exclusive Egg 75", class = "Egg", maxGems = 160000000 } }
 local window = loadModule("src/ui/Window.lua").new(gui, app)
-app.Catalog = require("./catalog")
-app.State.Items = { {name = "Exclusive Egg 75", class = "Egg", maxGems = 160000000} }
 app.Window = window
 notifications:Configure(app)
-window:AddTab("Items", 76, loadModule("src/tabs/Items.lua").Mount)
-window:AddTab("Sniping settings", 154, loadModule("src/tabs/Sniping.lua").Mount)
-window:AddTab("Presets", 90, loadModule("src/tabs/Presets.lua").Mount)
-window:SelectTab("Items")
-step("mount-all-tabs")
+loadModule("src/ui/Workspace.lua").mount(app)
 
 local function find(class, text, root)
     for _, object in ipairs((root or gui):GetDescendants()) do
@@ -245,82 +236,158 @@ end
 local function label(text)
     return find("TextLabel", text)
 end
-local function act(name)
-    logLine("ACT " .. name)
-end
 local function click(text, row)
-    act("click:" .. text)
     find("TextButton", text, row).Activated.fire()
 end
 local function typeText(box, text)
-    act("type:" .. text)
     box.Text = text
     local changed = box:GetPropertyChangedSignal("Text")
     if changed.fire then changed.fire() end
 end
 local function fill(title, value)
-    typeText(find("TextBox", nil, label(title).Parent), value)
+    local inspector = gui:FindFirstChild("Inspector", true)
+    typeText(find("TextBox", nil, find("TextLabel", title, inspector).Parent), value)
 end
 
--- Live rows no longer compare against sample prices; the RAP column shows a
--- placeholder until the game pushes RAP_Update2 values.
+local function pick(query, title)
+    click("+ Add item")
+    typeText(assert(gui:FindFirstChild("CatalogSearch", true)), query)
+    assert(delayed[#delayed].seconds == 0.12)
+    delayed[#delayed].run()
+    find("TextLabel", title, gui:FindFirstChild("Inspector", true)).Parent.Activated.fire()
+end
+local function edit(title)
+    label(title).Parent:FindFirstChild("EditItem").Activated.fire()
+end
+
+-- Keep rows across display refreshes, skip minimized work and abandon stale reads.
+do
+    local previous = cache["src/core/Booths.lua"]
+    local calls, suspend = 0, false
+    cache["src/core/Booths.lua"] = { readyListings = function()
+        calls += 1
+        if suspend then coroutine.yield() end
+        return { { name = "Mock", diamondCost = calls * 1000, amount = 1 } }
+    end }
+    click("Sniping")
+    local thread = latestThread
+    local first = label("Mock  •  1K")
+    window:Toggle()
+    assert(coroutine.resume(thread) and calls == 1)
+    window:Toggle()
+    assert(coroutine.resume(thread) and calls == 2)
+    assert(first == label("Mock  •  2K"))
+    app.Scanner = { preview = { { name = "Glitter Egg", diamondCost = 156e6, amount = 4 } } }
+    assert(coroutine.resume(thread) and calls == 2 and first == label("Glitter Egg x4  •  156M each  /  624M total"))
+    app.Scanner = nil
+    suspend = true
+    assert(coroutine.resume(thread))
+    click("Items")
+    assert(coroutine.resume(thread))
+    assert(coroutine.resume(thread) and coroutine.status(thread) == "dead")
+    cache["src/core/Booths.lua"] = previous
+end
 label("RAP")
-assert(find("TextLabel", "—"))
-click("Catalog")
-step("catalog-tab")
-local search = find("TextBox")
-typeText(search, "robot")
-label("1 of 12 items")
-assert(not label("Huge Jester Lion").Parent.Visible)
-click("Add", label("Huge Robot").Parent)
-fill("Max gems", "21M")
-click("Sniping settings")
-step("sniping-mount-1")
+label("No RAP")
+do
+    click("+ Add item")
+    local box = gui:FindFirstChild("CatalogSearch", true)
+    typeText(box, "robot")
+    local old = delayed[#delayed]
+    typeText(box, "test")
+    delayed[#delayed].run()
+    old.run()
+    local current = label("Luminous Test Egg").Parent
+    assert(current.Visible)
+    typeText(box, "robot")
+    delayed[#delayed].run()
+    assert(label("Robot").Parent == current)
+    typeText(box, "gourd")
+    click("Close")
+    delayed[#delayed].run()
+    assert(not app.ItemDraft)
+end
+assert(window.Limit.Text == "None")
+pick("robot", "Robot")
+fill("Max per item", "21M")
+click("Sniping")
 click("Items")
-step("items-return-1")
 assert(not window.Save.Visible)
 find("TextBox", "21M")
 click("Add item")
--- Saving closes the editor directly; the list shows the cap and a RAP placeholder.
+assert(#app.State.Items == 1)
+click("Save anyway")
 assert(#app.State.Items == 2 and app.State.Items[2].maxGems == 21000000)
 assert(window.Save.Visible)
-local robotRow = label("Huge Robot").Parent
+local robotRow = label("Robot").Parent
 assert(find("TextLabel", "21M", robotRow))
-assert(find("TextLabel", "—", robotRow))
+assert(find("TextLabel", "No RAP", robotRow))
 assert(#notifications.Visible == 0)
 assert(notifications.Holder.AnchorPoint == roblox.Vector2.new(1, 1))
-click("Edit", label("Huge Robot").Parent)
-fill("Max gems", "0")
-click("Apply changes")
-label("Enter a positive whole gem amount, like 20.3M.")
+
+do
+    local item = app.State.Items[2]
+    item.finish, item.variants = nil, { "Golden" }
+    window:SetDirty(false)
+    edit("Robot")
+    click("Rainbow")
+    click("Golden")
+    assert(table.concat(app.ItemDraft.variants) == "Rainbow")
+    click("Close")
+    assert(table.concat(item.variants) == "Golden" and not window.Dirty)
+
+    edit("Robot")
+    gui.AbsoluteSize = roblox.Vector2.new(390, 844)
+    gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+    assert(window.Compact and window.Width <= 390)
+    local available = window.Width - 36 - 9
+    for _, name in ipairs(loadModule("src/core/Presets.lua").Finishes) do
+        local chip = find("TextButton", name)
+        local left = chip.Position.X.Scale * available + chip.Position.X.Offset
+        local width = chip.Size.X.Scale * available + chip.Size.X.Offset
+        assert(left >= 0 and left + width <= available and width >= 100)
+        assert(chip.Position.Y.Offset + chip.Size.Y.Offset <= chip.Parent.Size.Y.Offset)
+    end
+    click("Shiny Rainbow")
+    assert(#app.ItemDraft.variants == 2)
+    click("Close")
+    gui.AbsoluteSize = roblox.Vector2.new(1280, 720)
+    gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+
+    item.variants, item.finish, item.rap, item.partial = nil, "Golden", 17000, true
+    local original = assert(config.Export(app.State))
+    app.State = assert(config.Import(original, app.State))
+    window:SelectTab("Items")
+    edit("Robot")
+    fill("Max per item", "25M")
+    click("Save changes")
+    click("Save anyway")
+    local saved = assert(config.Import(assert(config.Export(app.State)), app.State)).Items[2]
+    assert(saved.maxGems == 25e6 and saved.rap == 17000 and saved.partial and saved.finish == "Golden")
+    assert(saved.class == item.class and saved.name == item.name and saved.enabled == item.enabled)
+    app.State.Items[2] = { name = item.name, class = item.class, maxGems = 21e6, enabled = true }
+    window:SelectTab("Items")
+end
+print("Cancel isolation, price-only edits and narrow finish controls passed")
+edit("Robot")
+fill("Max per item", "0")
+click("Save changes")
 assert(app.State.Items[2].maxGems == 21000000)
--- Toasts follow the Alert duration preference, defaulting to 6 seconds.
 assert(delayed[#delayed].seconds == 6)
-click("×", notifications.Visible[1])
-assert(#notifications.Visible == 0)
 delayed[#delayed].run()
-click("Cancel")
-click("Edit", label("Exclusive Egg 75").Parent)
-fill("Max gems", "175M")
-click("Apply changes")
-assert(app.State.Items[1].maxGems == 175000000)
--- The editor picks items only from the catalog search: type a term, click the
--- result, and its id/class become the fixed identity.
-click("+ New item")
-typeText(find("TextBox", nil, label("Catalog search").Parent), "gourd")
-label("Gourd Piggy").Parent.Activated.fire()
-fill("Max gems", "1.5K")
+click("Close")
+pick("gourd", "Gourd Piggy")
+fill("Max per item", "10k")
+fill("RAP", "15k")
 click("Add item")
-assert(app.State.Items[3].maxGems == 1500 and app.State.Items[3].name == "Gourd Piggy")
-click("Edit", label("Gourd Piggy").Parent)
-click("Remove item")
+edit("Gourd Piggy")
+click("Remove")
 assert(#app.State.Items == 3)
-click("Confirm removal")
+click("Remove item")
 assert(#app.State.Items == 2)
 typeText(find("TextBox"), "missing")
-assert(label("No items match your filters.").Parent.Visible)
-click("Sniping settings")
-step("sniping-mount-2")
+assert(label("No matching items.").Parent.Visible)
+click("Sniping")
 -- The harness has no Scanner, so both buttons report it via a toast.
 assert(#notifications.Visible == 0)
 click("Scan now")
@@ -337,119 +404,385 @@ assert(#notifications.Visible == 0)
 click("Scan now")
 click("×", notifications.Visible[1])
 assert(#notifications.Visible == 0)
-click("", label("Alert sound").Parent)
+click("Settings")
+click("", label("Alert sounds").Parent)
+click("Sniping")
 assert(app.State.ToastSounds)
 app.State.ToastDuration = 12
 click("Scan now")
 assert(delayed[#delayed].seconds == 12)
 delayed[#delayed].run()
 app.State.ToastDuration = 6
--- Single Item target: picked from the Items watchlist, inheriting its max price.
+-- Copy a specific saved finish, then edit its independent price.
+table.insert(app.State.Items, { name = "Robot", finish = "Rainbow", class = "Pet", maxGems = 7e6 })
+assert(not label("Include watchlist").Parent.Visible)
 click("Single Item")
-step("single-item-mode")
-find("TextButton", "From Items watchlist")
-click("Huge Robot  •  max 21M")
-step("picker-selected")
-assert(app.State.Single and app.State.Single.name == "Huge Robot")
-assert(app.State.Single.maxGems == 21000000)
-find("TextLabel", "Target: Huge Robot • max 21M")
-click("Clear target")
+assert(app.State.IncludeWatchlist and label("Include watchlist").Parent.Visible)
+click("", label("Include watchlist").Parent)
+assert(app.State.IncludeWatchlist == false)
+local savedSelection = assert(config.Import(assert(config.Export(app.State)), app.State))
+assert(savedSelection.IncludeWatchlist == false)
+click("", label("Include watchlist").Parent)
+assert(app.State.IncludeWatchlist and not app.State.Single)
+click("Copy from Items")
+click("Choose", label("7M  Pet / Rainbow").Parent)
 assert(not app.State.Single)
-click("Item List")
--- The hop route follows the mode; there is no separate selector any more.
-find("TextLabel", "Random plaza hop • joins any Trading Plaza server (Item List mode)")
-click("Single Item")
-find("TextLabel", "Item hop • terminal search for the target, random plaza as fallback (Single Item mode)")
-click("Item List")
+fill("Max per item", "8M")
+click("Set target")
+assert(app.State.Single.finish == "Rainbow" and app.State.Single.maxGems == 8e6)
+assert(app.State.Items[3].maxGems == 7e6)
+table.remove(app.State.Items)
+click("Clear")
+-- Single Item must distinguish identical IDs and labels across categories.
+do
+    app.PickerQuery = "Robot"
+    local function matchingResult(action, class)
+        click(action)
+        local dialog = assert(gui:FindFirstChild("SingleItemPicker", true))
+        local box = assert(dialog:FindFirstChild("CatalogSearch", true))
+        assert(box.Text == "" and find("TextLabel", "Pet tiers", dialog).Parent.Visible)
+        typeText(box, "Matching Name")
+        assert(delayed[#delayed].seconds == 0.12)
+        delayed[#delayed].run()
+        local row = find("TextLabel", class, dialog).Parent
+        find("TextLabel", "Matching Name", row)
+        find("TextLabel", "Shared Identifier", row)
+        return row, box
+    end
+    local pet = matchingResult("Select item", "Pet")
+    pet.Activated.fire()
+    label("Pet  /  Shared Identifier")
+    click("Gold")
+    click("", label("Shiny").Parent)
+    fill("Max per item", "20.3M")
+    click("Set target")
+    local target = app.State.Single
+    assert(target.name == "Shared Identifier" and target.class == "Pet")
+    assert(target.finish == "Shiny Golden" and target.maxGems == 20.3e6)
+    local stale, box = matchingResult("Change", "Egg")
+    typeText(box, "Robot")
+    stale.Activated.fire()
+    click("Cancel")
+    assert(app.State.Single == target and app.SingleDraft.class == "Pet")
+    local egg = matchingResult("Change", "Egg")
+    egg.Activated.fire()
+    label("Egg  /  Shared Identifier")
+    assert(not app.SingleDraft.finish and not pcall(label, "Shiny"))
+    assert(find("TextBox", nil, label("Max per item").Parent).Text == "")
+    click("Set target")
+    assert(app.State.Single == target)
+    fill("Max per item", "50M")
+    click("Set target")
+    assert(app.State.Single.class == "Egg" and app.State.Single.name == "Shared Identifier")
+    assert(app.State.Single.maxGems == 50e6 and not app.State.Single.finish)
+    label("Target: Matching Name / Egg • max 50M")
+    assert(app.PickerQuery == "Robot" and #app.State.Items == 2)
+    app.PickerQuery = nil
+    label("Item hop • terminal search first, then a different server if no result")
+    click("", label("Auto hop").Parent)
+    assert(app.State.HopEnabled)
+    click("Clear")
+    assert(not app.State.HopEnabled and not label("Hop delay (s)").Parent.Parent.Visible)
+    assert(not app.State.Single and not app.SingleDraft)
+end
+-- Unapplied picks cannot start Auto hop. A saved tier is a complete target.
+do
+    local function toggle()
+        local button = find("TextButton", "", label("Auto hop").Parent)
+        button.Activated.fire()
+        local knob = button:FindFirstChildOfClass("Frame")
+        assert(knob.Position.X.Scale == (app.State.HopEnabled and 1 or 0))
+    end
+    local function pickTier(action, text)
+        click(action)
+        local dialog = assert(gui:FindFirstChild("SingleItemPicker", true))
+        for _, name in ipairs({ "All Huges", "All Titanics", "All Gargantuan" }) do
+            find("TextLabel", name, dialog)
+        end
+        typeText(dialog:FindFirstChild("CatalogSearch", true), text)
+        delayed[#delayed].run()
+        find("TextLabel", text, dialog).Parent.Activated.fire()
+    end
+    toggle()
+    assert(not app.State.HopEnabled)
+    find("TextLabel", "Set a Single Item target first.", label("Auto hop").Parent)
+    pickTier("Select item", "All Huges")
+    click("Rainbow")
+    click("", label("Shiny").Parent)
+    fill("Max per item", "12M")
+    toggle()
+    assert(not app.State.HopEnabled and not app.State.Single)
+    click("Set target")
+    local target = app.State.Single
+    assert(target.tier == "Huge" and target.class == "Pet" and not target.name)
+    assert(target.finish == "Shiny Rainbow" and target.maxGems == 12e6)
+    label("Plaza hop • checks a different server for the selected tier")
+    -- Any replaces the whole finish, including Shiny, without changing the saved target yet.
+    click("Any")
+    assert(not app.SingleDraft.finish and not app.SingleDraft.variants)
+    assert(not label("Shiny").Parent.Visible and label("All six finishes, including Shiny").Visible)
+    assert(app.State.Single.finish == "Shiny Rainbow")
+    local any = find("TextButton", "Any")
+    for _, name in ipairs({ "Normal", "Gold", "Rainbow" }) do
+        assert(find("TextButton", name).BackgroundColor3 ~= any.BackgroundColor3)
+    end
+    click("Gold")
+    assert(app.SingleDraft.finish == "Golden" and label("Shiny").Parent.Visible)
+    assert(find("TextButton", "Gold").BackgroundColor3 ~= any.BackgroundColor3)
+    click("Any")
+    click("Set target")
+    assert(app.State.Single.tier == "Huge" and not app.State.Single.finish and not app.State.Single.variants)
+    label("Target: All Huges / Pet / Any • max 12M")
+    target = app.State.Single
+    app.SingleDraft = nil
+    window:SelectTab("Sniping")
+    assert(not label("Shiny").Parent.Visible)
+    assert(find("TextButton", "Any").TextColor3 == loadModule("src/shared/Theme.lua").Colors.Accent)
+    toggle()
+    assert(app.State.HopEnabled)
+    pickTier("Change", "All Gargantuan")
+    assert(app.SingleDraft.tier == "Gargantuan" and app.SingleDraft.finish == "Normal")
+    assert(app.State.Single == target and find("TextBox", nil, label("Max per item").Parent).Text == "")
+    click("Any")
+    assert(not app.SingleDraft.finish and not app.SingleDraft.variants)
+    fill("Max per item", "2B")
+    click("Set target")
+    assert(app.State.Single.tier == "Gargantuan" and app.State.HopEnabled)
+    click("Item List")
+    label("Plaza hop • checks a different server in this plaza (Item List mode)")
+    assert(app.State.HopEnabled)
+    click("Single Item")
+    click("Clear")
+    assert(not app.State.HopEnabled)
+    click("Item List")
+    toggle()
+    assert(app.State.HopEnabled)
+    click("Single Item")
+    assert(not app.State.HopEnabled)
+    click("Item List")
+    assert(not app.State.HopEnabled)
+end
 -- Buy mode toggle switches between automatic purchases and found-only toasts.
 click("Manual")
 assert(app.State.AutoBuy == false)
 click("Auto buy")
 assert(app.State.AutoBuy)
-click("Pro")
-assert(app.State.PlaceId == "15588442388")
 click("", label("Auto hop").Parent)
-assert(not app.State.HopEnabled and not find("TextButton", "Pro").Parent.Visible)
-assert(not label("Idle time (s)").Parent.Parent.Visible)
+assert(app.State.HopEnabled and label("Hop delay (s)").Parent.Parent.Visible)
+assert(window.Frame.Visible and not app.Minimized, "Enabling Auto hop must leave the editor open")
+assert(not pcall(label, "Idle time (s)"))
+local delayBox = find("TextBox", nil, label("Hop delay (s)").Parent)
+for _, value in ipairs({ "7,5", "7", "0", "7.1", "invalid" }) do
+    typeText(delayBox, value)
+    delayBox.FocusLost.fire()
+    local expected = if value == "7,5" then 7.5 else 7
+    assert(app.State.HopDelay == expected and delayBox.Text == tostring(expected))
+end
+click("", label("Auto hop").Parent)
+assert(not app.State.HopEnabled and not label("Hop delay (s)").Parent.Parent.Visible)
 window.Save.Activated.fire()
-assert(config.Profiles.Default.PlaceId == "15588442388" and not config.Profiles.Default.HopEnabled)
+assert(config.Profiles.Default.AutoBuy and not config.Profiles.Default.HopEnabled)
 click("Items")
-click("Edit", label("Exclusive Egg 75").Parent)
-click("", label("Enabled").Parent)
-click("Apply changes")
+local egg = label("Exclusive Egg 75").Parent
+local function switch(row)
+    for _, button in ipairs(row:GetChildren()) do
+        if button:IsA("TextButton") and button.Name ~= "EditItem" then
+            button.Activated.fire()
+            return
+        end
+    end
+    error("Missing switch")
+end
+switch(egg)
 assert(app.State.Items[1].enabled == false)
-find("TextLabel", "Egg  •  Paused")
 typeText(find("TextBox"), "egg")
-label("1 of 2 items")
 click("Disabled")
-label("1 of 2 items")
+assert(egg.Visible)
 click("Enabled")
-label("0 of 2 items")
-assert(label("No items match your filters.").Parent.Visible)
+assert(not egg.Visible and label("No matching items.").Parent.Visible)
 click("Disabled")
-click("Price")
-label("1 of 2 items")
+click("Max price")
+assert(egg.LayoutOrder == 2)
 click("All")
 typeText(find("TextBox"), "")
-label("2 items")
-click("Name")
-click("Edit", label("Exclusive Egg 75").Parent)
-click("", label("Enabled").Parent)
-click("Apply changes")
+click("Item")
+assert(egg.LayoutOrder == 1)
+switch(egg)
 assert(app.State.Items[1].enabled)
 click("Presets")
-label("Window controls")
+app.Scanner = loadModule("src/core/Scanner.lua").new()
+app.Scanner:setState(app.State)
+config.Profiles.Default.Reserve = 100000000
 click("Load")
-click("Sniping settings")
+assert(app.Scanner.state == app.State and not app.State.AutoBuy and app.State.Reserve == 100000000)
+click("Import preset")
+fill("JSON", [[{"Name":"Default","Items":[],"Settings":{"AutoBuy":true,"HopEnabled":true,"Reserve":50000000}}]])
+click("Preview")
+label("Default (2)  /  0 items  /  Session limit: None")
+assert(config.Active == "Default")
+click("Import")
+assert(config.Active == "Default (2)" and config.Profiles.Default.Reserve == 100000000)
+assert(app.Scanner.state == app.State and not app.State.AutoBuy and not app.State.HopEnabled)
+assert(app.Scanner.state.Reserve == 50000000)
+click("Export preset")
+local exported = find("TextBox").Text
+local preview = assert(config:PreviewPreset(exported, app.State))
+assert(preview.name == "Default (2) (2)" and preview.state.Reserve == 50e6)
+click("Cancel")
+click("Budget")
+click("New session")
+click("Confirm reset")
+assert(app.Scanner.sessionSpend == 0)
+click("Sniping")
 click("", label("Auto hop").Parent)
-click("Normal")
-assert(app.State.PlaceId == "15502339080")
-for _, timer in ipairs(delayed) do timer.run() end
-assert(#notifications.Visible == 0)
-app.State.Items = {}
+assert(not app.State.HopEnabled and not label("Hop delay (s)").Parent.Parent.Visible)
+assert(not window.Dirty, "Rejected toggle must not dirty the loaded preset")
+-- A partial-only list becomes unusable when switching to Auto buy.
+app.State.Items = { { name = "Egg", partial = true, maxGems = 10 } }
+window:SelectTab("Sniping")
+click("", label("Auto hop").Parent)
+assert(app.State.HopEnabled)
+click("Auto buy")
+assert(not app.State.HopEnabled)
+click("", label("Auto hop").Parent)
+assert(not app.State.HopEnabled)
+click("Manual")
+assert(not app.State.HopEnabled)
+click("", label("Auto hop").Parent)
+assert(app.State.HopEnabled)
 click("Items")
-assert(label("Your watchlist is empty.").Parent.Visible)
-click("+ New item")
--- The search is the only picker: type a term, click the result row.
-typeText(find("TextBox", nil, label("Catalog search").Parent), "robot")
-label("Robot").Parent.Activated.fire()
-fill("Max gems", "20M")
+edit("Egg")
+click("Remove")
+click("Remove item")
+assert(#app.State.Items == 0 and not app.State.HopEnabled)
+for _, timer in ipairs(delayed) do timer.run() end
+
+click("Items")
+local generation = app.Scanner.generation
+pick("titan", "All Titanics")
+fill("RAP", "6M")
+click("Multiple")
+click("Golden")
+click("Shiny Rainbow")
+assert(#app.ItemDraft.variants == 3)
+click("Any")
+assert(not app.ItemDraft.finish and not app.ItemDraft.variants and not app.ItemDraft.rap)
+local function finishSelected(name)
+    return find("TextButton", name).BackgroundColor3 == loadModule("src/shared/Theme.lua").Colors.AccentSoft
+end
+assert(finishSelected("Any"))
+for _, name in ipairs(loadModule("src/core/Presets.lua").Finishes) do
+    assert(not finishSelected(name))
+end
+click("Shiny Golden")
+assert(not finishSelected("Any") and finishSelected("Shiny Golden"))
+assert(table.concat(app.ItemDraft.variants) == "Shiny Golden")
+click("Any")
+fill("Max per item", "5M")
 click("Add item")
-assert(#notifications.Visible == 0)
-assert(app.State.Items[1].name == "Robot" and app.State.Items[1].class == "Pet")
-click("Edit", label("Robot").Parent)
-fill("Max gems", "20.3M")
-click("Apply changes")
--- No toast on save; the row shows the cap and the RAP placeholder.
-local robotRow = label("Robot").Parent
-find("TextLabel", "20.3M", robotRow)
-assert(find("TextLabel", "—", robotRow))
-assert(#notifications.Visible == 0)
--- A tier rule needs no search pick: the tier alone is a valid identity.
-click("+ New item")
-click("Titanic")
-fill("Max gems", "5M")
+click("Save anyway")
+assert(app.Scanner.generation > generation)
+assert(app.State.Items[1].tier == "Titanic" and app.State.Items[1].name == nil)
+label("Pet  /  Any")
+local savedTier = assert(config.Import(assert(config.Export(app.State)), app.State)).Items[1]
+assert(savedTier.tier == "Titanic" and not savedTier.finish and not savedTier.variants)
+edit("All Titanics")
+assert(not label("Shiny").Parent.Visible)
+click("Gold")
+assert(app.ItemDraft.finish == "Golden")
+click("Close")
+assert(not app.State.Items[1].finish)
+-- Copy a tier independently. An empty list cannot borrow the Single target.
+click("Sniping")
+click("Single Item")
+click("Copy from Items")
+label("5M  Pet / Any")
+click("Choose", label("All Titanics").Parent)
+click("Set target")
+assert(app.State.Single.tier == "Titanic" and app.State.Single.maxGems == 5e6)
+assert(not app.State.Single.finish and not app.State.Single.variants)
+click("Item List")
+click("", label("Auto hop").Parent)
+assert(app.State.HopEnabled)
+do
+    local stop = find("TextButton", "Stop auto hop")
+    assert(not stop.Visible and stop.Parent == gui)
+    local icon = assert(gui:FindFirstChild("MinimizedIcon"))
+    local ring = assert(stop:FindFirstChildOfClass("UIStroke"))
+    assert(stop.BackgroundColor3 == icon.BackgroundColor3 and stop.BackgroundTransparency > 0)
+    assert(stop.BackgroundTransparency < icon.BackgroundTransparency, "Keep the label legible on bright scenes")
+    assert(stop:FindFirstChildOfClass("UICorner").CornerRadius.Scale == 0.5)
+    assert(ring.ApplyStrokeMode == roblox.Enum.ApplyStrokeMode.Border)
+    assert(ring.Color == icon:FindFirstChildOfClass("UIStroke").Color)
+    assert(stop.Size.X.Offset == 150 and stop.Size.Y.Offset == 44)
+    local before = app.Scanner.generation
+    local autoBuy, spent, reserve = app.State.AutoBuy, app.Scanner.sessionSpend, app.State.Reserve
+    app.Scanner.pendingHop, app.Scanner.idleSince = 123, 116
+    window:SetDirty(false)
+    window:Toggle()
+    assert(app.Minimized and stop.Parent == gui and stop.Visible and stop.Position.X.Scale == 0.5)
+    window:SetLowDetail(true, true)
+    assert(window.Restore.Visible and stop.Visible and window.Backdrop.Visible)
+    local status = window.ScanStatus
+    assert(status.Visible and status.Position.Y.Offset >= stop.Position.Y.Offset + stop.Size.Y.Offset)
+    assert(window.Restore.Position.Y.Offset >= status.Position.Y.Offset + status.Size.Y.Offset)
+    window:ShowCoverage({ ready = 0, readable = 3, total = 3, complete = false, offers = 19, hopIn = 10, reason = "Row loading" })
+    assert(status.Text == "3/3 read  •  19 offers  •  10s" and window.ScanLabel.Text:find("Row loading", 1, true))
+    window:ShowCoverage({ ready = 0, total = 3, unreadable = true, reason = "Panel missing", offers = 0 })
+    assert(status.Text == "0/3 read  •  Panel missing" and window.ScanLabel.Text:find("0 offers, retrying", 1, true))
+    window:ShowCoverage({ ready = 0, total = 0, complete = false, offers = 0, hopIn = 0 })
+    assert(status.Text == "No booths  •  Checking")
+    window:ShowCoverage({ ready = 4, total = 4, complete = true, offers = 21 })
+    assert(status.Text == "4/4 booths  •  21 offers" and status.Text == window.ScanLabel.Text)
+    stop.Activated.fire()
+    assert(app.Minimized and not stop.Visible and not status.Visible and not app.State.HopEnabled and window.Dirty)
+    assert(not app.Scanner.pendingHop and not app.Scanner.idleSince and app.Scanner.generation > before)
+    assert(app.State.AutoBuy == autoBuy and app.Scanner.sessionSpend == spent and app.State.Reserve == reserve)
+    local after = app.Scanner.generation
+    stop.Activated.fire()
+    assert(app.Scanner.generation == after, "Repeated taps must leave the scanner alone")
+    assert(window.Restore.Visible and app.LowDetail)
+    window:SetLowDetail(false, true)
+    window:Toggle()
+    assert(not label("Hop delay (s)").Parent.Parent.Visible)
+    click("", label("Auto hop").Parent)
+    assert(app.State.HopEnabled and not stop.Visible and not app.Minimized)
+end
+app.Scanner.pendingHop = 123
+click("Items")
+switch(label("All Titanics").Parent)
+assert(not app.State.HopEnabled and not app.Scanner.pendingHop)
+assert(not find("TextButton", "Stop auto hop").Visible)
+click("Sniping")
+click("", label("Auto hop").Parent)
+assert(not app.State.HopEnabled)
+click("Items")
+switch(label("All Titanics").Parent)
+assert(not app.State.HopEnabled)
+for _, timer in ipairs(delayed) do timer.run() end
+edit("All Titanics")
+click("Normal")
+click("Save changes")
+click("Save anyway")
+assert(app.State.Items[1].finish == "Normal" and not app.State.Single.finish)
+edit("All Titanics")
+click("Add another finish")
+assert(not app.ItemIndex and app.ItemDraft.finish == "Golden" and not app.ItemDraft.maxGems)
+click("Normal")
+label("This item and finish are already listed.")
+click("Gold")
+click("", label("Shiny").Parent)
+fill("Max per item", "20M")
+fill("RAP", "30M")
 click("Add item")
-assert(app.State.Items[2].tier == "Titanic" and app.State.Items[2].name == nil)
-assert(label("All Titanic Pets"))
--- The editor's catalog picker searches the game's live directories.
-click("+ New item")
-assert(label("Search above and click a result to pick an item."))
-local liveSearch = find("TextBox", nil, label("Catalog search").Parent)
-typeText(liveSearch, "gourd")
-label("Gourd Piggy")
-typeText(liveSearch, "test")
-local hitRow = label("Luminous Test Egg  •  Test Egg Alpha").Parent
-hitRow.Activated.fire()
--- Selecting adopts the directory id and class; identity is read-only.
-assert(label("Luminous Test Egg"))
-assert(label("id Test Egg Alpha  •  Egg"))
-fill("Max gems", "160M")
+assert(app.State.Items[2].finish == "Shiny Golden" and app.State.Items[1].finish == "Normal")
+pick("test", "Luminous Test Egg")
+assert(app.ItemDraft.name == "Test Egg Alpha" and app.ItemDraft.class == "Egg" and not app.ItemDraft.finish)
+fill("Max per item", "160M")
 click("Add item")
+click("Save anyway")
 local alphaRow = label("Luminous Test Egg").Parent
 find("TextLabel", "160M", alphaRow)
-assert(label("Egg", alphaRow))
--- The row's icon comes from the directory entry.
 assert(find("ImageLabel", nil, alphaRow))
 assert(#notifications.Visible == 0)
 window:Toggle()
@@ -541,6 +874,93 @@ release(pointer(mouse, 250, 160))
 assert(icon.Visible and pixels == 4)
 print("Dragging, snow cleanup, bounds, tap, focus loss, reversal and reduced motion passed")
 
+-- Exercise startup with a simulated transfer, without any live services.
+do
+    pauseMotion = false
+    services.GuiService.ReducedMotionEnabled = false
+    local container = roblox.Instance.new("Folder")
+    local env = table.clone(environment)
+    local startup = {
+        CoreGui = container,
+        RunService = { IsStudio = function() return false end },
+        Players = { PlayerRemoving = signal(container, "leaving") },
+    }
+    env.game = { GetService = function(_, name) return startup[name] or assert(services[name]) end }
+    local resumed, active, showedIntro
+    local starts = 0
+    local function noop() end
+    local mocks = {
+        ["src/core/Guard.lua"] = { IsAllowed = function() return true end },
+        ["src/core/LiveCatalog.lua"] = { start = noop, stop = noop, observe = noop },
+        ["src/core/Scanner.lua"] = { new = function()
+            return { session = {}, setState = noop, start = function() starts += 1 end, stop = noop }
+        end },
+        ["src/core/TravelState.lua"] = {
+            restore = function(session)
+                active = session
+                assert(active.Player == startup.Players.LocalPlayer and active.Player.UserId > 0)
+                session.State.HopEnabled = resumed
+                session.State.Mode = "Single"
+                session.State.Single = { name = "Test", class = "Pet", maxGems = 1 }
+                return false
+            end,
+            bind = function() return noop end,
+        },
+        ["src/ui/LoadingScreen.lua"] = { play = function() showedIntro = true end },
+    }
+    env._G = { IceylandsLoader = { LoadModule = function(path) return mocks[path] or loadModule(path) end } }
+    local main = luau.load(fs.readFile("src/main.lua"), { environment = env })()
+    for index, enabled in ipairs({ false, true, true }) do
+        resumed, showedIntro, active = enabled, false, nil
+        local player = { UserId = 42 }
+        startup.Players.LocalPlayer = player
+        if index == 2 then
+            startup.Players.LocalPlayer = nil
+            local thread = coroutine.create(main.Start)
+            local function stillWaiting()
+                assert(coroutine.resume(thread))
+                assert(coroutine.status(thread) == "suspended" and not active and starts == index - 1)
+                assert(#container:GetChildren() == 0, "No half-built UI while the player is missing")
+            end
+            stillWaiting()
+            stillWaiting()
+            startup.Players.LocalPlayer = player
+            player.UserId = 0
+            stillWaiting()
+            player.UserId = 42
+            assert(coroutine.resume(thread))
+            assert(coroutine.status(thread) == "dead")
+        else
+            main.Start()
+        end
+        assert(starts == index and active.Window.Tabs.Items and active.Window.Tabs.Sniping)
+        local panel = active.Window.Frame
+        local snowflake = assert(active.Window.Root:FindFirstChild("MinimizedIcon"))
+        assert(active.Minimized == enabled and snowflake.Visible == enabled)
+        assert(panel.Visible == not enabled and showedIntro == not enabled)
+        local stop = find("TextButton", "Stop auto hop", active.Window.Root)
+        assert(stop.Visible == enabled and active.Window.ScanStatus.Visible == enabled)
+        active.Scanner.onCoverage({ ready = 1, total = 3, complete = false, offers = 10 })
+        assert(active.Window.ScanStatus.Text == "1/3 read  •  10 offers")
+        if index == 3 then
+            stop.Activated.fire()
+            assert(not active.State.HopEnabled and not stop.Visible and snowflake.Visible and not panel.Visible)
+        elseif enabled then
+            local x, y = snowflake.Position.X.Offset, snowflake.Position.Y.Offset
+            snowflake.AbsoluteSize = roblox.Vector2.new(64, 64)
+            snowflake.AbsolutePosition = roblox.Vector2.new(x - 32, y - 32)
+            local tapIcon = pointer(touch, x, y)
+            snowflake.InputBegan.fire(tapIcon)
+            release(tapIcon)
+            assert(panel.Visible and not active.Minimized and not snowflake.Visible)
+            assert(active.State.HopEnabled and not active.Window.Dirty and not stop.Visible)
+        end
+        active.Destroy()
+        assert(not active.Scanner.onCoverage)
+    end
+    print("Normal startup, delayed player, repeated minimized arrivals and tap to reopen passed")
+end
+
 -- Exercise the UI-only model in a separate ScreenGui with no directory or wallet.
 gui = roblox.Instance.new("ScreenGui")
 gui.Parent = screen
@@ -548,9 +968,34 @@ gui.AbsoluteSize = roblox.Vector2.new(1440, 900)
 services.ReplicatedStorage = nil
 services.GuiService.ReducedMotionEnabled = false
 pauseMotion = false
-print("STAGE mount")
-local studio = loadModule("src/studio/App.lua").Mount(gui)
-print("STAGE mounted")
+-- Exercise the serialized sources with only the packaged module resolver.
+local model = require("../tools/StudioModel")
+local entry = roblox.deserializeModel(model.bytes)[1]
+local packaged = {}
+local function requireChild(module)
+    assert(module and module.Parent == entry and module:IsA("ModuleScript"))
+    if not packaged[module] then
+        local env = table.clone(environment)
+        env.script, env.require, env._G = module, requireChild, {}
+        packaged[module] = luau.load(module.Source, { environment = env, debugName = module.Name })()
+    end
+    return packaged[module]
+end
+local App = requireChild(entry:FindFirstChild("src/studio/App.lua"))
+do
+    local root = roblox.Instance.new("ScreenGui")
+    root.Parent = screen
+    root.AbsoluteSize = roblox.Vector2.new(390, 844)
+    local testApp = App.Mount(root)
+    assert(testApp.Window.Compact)
+    testApp.Window:SetLowDetail(true)
+    assert(graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.QualityLevel1)
+    root.Destroying.fire()
+    assert(graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.Automatic)
+    assert(not testApp.Window.Backdrop.Visible)
+    root:Destroy()
+end
+local studio = App.Mount(gui)
 local function editField(title, text)
     local inspector = gui:FindFirstChild("Inspector", true) or studio.Window.Content
     typeText(find("TextBox", nil, find("TextLabel", title, inspector).Parent), text)
@@ -563,7 +1008,7 @@ label("Your watchlist is empty.")
 click("+ Add item")
 named("Inspector")
 editField("Item name", "Gargantuan")
-editField("Max price", "100M")
+editField("Max per item", "100M")
 editField("RAP", "90M")
 click("Add item")
 label("Price above RAP")
@@ -594,15 +1039,29 @@ click("Save changes")
 assert(studio.State.Items[1].rap == 105e6 and studio.State.Items[1].finish == "Shiny Golden")
 click("Budget")
 click("Set limit")
-fill("Session limit", "500M")
-fill("Stop at", "100M")
+typeText(find("TextBox", "", studio.Window.Content), "500M")
+editField("Stop at", "100M")
 click("Apply")
 assert(studio.State.SessionCap == 500e6 and studio.State.Reserve == 100e6)
 click("Save preset")
 assert(studio.Config.Profiles.Default.Items[1].rap == 105e6)
 click("Settings")
 click("", label("Low detail mode").Parent)
-assert(studio.LowDetail)
+assert(studio.LowDetail and studio.Window.Backdrop.Visible and gui:GetAttribute("LowDetailActive"))
+assert(studio.Toasts:_reducedMotion() and graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.QualityLevel1)
+studio.Window:Toggle()
+assert(studio.Window.Restore.Visible and studio.Window.Backdrop.Visible)
+click("Restore graphics")
+assert(not studio.LowDetail and not studio.Window.Backdrop.Visible and not gui:GetAttribute("LowDetailActive"))
+assert(graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.Automatic)
+studio.Window:Toggle()
+click("Low detail: Off")
+studio.Window:SuspendGraphics(true)
+assert(not studio.Window.Backdrop.Visible and studio.State.LowDetail and gui:GetAttribute("LowDetailActive") == nil)
+assert(graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.Automatic)
+studio.Window:SuspendGraphics(false)
+assert(studio.Window.Backdrop.Visible)
+
 click("Items")
 click("+ Add item")
 fill("Item name", "Second")
@@ -614,6 +1073,83 @@ find("TextBox", "Second")
 click("Close")
 click("Presets")
 click("Load")
+assert(not studio.LowDetail and not studio.Window.Backdrop.Visible)
 click("Items")
 assert(#studio.State.Items == 1 and studio.State.Items[1].rap == 105e6)
 print("Glacier empty state, editor, confirmations, search, budget, motion, resizing and reload passed")
+
+-- A confirmation must not undo changes made in either row of the split list.
+gui.AbsoluteSize = roblox.Vector2.new(1440, 900)
+gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+studio.State.Items[2] = { name = "Other", maxGems = 100, class = "Pet", enabled = true,
+    variants = { "Golden", "Rainbow" }, rap = 200 }
+studio.Window:SelectTab("Items")
+local function editRow(name)
+    label(name).Parent:FindFirstChild("EditItem").Activated.fire()
+end
+local function toggleRow(name)
+    for _, button in ipairs(label(name).Parent:GetChildren()) do
+        if button:IsA("TextButton") and button.Name ~= "EditItem" then
+            button.Activated.fire()
+            return
+        end
+    end
+    error("Missing switch for " .. name)
+end
+editRow("Gargantuan")
+editField("Max per item", "120M")
+click("Save changes")
+label("Price above RAP")
+toggleRow("Other")
+toggleRow("Gargantuan")
+click("Save anyway")
+assert(studio.State.Items[1].maxGems == 120e6)
+assert(not studio.State.Items[1].enabled and not studio.State.Items[2].enabled)
+editRow("Other")
+local function chipColor(name)
+    return find("TextButton", name, named("Inspector")).BackgroundColor3
+end
+assert(chipColor("Golden") == chipColor("Rainbow") and chipColor("Golden") ~= chipColor("Normal"))
+click("Rainbow", named("Inspector"))
+assert(not studio.ItemDraft.rap and #studio.ItemDraft.variants == 1)
+click("Close")
+assert(#studio.State.Items[2].variants == 2 and studio.State.Items[2].rap == 200)
+editRow("Other")
+editField("Max per item", "150")
+click("Save changes")
+assert(table.concat(studio.State.Items[2].variants, ",") == "Golden,Rainbow")
+assert(studio.State.Items[2].maxGems == 150 and studio.State.Items[2].rap == 200)
+editRow("Other")
+editField("RAP", "")
+click("Save changes")
+label("No RAP available")
+toggleRow("Other")
+click("Save anyway")
+assert(studio.State.Items[2].enabled and not studio.State.Items[2].rap)
+studio.Toasts:Push("Preview")
+assert(#studio.Toasts.Visible > 0)
+studio.Window:SetLowDetail(true)
+studio.Destroy()
+assert(graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.Automatic)
+
+-- Run the actual packaged entry point, including its Studio and duplicate guards.
+local isStudio = false
+services.RunService.IsStudio = function() return isStudio end
+services.GuiService.ReducedMotionEnabled = true
+local playerGui = roblox.Instance.new("Folder")
+services.Players = { LocalPlayer = { WaitForChild = function(_, name)
+    assert(name == "PlayerGui")
+    return playerGui
+end } }
+local entryEnv = table.clone(environment)
+entryEnv.script, entryEnv.require, entryEnv._G = entry, requireChild, {}
+local start = luau.load(entry.Source, { environment = entryEnv, debugName = entry.Name })
+gui = roblox.Instance.new("ScreenGui")
+gui.AbsoluteSize = roblox.Vector2.new(1280, 720)
+start()
+assert(#playerGui:GetChildren() == 0)
+isStudio = true
+start()
+start()
+assert(#playerGui:GetChildren() == 1 and playerGui:FindFirstChild("Toasts", true))
+print("Split view, multi-finish edits, notifications and packaged startup passed")

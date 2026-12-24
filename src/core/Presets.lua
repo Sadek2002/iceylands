@@ -9,10 +9,9 @@ Presets.Plazas = {
 }
 
 Presets.Limits = {
-    ScanInterval = { 0.1, 30, 0.1 },
-    HopScanInterval = { 1, 600, 1 },
+    ScanInterval = { 0.5, 30, 0.1 },
     HopCooldown = { 0, 120, 1 },
-    HopDelay = { 0, 30, 0.5 },
+    HopDelay = { 0.5, 630, 0.5 },
     MaxTriesPerListing = { 1, 10, 1 },
     ToastDuration = { 2, 20, 1 },
     Reserve = { 0, 1e12, 1000 },
@@ -22,17 +21,18 @@ Presets.Limits = {
 function Presets.Defaults()
     return {
         ToggleKey = "RightShift",
-        HopEnabled = true,
+        HopEnabled = false,
         PlaceId = Presets.Plazas.Normal,
-        HopScanInterval = 45,
         HopCooldown = 10,
-        HopDelay = 3,
-        ScanInterval = 1.5,
+        HopDelay = 7,
+        ScanInterval = 0.5,
         MaxTriesPerListing = 6,
         ToastDuration = 6,
         ToastSounds = false,
+        LowDetail = false,
         Mode = "List",
-        AutoBuy = true,
+        IncludeWatchlist = true,
+        AutoBuy = false,
         Reserve = 0,
         SessionCap = 0,
         Items = {},
@@ -49,8 +49,33 @@ local function clean(value, length)
     end
 end
 
+local NAME_BYTES = 32
+
 function Presets.Name(value)
-    return clean(value, 32)
+    return clean(value, NAME_BYTES)
+end
+
+local function availableName(base, profiles, importing)
+    local count = 1
+    while true do
+        local suffix = importing and (" (%d)"):format(count + 1) or count == 1 and " copy" or " copy " .. count
+        local room = NAME_BYTES - #suffix
+        local prefix = base
+        if #base > room then
+            prefix = base:sub(1, utf8.offset(base, 0, room + 1) - 1)
+        end
+        local name = prefix .. suffix
+        if not profiles[name] then return name end
+        count += 1
+    end
+end
+
+function Presets.CopyName(base, profiles)
+    return availableName(base, profiles, false)
+end
+
+function Presets.ImportName(base, profiles)
+    return profiles[base] and availableName(base, profiles, true) or base
 end
 
 function Presets.PlaceId(value)
@@ -69,12 +94,18 @@ end
 
 function Presets.Gems(value)
     if type(value) == "string" then
-        local number, suffix = value:lower():match("^%s*(%d+%.?%d*)([kmb]?)%s*$")
-        if not number then
-            return nil
+        -- Shift decimal digits before converting so 1.001K is exactly 1001.
+        local number, suffix = value:lower():match("^%s*([%d%.]+)([kmb]?)%s*$")
+        if not number then return nil end
+        local whole, fraction = number:match("^(%d+)%.(%d*)$")
+        if not whole then
+            if not number:match("^%d+$") then return nil end
+            whole, fraction = number, ""
         end
-        local factor = ({ k = 1e3, m = 1e6, b = 1e9 })[suffix] or 1
-        value = tonumber(number) * factor
+        local places = ({ k = 3, m = 6, b = 9 })[suffix] or 0
+        if fraction:sub(places + 1):find("[1-9]") then return nil end
+        fraction = fraction:sub(1, places)
+        value = tonumber(whole .. fraction .. string.rep("0", places - #fraction))
     end
     if type(value) == "number" and value >= 1 and value <= 9007199254740991 and value % 1 == 0 then
         return value
@@ -100,10 +131,11 @@ local function uuid(value)
 end
 
 -- Finish and tier vocabularies shared with Booths.Finishes / Booths.Tiers.
-local FINISHES = {
-    Normal = true, Golden = true, Rainbow = true,
-    Shiny = true, ["Shiny Golden"] = true, ["Shiny Rainbow"] = true,
-}
+Presets.Finishes = table.freeze({ "Normal", "Golden", "Rainbow", "Shiny", "Shiny Golden", "Shiny Rainbow" })
+local FINISHES = {}
+for _, name in ipairs(Presets.Finishes) do
+    FINISHES[name] = true
+end
 local TIERS = { Titanic = true, Huge = true, Gargantuan = true }
 
 -- Validates optional variant fields; each returns value, ok.
@@ -114,12 +146,18 @@ local function variantsOf(row)
     if type(row.variants) ~= "table" or #row.variants == 0 then
         return nil, false
     end
-    local list = {}
-    for i, value in ipairs(row.variants) do
-        if type(value) ~= "string" or not FINISHES[value] then
+    local seen, count = {}, 0
+    for i, value in pairs(row.variants) do
+        if type(i) ~= "number" or i < 1 or i % 1 ~= 0 or i > #row.variants or not FINISHES[value] then
             return nil, false
         end
-        list[i] = value
+        seen[value] = true
+        count += 1
+    end
+    if count ~= #row.variants then return nil, false end
+    local list = {}
+    for _, name in ipairs(Presets.Finishes) do
+        if seen[name] then table.insert(list, name) end
     end
     return list, true
 end
@@ -144,28 +182,32 @@ local function tierOf(row)
     return row.tier, true
 end
 
--- Single Item target: an explicit selection with its own identity and price.
--- Identity is a name, a UID, or a pet tier for category rules.
+-- Validate both editors through the same identity and amount checks.
 function Presets.Target(row)
-    if type(row) ~= "table" then
-        return nil, "Invalid target"
-    end
-    local name = clean(row.name, 80)
-    local class = clean(row.class, 32)
-    local uid = uuid(row.uid)
-    local gems = Presets.Gems(row.maxGems)
-    local tier, okTier = tierOf(row)
-    local finish, okFinish = finishOf(row)
-    local variants, okVariants = variantsOf(row)
-    if not okTier or not okFinish or not okVariants then
-        return nil, "Invalid target"
-    end
-    if not gems or not (uid or name or tier)
-        or (row.partial ~= nil and type(row.partial) ~= "boolean") then
-        return nil, "Invalid target"
-    end
-    return { name = name, uid = uid, class = class, tier = tier, finish = finish,
-        variants = variants, maxGems = gems, partial = row.partial or nil }
+    if type(row) ~= "table" or row.enabled == false then return nil, "Invalid target" end
+    local items, err = Presets.Items({ row })
+    if not items then return nil, err end
+    local target = items[1]
+    target.enabled, target.rap = nil, nil
+    return target
+end
+
+function Presets.Draft(item)
+    local draft = table.clone(item)
+    if item.variants then draft.variants = table.clone(item.variants) end
+    return draft
+end
+
+local function itemKey(uid, tier, class, name, partial, finish, variants)
+    if uid then return "uid:" .. uid end
+    return table.concat({
+        tier or "", tier and "pet" or (class or ""):lower(), (name or ""):lower(),
+        partial and "partial" or "exact", finish or table.concat(variants or {}, ","),
+    }, "\0")
+end
+
+function Presets.RuleKey(row)
+    return itemKey(row.uid, row.tier, row.class, row.name, row.partial, row.finish, row.variants)
 end
 
 function Presets.Items(rows)
@@ -185,7 +227,7 @@ function Presets.Items(rows)
         end
         local name = clean(row.name, 80)
         local class = clean(row.class, 32)
-        local uid = uuid(row.uid or row.uuid)
+        local uid = uuid(row.uid) or uuid(row.uuid)
         local gems = Presets.Gems(row.maxGems)
         local tier, okTier = tierOf(row)
         local finish, okFinish = finishOf(row)
@@ -193,19 +235,20 @@ function Presets.Items(rows)
         if not gems or not (uid or name or tier) or (row.partial ~= nil and type(row.partial) ~= "boolean")
             or (row.enabled ~= nil and type(row.enabled) ~= "boolean")
             or (row.name ~= nil and not name) or (row.class ~= nil and not class)
-            or (row.uid ~= nil and not uid) or (row.uuid ~= nil and uuid(row.uuid) ~= uid)
+            or (row.uid ~= nil and (not uid or uuid(row.uid) ~= uid))
+            or (row.uuid ~= nil and (not uid or uuid(row.uuid) ~= uid))
+            or (tier and class and class:lower() ~= "pet")
+            or (row.partial == true and (not name or uid ~= nil))
             or not okTier or not okFinish or not okVariants
         then
             return nil, "Invalid item " .. i
         end
-        local key
-        if uid then
-            key = "uid:" .. uid
-        elseif tier then
-            key = "tier:" .. tier .. "\0" .. (finish or "") .. "\0" .. table.concat(variants or {}, ",")
-        else
-            key = (class or ""):lower() .. "\0" .. name:lower() .. "\0" .. (finish or "")
+        -- Both legacy constraints apply together, so only their intersection is valid.
+        if finish and variants then
+            if not table.find(variants, finish) then return nil, "Conflicting finishes for item " .. i end
+            variants = nil
         end
+        local key = itemKey(uid, tier, class, name, row.partial, finish, variants)
         if seen[key] then
             return nil, "Duplicate item " .. i
         end
@@ -245,7 +288,7 @@ function Presets.ImportFilters(data, current)
         end
     end
     if data.HopInterval ~= nil then
-        copy.HopScanInterval = data.HopInterval
+        copy.HopDelay = data.HopInterval
     end
     return Presets.Validate(copy)
 end
@@ -261,6 +304,22 @@ function Presets.Validate(data)
     local state = Presets.Defaults()
     if type(data) ~= "table" then
         return nil, "Expected a preset"
+    end
+    -- Old profiles had a separate 45s idle gate and a 3s countdown.
+    -- Keep an explicitly adjusted delay when the gate was left at its default.
+    -- Otherwise preserve the old total, including custom long waits.
+    if data.HopScanInterval ~= nil then
+        local idle, delay = data.HopScanInterval, data.HopDelay
+        if type(idle) ~= "number" or idle < 1 or idle > 600 or idle % 1 ~= 0 then
+            return nil, "Invalid HopScanInterval"
+        end
+        if delay == nil then delay = 3 end
+        if type(delay) ~= "number" or delay < 0 or delay > 30 or delay % 0.5 ~= 0 then
+            return nil, "Invalid HopDelay"
+        end
+        data = table.clone(data)
+        data.HopScanInterval = nil
+        data.HopDelay = if idle == 45 and delay > 0 and delay ~= 3 then delay else idle + delay
     end
     for key, value in pairs(data) do
         local range = Presets.Limits[key]
@@ -297,6 +356,11 @@ function Presets.Validate(data)
             end
             state.ToggleKey = value
         elseif range then
+            -- Migrate legacy intervals that already ran at the half-second floor.
+            if key == "ScanInterval" and type(value) == "number" and value >= 0.1 and value < 0.5
+                and math.abs(value * 10 - math.round(value * 10)) < 1e-6 then
+                value = 0.5
+            end
             if type(value) ~= "number" or not (value >= range[1] and value <= range[2])
                 or math.abs(value / range[3] - math.round(value / range[3])) > 1e-6 then
                 return nil, "Invalid " .. key

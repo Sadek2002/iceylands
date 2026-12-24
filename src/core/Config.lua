@@ -20,11 +20,27 @@ local function validate(data)
     return state
 end
 
-local function readStore()
-    if not isfile(Constants.ConfigFile) then
-        return nil
-    end
-    local data = HttpService:JSONDecode(readfile(Constants.ConfigFile))
+local MAX_BYTES = 65536
+local function encode(value)
+    local ok, text = pcall(HttpService.JSONEncode, HttpService, value)
+    if not ok then return nil, "Could not encode JSON" end
+    if #text > MAX_BYTES then return nil, "JSON exceeds 64 KB" end
+    return text
+end
+
+function Config.snapshot(data)
+    local state, err = validate(data)
+    if not state then return nil, err end
+    local text, reason = encode(state)
+    if not text then return nil, reason end
+    return state, text
+end
+
+local path = Constants.ConfigFile
+local backup = path .. ".bak"
+
+local function decodeStore(text)
+    local data = HttpService:JSONDecode(text)
     assert(type(data) == "table" and type(data.profiles) == "table")
     assert(type(data.active) == "string" and data.profiles[data.active])
     for name, profile in pairs(data.profiles) do
@@ -34,22 +50,102 @@ local function readStore()
     return data
 end
 
-function Config.new()
-    local self = setmetatable({
-        Active = "Default",
-        Profiles = { Default = Presets.Defaults() },
-        Files = typeof(isfile) == "function" and typeof(readfile) == "function"
-            and typeof(writefile) == "function" and typeof(isfolder) == "function"
-            and typeof(makefolder) == "function",
-    }, Config)
+local function readStore(file)
+    if isfile(file) then
+        local text = readfile(file)
+        return decodeStore(text), text
+    end
+end
+
+local function writeChecked(file, text)
+    writefile(file, text)
+    assert(readfile(file) == text, "Incomplete preset write")
+end
+
+-- Only bytes validated on load or verified after our own write are trusted.
+local function persist(self, profiles, active)
+    local text = HttpService:JSONEncode({ active = active, profiles = profiles })
+    if not isfolder(Constants.Folder) then makefolder(Constants.Folder) end
+    local previous = self.Revision
+    local function unchanged()
+        if not isfile(path) then return previous == nil end
+        local current = readfile(path)
+        return type(current) == "string" and current == previous
+    end
+    if not unchanged() then return false end
+    if previous then
+        writeChecked(backup, previous)
+        if not unchanged() then return false end
+    end
+    local ok, err = pcall(writeChecked, path, text)
+    if not ok then
+        if previous then
+            pcall(function()
+                local current = readfile(path)
+                if type(current) == "string" and text:sub(1, #current) == current then
+                    writeChecked(path, previous)
+                end
+            end)
+        end
+        error(err, 0)
+    end
+    self.Revision = text
+    return true
+end
+
+local function commit(self, profiles, active, message)
     if self.Files then
-        local ok, data = pcall(readStore)
-        if not ok then
-            self.Files = false
-            self.Warning = "Unreadable presets. Session only."
-        elseif data then
+        if self.Writing then return false, "A preset write is in progress" end
+        self.Writing = true
+        local ok, saved = pcall(persist, self, profiles, active)
+        self.Writing = false
+        if not ok then return false, "Could not write presets" end
+        if not saved then return false, "Presets changed on disk. Reload before saving." end
+    end
+    self.Profiles, self.Active = profiles, active
+    return true, message
+end
+
+local function newStore(defaults)
+    return setmetatable({
+        Active = "Default",
+        Profiles = { Default = defaults },
+        Files = false,
+    }, Config)
+end
+
+function Config.preview()
+    return newStore(Presets.Defaults())
+end
+
+function Config.new()
+    local self = newStore(Presets.Defaults())
+    self.Files = typeof(isfile) == "function" and typeof(readfile) == "function"
+        and typeof(writefile) == "function" and typeof(isfolder) == "function"
+        and typeof(makefolder) == "function"
+    if self.Files then
+        local ok, data, revision = pcall(readStore, path)
+        self.Revision = revision
+        if not ok or not data then
+            local recovered, prior = pcall(readStore, backup)
+            if recovered and prior then
+                data = prior
+                self.Files = false
+                self.Warning = "Recovered preset backup. Session only."
+            elseif not ok or not recovered then
+                self.Files = false
+                self.Warning = "Unreadable presets. Session only."
+                data = nil
+            end
+        end
+        if data then
             self.Active = data.active
             self.Profiles = data.profiles
+            if self.Warning then
+                for _, profile in pairs(self.Profiles) do
+                    profile.AutoBuy, profile.HopEnabled = false, false
+                end
+            end
         end
     end
     return self
@@ -68,29 +164,13 @@ function Config:Save(name, state)
     if not name then
         return false, "Invalid preset name"
     end
-    local snapshot, err = validate(state)
-    if not snapshot then
-        return false, err
-    end
+    local saved, err = Config.snapshot(state)
+    if not saved then return false, err end
     local profiles = table.clone(self.Profiles)
-    profiles[name] = snapshot
-    if self.Files then
-        local ok = pcall(function()
-            local json = HttpService:JSONEncode({ active = name, profiles = profiles })
-            if not isfolder(Constants.Folder) then
-                makefolder(Constants.Folder)
-            end
-            writefile(Constants.ConfigFile, json)
-        end)
-        if not ok then
-            return false, "Could not write presets"
-        end
-    end
-    self.Profiles, self.Active = profiles, name
-    return true, self.Files and "Preset saved" or "Saved for this session"
+    profiles[name] = saved
+    return commit(self, profiles, name, self.Files and "Preset saved" or "Saved for this session")
 end
 
--- Rename a stored preset. Returns the new name or nil with a reason.
 function Config:Rename(old, new)
     old = Presets.Name(old)
     new = Presets.Name(new)
@@ -104,26 +184,9 @@ function Config:Rename(old, new)
         return false, "A preset with that name already exists"
     end
     local profiles = table.clone(self.Profiles)
-    profiles[new] = table.clone(self.Profiles[old])
+    profiles[new] = profiles[old]
     profiles[old] = nil
-    if self.Files then
-        local ok = pcall(function()
-            local active = self.Active == old and new or self.Active
-            local json = HttpService:JSONEncode({ active = active, profiles = profiles })
-            if not isfolder(Constants.Folder) then
-                makefolder(Constants.Folder)
-            end
-            writefile(Constants.ConfigFile, json)
-        end)
-        if not ok then
-            return false, "Could not write presets"
-        end
-    end
-    self.Profiles = profiles
-    if self.Active == old then
-        self.Active = new
-    end
-    return true, new
+    return commit(self, profiles, self.Active == old and new or self.Active, new)
 end
 
 -- Delete a stored preset. The active preset cannot be deleted.
@@ -137,71 +200,112 @@ function Config:Delete(name)
     end
     local profiles = table.clone(self.Profiles)
     profiles[name] = nil
-    if self.Files then
-        local ok = pcall(function()
-            local json = HttpService:JSONEncode({ active = self.Active, profiles = profiles })
-            writefile(Constants.ConfigFile, json)
-        end)
-        if not ok then
-            return false, "Could not write presets"
-        end
-    end
-    self.Profiles = profiles
-    return true, "Preset deleted"
+    return commit(self, profiles, self.Active, "Preset deleted")
 end
 
 -- Copy a stored preset under a fresh name. Returns the new name.
 function Config:Duplicate(name, copyName)
     name = Presets.Name(name)
-    copyName = Presets.Name(copyName)
-    if not copyName then
-        return false, "Invalid preset name"
-    end
     if not name or not self.Profiles[name] then
         return false, "Preset not found"
     end
+    if copyName == nil then copyName = Presets.CopyName(name, self.Profiles) end
+    copyName = Presets.Name(copyName)
+    if not copyName then return false, "Invalid preset name" end
     if self.Profiles[copyName] then
         return false, "A preset with that name already exists"
     end
     local profiles = table.clone(self.Profiles)
-    profiles[copyName] = Presets.Validate(self.Profiles[name])
-    if self.Files then
-        local ok = pcall(function()
-            local json = HttpService:JSONEncode({ active = self.Active, profiles = profiles })
-            writefile(Constants.ConfigFile, json)
-        end)
-        if not ok then
-            return false, "Could not write presets"
-        end
-    end
-    self.Profiles = profiles
-    return true, copyName
+    local copy, err = Config.snapshot(self.Profiles[name])
+    if not copy then return false, err end
+    profiles[copyName] = copy
+    return commit(self, profiles, self.Active, copyName)
 end
 
-function Config.Import(text, current)
-    if #text > 65536 then
+local function decodeTransfer(text)
+    if type(text) ~= "string" then return nil, "Invalid JSON" end
+    if #text > MAX_BYTES then
         return nil, "JSON exceeds 64 KB"
     end
     local ok, data = pcall(HttpService.JSONDecode, HttpService, text)
     if not ok or type(data) ~= "table" then
         return nil, "Invalid JSON"
     end
+    return data
+end
+
+function Config.Import(text, current)
+    local data, problem = decodeTransfer(text)
+    if not data then return nil, problem end
     if text:match("^%s*%[") then
         local copy = table.clone(current)
         copy.Items = data
-        return validate(copy)
-    end
-    if data.Filters ~= nil then
-        return Presets.ImportFilters(data, current)
-    end
-    if not data.Items then
+        data = copy
+    elseif data.Filters ~= nil then
+        local converted, err = Presets.ImportFilters(data, current)
+        if not converted then return nil, err end
+        data = converted
+    elseif not data.Items then
         return nil, "Expected Items or an array"
     end
-    return validate(data)
+    local state, result = Config.snapshot(data)
+    if not state then return nil, result end
+    return state
+end
+
+function Config.ExportPreset(name, state)
+    local clean = Presets.Name(name)
+    if not clean then return nil, "Invalid preset name" end
+    local settings, err = validate(state)
+    if not settings then return nil, err end
+    local items = settings.Items
+    settings.Items = nil
+    return encode({ Name = clean, Items = items, Settings = settings })
+end
+
+function Config:PreviewPreset(text, current)
+    local data, problem = decodeTransfer(text)
+    if not data then return nil, problem end
+    local name, state, err
+    if data.Name == nil and data.Settings == nil then
+        -- Existing flat presets and watchlist files still open in the same dialog.
+        name = self.Active
+        state, err = Config.Import(text, current)
+    else
+        name = Presets.Name(data.Name)
+        if not name or type(data.Settings) ~= "table" or data.Settings.Items ~= nil
+            or type(data.Items) ~= "table" then
+            return nil, "Expected Name, Items and Settings"
+        end
+        for key in pairs(data) do
+            if key ~= "Name" and key ~= "Items" and key ~= "Settings" then
+                return nil, "Unexpected preset field"
+            end
+        end
+        data.Settings.Items = data.Items
+        state, err = Config.snapshot(data.Settings)
+    end
+    if not state then return nil, err end
+    return { name = Presets.ImportName(name, self.Profiles), state = state }
 end
 
 function Config.Export(state)
-    local text = HttpService:JSONEncode(state)
+    if type(state) ~= "table" then return nil, false, "Invalid preset" end
+    local text, err
+    if state.Items ~= nil then
+        local saved, result = Config.snapshot(state)
+        if not saved then return nil, false, result end
+        text = result
+    else
+        local items, reason = Presets.Items(state)
+        if not items then return nil, false, reason end
+        if #items == 0 then
+            text = "[]"
+        else
+            text, err = encode(items)
+        end
+    end
+    if not text then return nil, false, err end
     local copied = typeof(setclipboard) == "function" and pcall(setclipboard, text)
     return text, copied
 end

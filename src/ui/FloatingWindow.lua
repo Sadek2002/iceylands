@@ -55,8 +55,8 @@ function FloatingWindow.attach(root, frame, header, options)
     local frameScale = Instance.new("UIScale", frame)
     local iconScale = Instance.new("UIScale", icon)
     local progress = Instance.new("NumberValue", frame)
-    progress.Value = 1
-    local compact = false
+    local compact = not frame.Visible
+    progress.Value = compact and 0 or 1
     local hovered = false
     local transition, drag
     local viewport, windowSize, windowPosition, iconPosition
@@ -127,6 +127,10 @@ function FloatingWindow.attach(root, frame, header, options)
 
     local function toggle()
         compact = not compact
+        if options then
+            options.Minimized = compact
+            if options.Window then options.Window:Refresh() end
+        end
         drag, hovered = nil, false
         if transition then
             transition:Cancel()

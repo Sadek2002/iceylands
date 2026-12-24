@@ -7,20 +7,26 @@ local fs = require("@lune/fs")
 local roblox = require("@lune/roblox")
 local luau = require("@lune/luau")
 local constants = require("../src/shared/Constants")
+local catalog = require("../src/shared/Catalog")
 
 local json = {
     JSONDecode = function(_, text) return require("@lune/serde").decode("json", text) end,
     JSONEncode = function(_, value) return require("@lune/serde").encode("json", value) end,
 }
 
+local types = {}
 local mockGame = {
-    GetService = function(_, service) assert(service == "HttpService") return json end,
+    GetService = function(_, service)
+        if service == "Players" then return { LocalPlayer = { UserId = 1 } } end
+        if service == "ReplicatedStorage" then return { Library = { Items = { Types = types } } } end
+        assert(service == "HttpService")
+        return json
+    end,
 }
+local disk = {}
 local modules = {
     ["src/shared/Constants.lua"] = constants,
-    -- Booths resolves display names through LiveCatalog; ids are already the
-    -- directory keys the tests use, so identity is enough here.
-    ["src/core/LiveCatalog.lua"] = { name = function(id) return id end },
+    ["src/shared/Catalog.lua"] = catalog,
 }
 local function loadModule(path)
     local environment = {
@@ -28,6 +34,11 @@ local function loadModule(path)
             return modules[key] or loadModule(key)
         end } },
         game = mockGame,
+        isfile = function(path) return disk[path] ~= nil end,
+        readfile = function(path) return disk[path] end,
+        isfolder = function() return true end,
+        makefolder = function() error("unexpected") end,
+        writefile = function(path, text) disk[path] = text end,
         Enum = roblox.Enum,
         typeof = roblox.typeof,
         task = task,
@@ -37,9 +48,13 @@ end
 
 -- Load the provider modules once and register them, so Scanner's internal
 -- LoadModule shares the very tables the tests stub.
+local liveCatalog = loadModule("src/core/LiveCatalog.lua")
+modules["src/core/LiveCatalog.lua"] = liveCatalog
 modules["src/core/Wallet.lua"] = loadModule("src/core/Wallet.lua")
 modules["src/core/Booths.lua"] = loadModule("src/core/Booths.lua")
 modules["src/core/Purchase.lua"] = loadModule("src/core/Purchase.lua")
+local Plaza = { find = function() return "other" end }
+modules["src/core/Plaza.lua"] = Plaza
 local ScannerModule = loadModule("src/core/Scanner.lua")
 local Scanner = ScannerModule.Scanner or ScannerModule
 
@@ -78,13 +93,20 @@ do
         calls[#calls + 1] = "join:" .. placeId .. ":" .. jobId
         return true
     end
-    Purchase.hop = function()
+    Plaza.join = function()
         calls[#calls + 1] = "hop"
         return true
     end
 
     local scanner = Scanner.new({ Push = function() end })
+    for _, class in ipairs({ "Pet", "Egg" }) do
+        local choices = scanner:stackCandidates({ name = "Shared Identifier", class = class })
+        assert(#choices == 1 and choices[1].className == class, "Single keeps the chosen category")
+    end
+    assert(#scanner:stackCandidates({ name = "Shared Identifier" }) == 2, "legacy targets keep both categories")
     local state = { Mode = "Single", Single = { name = "Titanic Dragon", class = "Pet" } }
+    state.IncludeWatchlist = true
+    state.Items = { { name = "Other", class = "Egg", maxGems = 10 } }
     scanner:hop(state)
     assert(calls[1] == "terminal:Pet:Titanic Dragon:1", "hop: Single targets the terminal search with the raw id")
     assert(calls[2] == "join:15588442388:job-1", "hop: Single joins the terminal server")
@@ -110,41 +132,118 @@ do
     assert(#calls == 1 and calls[1] == "hop", "hop: Single without target falls back to a plain hop")
 end
 
--- Terminal stack candidates: ByClasses keys are stackKey strings; variant keys
--- for the target's finish come first, other variants and the bare name stack
--- follow as fallbacks.
+-- Simulated booth trees exercise the real traversal without any game services.
 do
-    local Purchase = modules["src/core/Purchase.lua"]
-    local scanner = Scanner.new({ Push = function() end })
-    Purchase.stackKey = function(data) return data.id end
-    scanner.resolveByClasses = function(_, classes)
-        assert(classes[1] == "Pet", "candidates: target class asked first")
-        return {
-            Pet = {
-                ['{"id":"Angel Lamb","pt":1}'] = { _stackKey = '{"id":"Angel Lamb","pt":1}' },
-                ['{"id":"Angel Lamb","sh":true}'] = { _stackKey = '{"id":"Angel Lamb","sh":true}' },
-                ['{"id":"Angel Lamb"}'] = { _stackKey = '{"id":"Angel Lamb"}' },
-                ['{"id":"Other Pet"}'] = { _stackKey = '{"id":"Other Pet"}' },
-            },
-        }
+    local Booths = modules["src/core/Booths.lua"]
+    local function child(class, parent)
+        local object = roblox.Instance.new(class)
+        object.Parent = parent
+        return object
     end
-
-    local golden = scanner:stackCandidates({ name = "Angel Lamb", class = "Pet", finish = "Golden" })
-    assert(golden[1].stackKey == '{"id":"Angel Lamb","pt":1}', "candidates: golden variant key first")
-    assert(#golden >= 3, "candidates: other variants kept as fallbacks")
-    assert(golden[#golden].stackKey == "Angel Lamb", "candidates: bare name stack is the last fallback")
-
-    local normal = scanner:stackCandidates({ name = "Angel Lamb", class = "Pet" })
-    local normalKeys = {}
-    for _, candidate in ipairs(normal) do
-        normalKeys[candidate.stackKey] = true
+    local folder = child("Folder")
+    local listings = {}
+    local function scan(limit)
+        return Booths.scan(folder, 100, function(button) return listings[button:GetDebugId()] end, limit)
     end
-    assert(normalKeys['{"id":"Angel Lamb","pt":1}'] and normalKeys['{"id":"Angel Lamb","sh":true}']
-        and normalKeys['{"id":"Angel Lamb"}'], "candidates: no finish means every variant of the name")
-
-    scanner.resolveByClasses = function() return nil end
-    local bare = scanner:stackCandidates({ name = "Egg", class = "Egg" })
-    assert(#bare == 1 and bare[1].stackKey == "Egg", "candidates: bare name stack when the util is unavailable")
+    local _, missing = Booths.scan(nil, 100)
+    assert(not missing.complete and missing.total == 0 and missing.missingFolder)
+    local unclaimed = child("Model", folder)
+    local _, empty = scan()
+    assert(not empty.complete and empty.total == 0 and unclaimed)
+    local booth = child("Model", folder)
+    booth:SetAttribute("Owner", 42)
+    local _, loading = scan()
+    assert(not loading.complete and loading.total == 1 and loading.readable == 0 and loading.reason == "Panel missing")
+    local scroll = child("ScrollingFrame", child("SurfaceGui", booth))
+    scroll.Name = "PetScroll"
+    child("UIListLayout", scroll)
+    local _, ready = scan()
+    assert(ready.complete and ready.ready == 1)
+    local row = child("Frame", scroll)
+    local _, partial = scan()
+    assert(not partial.complete and partial.reason == "Row loading")
+    local button = child("TextButton", row)
+    button.Name = "Buy"
+    local _, unreadable = scan()
+    assert(not unreadable.complete and unreadable.reason == "No listing data")
+    listings[button:GetDebugId()] = { ReadyTimestamp = 101, DiamondCost = 25, Item = { data = { id = "Cat" }, class = "Pet" } }
+    local waiting, pending = scan()
+    assert(#waiting == 0 and not pending.complete and pending.reason == "Not ready yet")
+    listings[button:GetDebugId()].ReadyTimestamp = 100
+    local other = child("Model", folder)
+    other:SetAttribute("Owner", 84)
+    local readable, mixed = scan()
+    assert(#readable == 1 and readable[1].id == "Cat" and not mixed.complete and mixed.ready == 1 and mixed.total == 2)
+    other:Destroy()
+    for i = 1, 20 do
+        local frame = child("Frame", scroll)
+        frame.Name = tostring(i)
+        local buy = child("TextButton", frame)
+        buy.Name = "Buy"
+        listings[buy:GetDebugId()] = { ReadyTimestamp = 90, DiamondCost = i, Item = { data = { id = "Other" }, class = "Pet" } }
+    end
+    local full, covered = scan()
+    assert(covered.complete and #full == 21 and full[21].id == "Cat" and #scan(8) == 8)
+    -- Each booth has a readable offer and one unfinished row. None is fully ready.
+    child("Frame", scroll)
+    for i = 1, 2 do
+        local stall = child("Model", folder)
+        stall:SetAttribute("Owner", 42 + i)
+        local panel = child("ScrollingFrame", stall)
+        panel.Name = "PetScroll"
+        child("Frame", panel)
+        local buy = child("TextButton", child("Frame", panel))
+        buy.Name = "Buy"
+        listings[buy:GetDebugId()] = { ReadyTimestamp = 90, DiamondCost = 9, Item = { data = { id = "Cat" }, class = "Pet" } }
+    end
+    local all, partials = scan()
+    assert(#all == 23 and partials.ready == 0 and partials.readable == 3 and partials.total == 3)
+    assert(not partials.complete and partials.reason == "Row loading")
+    folder:Destroy()
+    -- Two empty panels plus twelve listings with no direct class field.
+    folder = child("Folder")
+    local egg = { _data = { id = "Exclusive Egg 75", _am = 4 } }
+    for i = 1, 14 do
+        local stall = child("Model", folder)
+        stall:SetAttribute("Owner", i + 10)
+        local panel = child("ScrollingFrame", stall)
+        panel.Name = "PetScroll"
+        if i <= 2 then continue end
+        local buy = child("TextButton", child("Frame", panel))
+        buy.Name = "Buy"
+        listings[buy:GetDebugId()] = { ReadyTimestamp = 90, DiamondCost = 156_000_000, Item = egg }
+    end
+    local none, stalled = scan()
+    assert(#none == 0 and stalled.readable == 2 and stalled.total == 14 and stalled.reason == "Catalog loading")
+    types.Pet = { Directory = { Shared = { name = "Cat" } } }
+    types.Egg = { Directory = {
+        ["Exclusive Egg 75"] = { name = "Exclusive Glitter Egg" },
+        Shared = { name = "Blue egg" },
+    } }
+    assert(liveCatalog.refresh())
+    local resolved, complete = scan()
+    assert(#resolved == 12 and complete.complete and complete.readable == 14)
+    local offer = resolved[1]
+    assert(offer.name == "Exclusive Glitter Egg" and offer.amount == 4 and offer.diamondCost == 156_000_000)
+    assert(Booths.itemMatch({ name = "Exclusive Egg 75", class = "Egg" }, offer))
+    assert(not Booths.itemMatch({ name = "Exclusive Egg 75", class = "Pet" }, offer))
+    egg._data.id = "Exclusive Glitter Egg"
+    local unknown, issue = scan()
+    assert(#unknown == 0 and issue.reason == "Unknown item ID", "display names cannot supply a category")
+    egg._data.id = "Shared"
+    local ambiguous, blocked = scan()
+    assert(#ambiguous == 0 and blocked.reason == "Ambiguous ID" and not blocked.complete)
+    egg.Class = { Name = "Egg" }
+    assert(scan()[1].name == "Blue egg")
+    egg.Class = { ClassName = "Tool" }
+    assert(#scan() == 0, "conflicting metadata must not select a different class")
+    egg.Class, egg.class = {}, "Pet"
+    assert(scan()[1].name == "Cat")
+    egg.Class = ""
+    assert(scan()[1].name == "Cat")
+    folder:Destroy()
+    print("Missing categories, late catalog recovery and ambiguous listing checks passed")
+    print("Missing, incomplete, unclaimed and delayed booths and full listing coverage passed")
 end
 
 -- Offer matching: exact identity, finish variants, pet tier categories.
@@ -176,8 +275,29 @@ do
     assert(Booths.itemMatch({ tier = "Titanic" }, titanicPet) == true, "match: tier rule hits a titanic pet")
     assert(Booths.itemMatch({ tier = "Titanic" }, offer("u2", "Huge Dragon", "Pet", 50)) == false, "match: tier rule rejects other tiers")
     assert(Booths.itemMatch({ tier = "Titanic" }, offer("u3", "Titanic Present", "Egg", 50)) == false, "match: tier rule rejects non-pets")
+    local allTitanics = { Items = { { tier = "Titanic", class = "Pet" } }, AutoBuy = true }
+    assert(Booths.ruleMatch(allTitanics, titanicPet) == allTitanics.Items[1])
+    for _, class in ipairs({ "Lootbox", "Gift", "Misc", "Egg" }) do
+        local gift = Booths.normalizeItem({ class = class, data = { id = "Titanic Gift" } })
+        gift.name = "Titanic Gift"
+        assert(not Booths.ruleMatch(allTitanics, gift), "All Titanics rejects " .. class)
+    end
+    assert(not Booths.ruleMatch(allTitanics, offer("missing", "Titanic Gift", nil, 50)),
+        "All Titanics requires a known Pet category")
     assert(Booths.itemMatch({ tier = "Huge" }, offer("u4", "Huge Sloth", "Pet", 50)) == true, "match: huge tier rule")
     assert(Booths.itemMatch({ tier = "Gargantuan" }, offer("u5", "Gargantuan Whale", "Pet", 50)) == true, "match: gargantuan tier rule")
+    -- Any uses the existing unrestricted preset shape and retains the Pet category.
+    for _, tier in ipairs({ "Huge", "Titanic", "Gargantuan" }) do
+        local any = { tier = tier, class = "Pet" }
+        for _, pt in ipairs({ 0, 1, 2 }) do
+            for _, sh in ipairs({ false, true }) do
+                local data = { pt = pt, sh = sh }
+                assert(Booths.itemMatch(any, offer("u", tier .. " Cat", "Pet", 50, data)))
+                assert(not Booths.itemMatch(any, offer("u", tier .. " Egg", "Egg", 50, data)))
+                assert(not Booths.itemMatch(any, offer("u", "Cat", "Pet", 50, data)))
+            end
+        end
+    end
     -- Combined tier + finish rules still apply the finish.
     assert(Booths.itemMatch({ tier = "Titanic", finish = "Golden" },
         offer("u6", "Titanic Dragon", "Pet", 50, { id = "Titanic Dragon", pt = 1 })) == true, "match: tier+finish golden hit")
@@ -229,33 +349,32 @@ do
     local hops = 0
     local scanner = Scanner.new({ Push = function(_, message) toasts[#toasts + 1] = message end })
 
-    Wallet.read = function() return 5_000_000 end
+    Wallet.read = function() return 5_500_000 end
     Booths.readyListings = function()
         return {
             { uid = "aaa111", id = "Titanic Dragon", amount = 1, diamondCost = 2_000_000, className = "Pet" },
             { uid = "bbb222", id = "Titanic Dragon", amount = 2, diamondCost = 1_500_000, className = "Pet" },
-        }
+        }, { ready = 1, total = 1, complete = true, owners = { stall = 1 } }
     end
     Purchase.purchase = function(offer)
         purchases[#purchases + 1] = offer.uid
-        return { ok = true }
+        return true
     end
-    Purchase.hop = function() hops = hops + 1 return true end
+    Plaza.join = function() hops = hops + 1 return true end
     Purchase.terminalSearch = function() return nil end
     Purchase.joinInstance = function() return true end
 
     local target = { name = "Titanic Dragon", class = "Pet" }
 
-    -- Auto buy spends the session budget and keeps the reserve. bbb222 costs
-    -- 1.5M x 2 = 3M, above the 2.5M cap, so only aaa111 is bought.
+    -- Each unit fits the price cap. The two purchases together cost exactly 5M.
     scanner:setState({
         Mode = "Single", Single = { name = target.name, class = "Pet", maxGems = 2_500_000 },
         MaxTriesPerListing = 6, Reserve = 500_000, SessionCap = 5_000_000,
         AutoBuy = true, HopEnabled = false,
     })
     scanner:cycle()
-    assert(#purchases == 1 and purchases[1] == "aaa111", "cycle: buys the affordable listing")
-    assert(scanner.sessionSpend == 2_000_000, "cycle: session spend counts the purchase")
+    assert(#purchases == 2 and purchases[1] == "aaa111" and purchases[2] == "bbb222", "cycle: both unit prices qualify")
+    assert(scanner.sessionSpend == 5_000_000, "cycle: session spend includes every unit")
 
     -- Manual mode toasts instead of buying, once per listing per server.
     toasts, purchases = {}, {}
@@ -267,19 +386,20 @@ do
     scanner:cycle()
     assert(#purchases == 0, "cycle: manual mode buys nothing")
     assert(#toasts == 2, "cycle: manual mode toasts every matching listing")
-    assert(toasts[1] == "Found Titanic Dragon x1 for 2000000", "cycle: toast carries name, amount and price")
-    assert(toasts[2] == "Found Titanic Dragon x2 for 3000000", "cycle: toast uses the stacked cost")
+    assert(toasts[1] == "Found Titanic Dragon x1  •  2M", "cycle: toast carries name, amount and price")
+    assert(toasts[2] == "Found Titanic Dragon x2  •  1.5M each  /  3M total", "cycle: toast uses the stacked cost")
     scanner:cycle()
     assert(#toasts == 2, "cycle: manual toast is deduped per listing on the same server")
 
-    -- No plaza gate: cycle hops even with few players on the server. The first
-    -- cycle only arms the (zero second) delay; the next cycle fires the hop.
+    -- A single empty scan must start a wait, regardless of plaza population.
     local before = hops
     scanner:setState({
         Mode = "List", Items = { { name = "Nonexistent Pet", class = "Pet", maxGems = 9_999_999 } },
-        HopEnabled = true, HopDelay = 0, HopCooldown = 0, AutoBuy = true,
+        HopEnabled = true, HopDelay = 7, HopCooldown = 0, AutoBuy = true,
     })
     scanner:cycle()
+    assert(hops == before and scanner.idleSince)
+    scanner.idleSince -= 7
     scanner:cycle()
     assert(hops == before + 1, "cycle: List mode hops regardless of plaza size")
 
@@ -301,7 +421,7 @@ do
     local target, err = Presets.Target({ name = "Titanic Dragon", class = "Pet", tier = "Titanic", finish = "Golden", variants = { "Golden", "Rainbow" }, maxGems = "20M" })
     assert(target and not err, "preset target: tier+finish+variants accepted")
     assert(target.tier == "Titanic" and target.finish == "Golden", "preset target: tier and finish stored")
-    assert(target.variants[1] == "Golden" and target.variants[2] == "Rainbow", "preset target: variants stored in order")
+    assert(not target.variants, "preset target: legacy intersection reduced to its single finish")
 
     target, err = Presets.Target({ tier = "Huge", maxGems = "5M" })
     assert(target and not err, "preset target: tier-only rule accepted")
@@ -345,7 +465,7 @@ do
     -- Defaults stay valid and carry the new AutoBuy switch.
     local defaults, defaultsErr = Presets.Validate(Presets.Defaults())
     assert(defaults and not defaultsErr, "preset: defaults still validate")
-    assert(defaults.AutoBuy == true, "preset: defaults auto-buy on")
+    assert(not defaults.AutoBuy and not defaults.HopEnabled and #defaults.Items == 0)
 
     -- State validation accepts AutoBuy and the retired HopRoute field.
     local state = Presets.Validate({

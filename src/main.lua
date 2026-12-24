@@ -10,16 +10,13 @@ local LoadingScreen = Runtime.LoadModule("src/ui/LoadingScreen.lua")
 local Window = Runtime.LoadModule("src/ui/Window.lua")
 local Notifications = Runtime.LoadModule("src/core/Notifications.lua")
 local Scanner = Runtime.LoadModule("src/core/Scanner.lua")
-local Items = Runtime.LoadModule("src/tabs/Items.lua")
+local TravelState = Runtime.LoadModule("src/core/TravelState.lua")
+local Workspace = Runtime.LoadModule("src/ui/Workspace.lua")
 local Sniping = Runtime.LoadModule("src/tabs/Sniping.lua")
-local PresetTab = Runtime.LoadModule("src/tabs/Presets.lua")
 
 local Main = {}
 
 local function getParent()
-    if game:GetService("RunService"):IsStudio() then
-        return game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
-    end
     if typeof(gethui) == "function" then
         local ok, hui = pcall(gethui)
         if ok and hui then
@@ -145,9 +142,21 @@ local function confirmReinject(parent)
 end
 
 function Main.Start()
-    if not game:GetService("RunService"):IsStudio() and not Guard.IsAllowed() then
+    if (game.GameId == 0 or game.PlaceId == 0) and not game:IsLoaded() then
+        game.Loaded:Wait()
+    end
+    if not Guard.IsAllowed() then
         warn(Constants.Name .. " is not enabled for this experience.")
         return
+    end
+
+    -- Arrival can precede player creation. Wait before reading account data,
+    -- consuming the transfer or mounting a partial window.
+    local players = game:GetService("Players")
+    local player = players.LocalPlayer
+    while not player or not player.UserId or player.UserId <= 0 do
+        task.wait(0.25)
+        player = players.LocalPlayer
     end
 
     local parent = getParent()
@@ -176,22 +185,39 @@ function Main.Start()
     local LowDetail = Runtime.LoadModule("src/core/LowDetail.lua")
 
     local services = {
+        Player = player,
         Config = config,
+        Catalog = Runtime.LoadModule("src/core/LiveCatalog.lua"),
+        Wallet = Runtime.LoadModule("src/core/Wallet.lua"),
+        SnipingTab = Sniping.Mount,
         Toasts = toasts,
         State = config:Load(config.Active),
         LowDetail = LowDetail,
     }
     toasts:Configure(services)
 
+    services.Catalog.start()
+    root.Destroying:Once(services.Catalog.stop)
     local scanner = Scanner.new(toasts)
-    scanner:setState(services.State)
     services.Scanner = scanner
+    local dirty, resumeWarning = TravelState.restore(services)
+    scanner:setState(services.State)
+    -- Only a validated resume can leave Auto hop on. Start at the icon without
+    -- playing a minimize animation or changing visibility on later edits.
+    services.Minimized = services.State.HopEnabled == true
     local app = Window.new(root, services)
     services.Window = app
+    local leaving = players.PlayerRemoving:Connect(function(leavingPlayer)
+        if leavingPlayer == player then app:SuspendGraphics(true) end
+    end)
+    root.Destroying:Once(function() leaving:Disconnect() end)
+    app:SetDirty(dirty)
+    local disconnect = TravelState.bind(services)
 
     local function destroy()
-        scanner:stop()
         app:Destroy()
+        disconnect()
+        scanner:stop()
         if getgenv then
             getgenv().IceylandsDestroy = nil
         end
@@ -199,17 +225,16 @@ function Main.Start()
     end
     services.Destroy = destroy
 
-    app:AddTab("Items", 76, Items.Mount)
-    app:AddTab("Sniping settings", 154, Sniping.Mount)
-    app:AddTab("Presets", 90, PresetTab.Mount)
-    app:SelectTab("Items")
-    LoadingScreen.play(root, config.Active, #services.State.Items)
+    Workspace.mount(services)
+    if not services.Minimized and not services.LowDetail then
+        LoadingScreen.play(root, config.Active, #services.State.Items)
+    end
     if not root.Parent then return end
     app:SetHotkey(services.State.ToggleKey)
+    if resumeWarning then toasts:Push(resumeWarning) end
+    if config.Warning then toasts:Push(config.Warning) end
+    if scanner.session.warning then toasts:Push(scanner.session.warning) end
     scanner:start()
-    if config.Warning then
-        toasts:Push(config.Warning)
-    end
 
     if getgenv then
         getgenv().IceylandsDestroy = destroy

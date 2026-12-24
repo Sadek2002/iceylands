@@ -6,8 +6,6 @@
 --       { [listingUID] = qty },
 --       require(RS.Library.Modules.LuaScanner).Create(-1), -- executor token, server-validated
 --       require(RS.Library.Util.BoothBuyFingerprint).Of(listing, qty))
--- Generic hop: RS.Network["Travel to Trading Plaza"]:InvokeServer(optionalNumber),
--- nil argument allowed; truthy result means the move was accepted.
 --
 -- Targeted hop (verified live against PlaceId 15502339080):
 --   RS.Network.TradingTerminal_Search:InvokeServer(className, stackKey, minAmount, voiceEnabled)
@@ -24,19 +22,6 @@ local function replicated()
     return game:GetService("ReplicatedStorage")
 end
 
-function Purchase.hop()
-    local ok, result = pcall(function()
-        return replicated().Network["Travel to Trading Plaza"]:InvokeServer(nil)
-    end)
-    if not ok then
-        return false, tostring(result)
-    end
-    if result then
-        return true
-    end
-    return false, "travel request returned nothing"
-end
-
 -- StackKey, built the way AbstractItem.StackKey does: keep the string keys of
 -- the item data, strip _am/_lk/_to/_uq, JSON-encode. FastJSON live, HttpService
 -- as the fallback (tests and degraded environments).
@@ -50,10 +35,8 @@ function Purchase.stackKey(data)
             clean[key] = value
         end
     end
-    -- FastJSON lives under RS.Library.Functions (verified live); the Universal
-    -- path the game's own modules sometimes use is a dead require here.
     local ok, encoded = pcall(function()
-        return require(replicated().Library.Functions.FastJSON).Encode(clean)
+        return require(replicated().Library.Universal.FastJSON).Encode(clean)
     end)
     if not ok then
         ok, encoded = pcall(function()
@@ -106,6 +89,13 @@ function Purchase.joinInstance(placeId, jobId, boothId, stackKey, className)
     return true
 end
 
+-- Transport completion is not proof of a charge. An unknown outcome freezes spending.
+function Purchase.outcome(ok, result)
+    if ok and result == true then return true end
+    if ok and result == false then return false, "Purchase declined" end
+    return nil, "Purchase outcome unknown"
+end
+
 -- offer is a normalized booth offer from Booths.readyListings; offer.raw is the
 -- original listing table BoothBuyFingerprint.Of expects.
 function Purchase.purchase(offer, quantity)
@@ -126,15 +116,7 @@ function Purchase.purchase(offer, quantity)
             token,
             fingerprint)
     end)
-    if not ok then
-        return false, tostring(result)
-    end
-    -- Verified live: the server returns true on success and a clean false on
-    -- rejection (no error thrown), so only a true result counts as Bought.
-    if result == true then
-        return true
-    end
-    return false, "server rejected purchase"
+    return Purchase.outcome(ok, result)
 end
 
 return Purchase

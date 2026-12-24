@@ -8,6 +8,20 @@ function Layout.Round(object, radius)
     return object
 end
 
+-- Match the snowflake and its companion controls over the game scene.
+function Layout.FloatingSurface(object, transparency)
+    object.BackgroundColor3 = colors.Background
+    object.BackgroundTransparency = transparency
+    object.BorderSizePixel = 0
+    Instance.new("UICorner", object).CornerRadius = UDim.new(0.5, 0)
+    local ring = Instance.new("UIStroke", object)
+    ring.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    ring.Color = colors.Text
+    ring.Transparency = 0.48
+    ring.Thickness = 1.5
+    return ring
+end
+
 function Layout.Row(parent, height)
     local row = Instance.new("Frame")
     row.BackgroundTransparency = 1
@@ -42,6 +56,10 @@ function Layout.Action(parent, text, width, right, callback, tone)
     button.TextSize = 13
     button.Parent = parent
     button.Activated:Connect(callback)
+    if tone == "floating" then
+        Layout.FloatingSurface(button, 0.30)
+        return button
+    end
     return Layout.Round(button, 7)
 end
 
@@ -72,5 +90,7 @@ function Layout.Section(parent, title)
     local row = Layout.Row(parent, 24)
     return Layout.Text(row, title, 13, colors.AccentSoft, true)
 end
+
+Layout.Amount = Runtime.LoadModule("src/shared/Prices.lua").amount
 
 return Layout

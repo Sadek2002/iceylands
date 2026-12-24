@@ -5,76 +5,245 @@ booth game). It scans Trading Plaza booths against your watchlist, buys matching
 listings with diamonds and hops servers to find them. The UI is scoped to the Iceylands universe
 and its Normal and Pro places; other games are ignored.
 
-## Glacier for Studio
+## Studio preview
 
 Run `lune run tools/studio.luau` from the repository root with Lune 0.11.
 Insert the generated `Iceylands/Iceylands.rbxm` under
 `StarterPlayer > StarterPlayerScripts` in a private Studio place and press Play.
-The model is Studio-only and includes its UI modules locally. It starts with an
-empty watchlist. Use **Add item** or import JSON under **Presets**. The editor
-accepts an optional RAP for the exact selection. Changing the item or finish
-clears that price. Saving above RAP or without a price requires confirmation.
-The Budget tab records limits as preferences. There is no live balance, external
-messaging, scanning, purchasing or server hopping in this model.
+The model runs only in Studio. It starts with an empty watchlist, includes all
+its UI modules and stores presets for the session. Use **Items** to try edits
+and price confirmations, **Budget** to edit limits, **Presets** to import or
+export JSON and **Settings** for window controls. No live catalog, scanner
+or purchase module is packaged.
 
 The intro shows the active preset and item count over falling pixel snow.
 The progress bar tracks the intro animation. Reduced motion skips the intro.
+When Auto hop resumes on another server, the draggable snowflake appears
+immediately. The intro is skipped and the full window stays hidden until you open it.
+Turning on Auto hop while editing keeps your current window open.
+
+While minimized, tap **Stop auto hop** at the top center of the screen to
+cancel the countdown. Auto buy and your budget stay unchanged. A teleport
+already submitted can still go through. The button hides when you reopen
+the window.
 
 Press Right Shift or the minimize button to collapse the window into a floating
 snowflake. Drag the circle with a mouse or finger and tap it to restore the
 window. The window and icon remember their separate positions during the session.
 The icon is drawn locally. The small white snow trail only appears during a drag.
 Reduced motion disables the trail and skips the window and tab transitions.
-Use Settings to rebind the key or remove the UI.
+Use **Settings** for low detail mode, alerts, the toggle key and UI removal.
 
-## Existing client
+## Low detail
 
-- Search by name, class or UID. Use **New item** to create a rule.
-  The list supports 100 rules.
-- The new-item editor has a **Catalog search** box that queries the game's live
-  item directories (pets, eggs, currency). Click a result to adopt its id, class
-  and icon; the editor previews the display name and image. List rows show the
-  directory icon when the game provides one.
-- Each rule has its own gem cap. Enter whole gems or a shorthand like `20.3M`.
-  The **RAP** column shows the game's pushed RAP value for the listing; it stays
-  `—` when unavailable.
+Use the footer or **Settings** to turn low detail on and off. Iceylands stays
+visible over a black background. When minimized, the snowflake and **Restore
+graphics** remain available. The backdrop covers the scene. The 3D renderer
+can still run behind it.
+
+The toggle requests graphics quality 1 and reports whether the saved quality
+changed or was already at level 1. Some clients do not allow this preference to
+be changed. It pauses global shadows, enabled post effects on Lighting and the
+current camera, and extra UI motion. It leaves Atmosphere and world objects alone.
+The balance and offers displays stop polling while minimized.
+
+Turning the mode off, removing the UI or starting a server change restores
+the previous settings, including Automatic. A quality change made separately
+in Roblox takes precedence. **Retry restore** appears if a write fails.
+A forced client shutdown can prevent cleanup. Check Roblox graphics settings
+if that happens.
+
+To measure the effect, run `tools/PerformanceCheck.client.luau` as a separate
+LocalScript alongside the updated Studio preview. Follow the OFF, ON, OFF
+prompts in Output and keep the view and frame cap fixed. The sampler checks
+the active mode and backdrop before and during each interval. Render times
+are per frame. They do not measure total CPU utilization or power consumption.
+
+## Items
+
+- Use **+ Add item** to search the catalog by display name or ID. Pick a result
+  to fill in its class and identity. In Studio, enter the name and class manually.
+- Choose **All Huges**, **All Titanics** or **All Gargantuan** for an entire
+  pet tier. These rules require the `Pet` category and look for the tier text
+  in the display name (or ID if the name is missing). They skip other and
+  unknown categories. Choose **Any** in Items or Single Item to include Normal,
+  Gold, Rainbow, Shiny, Shiny Gold and Shiny Rainbow under one maximum price.
+  **Any** clears individual finishes and hides Shiny. Choosing a specific finish
+  turns **Any** off. New tier rules still start at Normal.
+  **Multiple** groups finishes under one price. **Add another finish** starts a
+  separate rule for the next unused finish with blank price and RAP.
+- Enter whole gems or shorthand like `20.3M`. RAP is an optional reference
+  price you enter. **Review** shows rules with missing RAP or a cap above RAP.
+- Search up to 100 saved rules by name, class or UID. Select a column heading
+  to sort by name, price or enabled status. Use the switch to pause a rule.
 - Watchlist names usually hold the directory id, so matching accepts the id or
-  the resolved display name, exactly or as a substring for partial rules.
-- **Edit** opens a draft. You can switch tabs without losing the draft.
+  the resolved display name. Partial rules are for manual alerts only.
+- Catalog searches use a sorted, case-insensitive index built across frames.
+  Typed searches wait 120 ms for a pause in typing. Entries with the
+  same ID in different classes remain separate. A missing directory can
+  become available later without a restart.
+- Select a row to edit it. Wide windows open a side panel. You can switch tabs without losing the draft.
   Apply or cancel your changes, or confirm removal to delete an item.
 - **Save preset** in the header saves the current list and settings to the active
   preset. Unapplied drafts are excluded.
 
-## Sniping settings
+## Sniping
 
 Notifications pop up in the bottom right for matches, purchases and hop events.
 They close after the configured duration or when you select **×**.
 
-**Scan now** runs one scan pass and **Hop now** hops immediately. Auto hop waits
-the hop delay (cancelable with a toast) before hopping when a target is found.
-Choose the hop route:
+New installations start with an empty list. Cold starts, loading a preset and
+importing JSON all pause Auto buy and Auto hop. Review the current rules and
+budget before enabling either setting.
 
-- **Item hop (terminal)** searches the Trading Terminal for a server holding the
-  target item and teleports straight to that booth's server, falling back to a
-  random plaza hop. Other watchlist items are still checked at the price there.
-- **Regular hop (plaza)** joins any random Trading Plaza server.
+In **Single Item**, click **Select item** or **Change**. Search by name or ID
+and choose the correct category. Results show the ID when it differs from
+the display name. Choose a finish for pets and enter a maximum price. Picking
+a different item or category resets the draft price and finish. You can also
+select **All Huges**, **All Titanics** or **All Gargantuan** here or copy a
+saved tier from Items. A whole tier uses regular hops because there is no
+single item ID to look up.
 
-Auto hop reveals a single Normal or Pro plaza choice, idle time and cooldown.
-Turning it off keeps the selection. Single Item mode targets one item with its
-own max price, independent of the watchlist; Item List mode uses the enabled
-rules. The gem reserve and the session spending cap are separate limits and
-carry across hops and preset loads.
+**Include watchlist** is on by default in Single Item. The selected target
+determines the hop destination. In each server, both the target and enabled
+watchlist rules count for Manual alerts, Auto buy and the Auto hop countdown.
+A listing that matches several rules uses the lowest matching maximum and
+is processed once. Turn this switch off for target-only checks. An applied
+target is still required. Item List mode also uses the lowest matching cap.
+An older Single Item session already in transit keeps target-only checks
+until you turn on **Include watchlist**.
+
+**Copy from Items** fills the draft with a saved rule's class, finish and price.
+Only **Set target** applies the draft. Changing the watchlist leaves the target
+alone. **Clear** removes the target.
+
+**Auto hop** requires an applied Single Item target or at least one enabled
+rule in Item List, depending on the active mode. Partial rules count only in
+Manual mode. Clearing the last usable target or switching to a mode without
+one turns Auto hop off and cancels its countdown. Enable it again when ready.
+
+**Hop delay** defaults to seven seconds when all visible booths are ready.
+Auto hop checks every 0.5 seconds, even while
+a server lookup or purchase is waiting for a response. These extra checks
+are read-only. Only one purchase or hop can be in flight. A busy client can
+still delay an individual check.
+
+**Booth coverage** appears in Sniping and below the minimized stop button.
+The count includes booths with at least one readable listing and completely
+loaded empty booths. A partial read shows the number of offers checked.
+Sniping shows the first loading issue seen in that pass.
+
+When a listing lacks a category, the scanner waits for the Pet and Egg
+directories and checks the exact item ID against the loaded catalog.
+**Ambiguous ID** means multiple categories share the ID. **Unknown item ID**
+means no loaded category contains it. Those listings stay unreadable until
+the catalog or listing supplies enough information. A display name or
+watchlist selection alone never supplies a missing category.
+
+If a booth stalls, Auto hop allows **10 seconds** for loading when there
+are readable offers. A loaded plaza with no claimed booths also uses that
+timeout. The timeout overlaps the hop delay and cooldown. A longer configured
+wait still applies. If the booth folder is missing or an incomplete scan
+reads zero offers, Auto hop keeps retrying every half second and waits for
+a usable scan. This includes the final check before departure.
+
+Partial scans still check all readable offers. After the timeout, an
+unreadable booth may contain a missed match. If all booths become ready
+before departure, the normal empty wait starts fresh. The live preview
+shows up to eight offers, while the scanner checks the whole list.
+
+**Max per item** applies to each unit, including existing saved rules. Four
+eggs at 156M each qualify under a 160M maximum. Auto buy checks the full
+624M against the balance, reserve and session limit before requesting that
+stack. If it cannot afford the entire stack, it skips the purchase. Live
+offers and alerts show the price per item and the stack total.
+
+Manual leaves matching listings for you. Auto buy uses the existing purchase,
+budget and retry checks. Both modes stay while a listing meets the active
+filter and price cap, even if the remaining budget prevents a purchase.
+When the last match disappears, the next empty scan starts a fresh wait.
+
+Both automatic routes recheck coverage and matches after looking up a
+destination. A new match or a change between complete and partial coverage
+cancels departure and starts a fresh wait on the next empty scan. The countdown
+warning fits inside the delay. Cooldown runs concurrently with the empty
+wait. **Hop now** remains a manual override if a booth never finishes loading.
+
+Drag the slider or type seconds in half-second steps. When loading older
+profiles with the original 45-second idle setting and an edited, positive
+hop delay, the edited delay becomes the entire wait. Other older profiles
+keep the combined idle and countdown duration. Turning off Auto hop cancels
+the countdown and restores the regular scan interval.
+Older presets keep their place ID for compatibility.
+
+### Server changes
+
+Regular hops pick a public server with a free slot in your current plaza
+(Normal or Pro). They exclude your current server ID. If the list is
+unavailable or has no alternative, Auto hop keeps checking and tries again
+after the usual delay and cooldown. A named Single Item still searches the
+terminal first and uses the regular route on a miss.
+
+A verified transfer between supported servers keeps Auto buy and Auto hop
+as you set them, including when you use the in-game server menu. You can
+switch without saving the preset first. The transfer carries the active
+preset name, applied edits, watchlist, Single Item target, limits and session
+total. Unapplied editor drafts and server-specific listing counters stay
+behind. Saved presets are unchanged.
+
+On arrival, startup waits for the local player and account ID before it
+opens the window or reads the saved session. The destination consumes a
+local transfer once for the same account within five minutes. If a regular
+hop returns to the original server, Auto hop rechecks listings and retries
+after the delay and cooldown. It prefers a different destination on retry.
+Unrelated same-server reloads stay paused. An invalid transfer, conflicting
+spending history or unresolved charge prevents automatic resumption. A fresh
+launch still starts paused.
+If your preset has Auto hop on and no transfer arrives, a notification
+explains why the switch is off.
+
+If a teleport fails and you stay in the current server, Auto hop resumes
+checking listings. It waits for the normal empty interval and cooldown before
+trying again.
+
+## Budget
+
+**Stop at** sets the minimum remaining balance. **Session limit** caps spending
+across the session. Choose **No limit** to remove the cap. Select **Apply** to
+commit both values.
+Budget denials do not count as attempts. Switching presets does not clear
+confirmed spending. Only an explicit positive confirmation counts as success.
+
+With file support, spending history is stored per account. A reload within
+30 minutes of the last checkpoint keeps the total. After 30 minutes a reload
+starts a fresh total unless a charge is unresolved. A cap requires writable
+storage. Without file support, uncapped history lasts only in memory.
+
+An unknown outcome, interrupted write or unreadable history pauses spending.
+Check your balance and transaction history first. To start over, switch to
+**Manual**, select **New session** and confirm the reset. A legacy shared
+spending file requires the same confirmation because it has no account ID.
+If another window changed the file, reload before continuing.
 
 ## Presets
 
 Enter a name to save a separate preset. Saving an existing name
-replaces that preset. Load restores a snapshot. Export shows JSON in the text
-field and copies it when clipboard support is available.
+replaces that preset. **Load** restores a snapshot. **Export preset** produces
+one JSON object with `Name`, `Items` and `Settings`. Use **Copy JSON** if clipboard
+access is available. To import, paste the JSON, select **Preview** and check
+the name, item count and session limit before confirming. Import saves a new
+preset and pauses automatic actions. Duplicate names get a suffix such as
+`(2)`. Save any unsaved changes before importing.
 
 Studio uses session storage. Export JSON to keep settings across sessions.
 With local file support, the last saved preset loads from
-`Iceylands/ui-presets.json`. An unreadable store is left alone. Legacy
-`config.json` is never loaded automatically.
+`Iceylands/ui-presets.json`. The last verified file contents are cached.
+If another window changes the file, saving stops. Export your edits and reload
+before saving again. Writes are verified against the file on disk.
+The previous valid store is kept in `Iceylands/ui-presets.json.bak`. If the
+main file is missing or unreadable, a valid backup opens in session-only
+mode. Export a copy before repairing the store. Legacy `config.json` is
+never loaded automatically.
 
 Import accepts an exported preset, a filter export with `Filters` containing
 `Match`, optional `Class` and `MaxPrice`, or an array like this:
@@ -87,15 +256,29 @@ Import accepts an exported preset, a filter export with `Filters` containing
 ]
 ```
 
-An array replaces only the item list. Names are case-insensitive, exact by
+An array replaces the item list and pauses automatic actions. Names are case-insensitive, exact by
 default, or substring matches with `"partial": true`. A UID takes priority over
 a name and is stored without hyphens.
-Import edits the working copy. Save to update a named preset.
+
+Each exported preset or item array must fit within 65,536 bytes. Each named
+item or pet tier can have separate rows for different finish sets. Order and
+repeated finishes do not matter. A legacy `"finish": "Golden"` matches the
+same selection as `"variants": ["Golden"]`. Omit both fields for any finish.
+A UID is unique across rows regardless of finish.
 
 ## Tests
 
+Run `lune run tests/lowdetail.luau` for restoration, failure handling and camera swaps.
+Run `lune run tests/performance.luau` to check the sampler with synthetic frame data.
+
 Run `lune run tests/presets.luau` for JSON, persistence and validation tests.
 Run `lune run tests/ui.luau` to exercise the UI with simulated input and local
-Roblox instances. Run `lune run tests/sniper.luau` for wallet budget math,
+Roblox instances, including the serialized Studio model and its startup guards.
+Run `lune run tests/sniper.luau` for wallet budget math,
 booth matching, scanner modes, hop routes and session spend. None of the
 suites require a running game.
+
+Run `lune run tests/safety.luau` for budget, cancellation and recovery checks.
+Run `lune run tests/catalog.luau` for catalog availability and result parity.
+
+Run `lune run tests/travel.luau` for simulated server changes and interrupted transfers.

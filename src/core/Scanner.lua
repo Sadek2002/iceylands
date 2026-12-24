@@ -2,7 +2,7 @@
 -- active mode and budget, and hops to a server holding the target when the
 -- current one has nothing eligible. Hops first search the trading terminal for
 -- a server selling the target (TradingTerminal_Search + TeleportToPlaceInstance,
--- verified live) and fall back to the generic Travel to Trading Plaza move.
+-- verified live) and fall back to a different public server in the current plaza.
 --
 -- Purchase recipe (verified live against PlaceId 15502339080):
 --   RS.Network.Booths_RequestPurchase:InvokeServer(
@@ -11,182 +11,267 @@
 --       require(RS.Library.Modules.LuaScanner).Create(-1),
 --       require(RS.Library.Util.BoothBuyFingerprint).Of(listing, qty))
 local Runtime = _G.IceylandsLoader
-local Constants = Runtime.LoadModule("src/shared/Constants.lua")
+local Prices = Runtime.LoadModule("src/shared/Prices.lua")
+local SpendSession = Runtime.LoadModule("src/core/SpendSession.lua")
 local Wallet = Runtime.LoadModule("src/core/Wallet.lua")
 local Booths = Runtime.LoadModule("src/core/Booths.lua")
 local Purchase = Runtime.LoadModule("src/core/Purchase.lua")
+local Plaza = Runtime.LoadModule("src/core/Plaza.lua")
 
+local Targets = Runtime.LoadModule("src/core/Targets.lua")
 local Scanner = {}
 Scanner.__index = Scanner
 
+local BOOTH_TIMEOUT = 10
 local ATTEMPT_COOLDOWN = 8 -- seconds between purchase attempts
 local TERMINAL_CLASSES = { "Pet", "Egg" } -- classes the trading terminal indexes
 
-local function fileStoreAvailable()
-    return typeof(isfile) == "function" and typeof(readfile) == "function"
-        and typeof(writefile) == "function" and typeof(isfolder) == "function"
-        and typeof(makefolder) == "function"
-end
-
--- Session spend survives teleports: the loader re-injects into the fresh
--- client via queue_on_teleport, and this restores the running total so the
--- session cap accounting carries across hops.
-local function loadSessionSpend()
-    if not fileStoreAvailable() or not isfile(Constants.SessionFile) then
-        return 0
-    end
-    local ok, value = pcall(function()
-        return tonumber(readfile(Constants.SessionFile))
-    end)
-    if ok and type(value) == "number" and value >= 0 then
-        return value
-    end
-    return 0
-end
-
 function Scanner.new(notifier)
+    local session = SpendSession.new()
     return setmetatable({
         notifier = notifier,
-        state = nil,
+        session = session,
+        sessionSpend = session.spent,
+        generation = 0,
         running = false,
-        sessionSpend = loadSessionSpend(), -- carried across server hops by design
-        attempts = {}, -- listingUID -> tries, cleared after a purchase or hop
-        found = {}, -- listingUID -> toasted in manual buy mode, cleared on hop
+        stopped = false,
+        attempts = {},
+        found = {},
         nextAttempt = 0,
-        nextHop = 0,
-        pendingHop = 0, -- os.clock deadline of the delayed auto hop; 0 when idle
-        lastErrorLog = 0,
-        stackCache = {}, -- target name|class -> candidate stack keys
+        stackCache = {},
     }, Scanner)
 end
 
-function Scanner:persistSessionSpend()
-    if not fileStoreAvailable() then
-        return
+function Scanner:current(version)
+    return not self.stopped and not self.inTransit and self.generation == version
+end
+
+local function showTimeout(self, seconds)
+    local coverage = self.coverage
+    if not coverage or coverage.complete or coverage.hopIn == seconds then return end
+    coverage.hopIn = seconds
+    if self.onCoverage then self.onCoverage(coverage) end
+end
+
+local function clearWait(self)
+    self.idleSince, self.pendingHop = nil, nil
+    showTimeout(self, nil)
+end
+
+-- Include manual actions and yielded calls in the same critical section.
+local function exclusive(self, fn)
+    if self.stopped then return nil, "Stopped" end
+    if self.inTransit then return nil, "Changing servers" end
+    if self.busy then return nil, "Already in progress" end
+    self.busy = true
+    local ok, value, reason = pcall(fn, self, self.generation)
+    self.busy = false
+    if not ok then
+        clearWait(self)
+        error(value, 0)
     end
-    pcall(function()
-        if not isfolder(Constants.Folder) then
-            makefolder(Constants.Folder)
-        end
-        writefile(Constants.SessionFile, tostring(math.floor(self.sessionSpend)))
+    return value, reason
+end
+
+function Scanner:resetSession()
+    return exclusive(self, function()
+        if self.state and self.state.AutoBuy then return false, "Switch to Manual first." end
+        local ok, err = self.session:reset()
+        if not ok then return false, err end
+        self.sessionSpend = 0
+        self:setState(self.state)
+        return true
     end)
 end
 
--- Candidate {className, stackKey} pairs for a target. The trading terminal util
--- (RS.Library.Util.TradingTerminalUtil.ByClasses) returns a map keyed by stackKey
--- STRINGS (e.g. {"id":"Angel Lamb","pt":1}) with item tables as values, so the
--- keys are the exact stacks the search indexes. When the target carries a finish
--- (Golden/Rainbow/Shiny), variant-matching keys come first; a bare {id = name}
--- stack is always appended because eggs are indexed that way. Cached per target.
-local function stackKeyData(stackKey)
-    if type(stackKey) ~= "string" then
-        return nil
-    end
-    local ok, decoded = pcall(function()
-        return game:GetService("HttpService"):JSONDecode(stackKey)
-    end)
-    if ok and type(decoded) == "table" then
-        return decoded
-    end
-    return nil
-end
-
--- Live ByClasses lookup; tests replace this on the instance.
-function Scanner:resolveByClasses(classes)
-    local ok, util = pcall(function()
-        return require(game:GetService("ReplicatedStorage").Library.Util.TradingTerminalUtil)
-    end)
-    if not ok or not util or not util.ByClasses then
-        return nil
-    end
-    local okClass, byClass = pcall(function()
-        return util.ByClasses(classes)
-    end)
-    if okClass and type(byClass) == "table" then
-        return byClass
-    end
-    return nil
-end
-
+-- Candidate {className, stackKey} pairs for a target name. The trading terminal
+-- util (RS.Library.Util.TradingTerminalUtil) maps stack identities to item
+-- instances, so matching identities by name yields the exact stack keys the
+-- search indexes (e.g. {"id":"Angel Lamb","pt":1}). A bare {id = name} stack is
+-- included as well because eggs are indexed that way. Cached per target.
 function Scanner:stackCandidates(target)
-    local cacheKey = ("%s|%s|%s"):format(
-        tostring(target.name), tostring(target.class or ""), tostring(target.finish or ""))
+    local cacheKey = ("%s|%s"):format(tostring(target.name), tostring(target.class or ""))
     local cached = self.stackCache[cacheKey]
     if cached then
         return cached
     end
     local candidates, seen = {}, {}
-    local function add(className, stackKey)
-        if type(stackKey) == "string" and stackKey ~= "" and not seen[className .. stackKey] then
+    local function add(className, data, item)
+        local stackKey
+        if item then
+            local ok, key = pcall(function()
+                return item:StackKey()
+            end)
+            if ok and type(key) == "string" then
+                stackKey = key
+            end
+        end
+        stackKey = stackKey or Purchase.stackKey(data)
+        if stackKey and not seen[className .. stackKey] then
             seen[className .. stackKey] = true
             table.insert(candidates, { className = className, stackKey = stackKey })
         end
     end
-    local classes = {}
+    -- Only legacy name-only targets need the fallback categories.
+    local classes = TERMINAL_CLASSES
     if type(target.class) == "string" and target.class ~= "" then
-        table.insert(classes, target.class)
+        classes = { target.class }
     end
-    for _, className in ipairs(TERMINAL_CLASSES) do
-        table.insert(classes, className)
-    end
-    local finish = target.finish
-    local byClassData = self:resolveByClasses(classes)
     for _, className in ipairs(classes) do
-        local map = byClassData
-        if type(map) == "table" then
-            -- ByClasses may return { [className] = { [stackKey] = item } } or a
-            -- flat stackKey map; handle both.
-            local inner = map[className]
-            map = type(inner) == "table" and inner or map
-            local matched, other = {}, {}
-            for key, item in pairs(map) do
-                if type(key) == "string" then
-                    local data = stackKeyData(key)
-                    if data and data.id == target.name then
-                        local stackKey = (type(item) == "table" and type(item._stackKey) == "string")
-                            and item._stackKey or key
-                        local wantFinish = finish ~= nil and finish ~= "" and finish ~= "Normal"
-                        if not wantFinish or Booths.finishOf({ pt = data.pt, sh = data.sh }) == finish then
-                            table.insert(matched, stackKey)
-                        else
-                            table.insert(other, stackKey)
+        -- Direct stack from the name alone (how eggs are indexed).
+        add(className, { id = target.name })
+        -- Exact stacks from the terminal util, capped to keep hops fast.
+        local ok, util = pcall(function()
+            return require(game:GetService("ReplicatedStorage").Library.Util.TradingTerminalUtil)
+        end)
+        if ok and util and util.ByClasses then
+            local okClass, byClass = pcall(function()
+                return util.ByClasses({ className })
+            end)
+            if okClass and type(byClass) == "table" then
+                local found = 0
+                for identity, item in pairs(byClass) do
+                    if type(identity) == "table" and identity.id == target.name then
+                        add(className, identity, item)
+                        found += 1
+                        if found >= 8 then
+                            break
                         end
                     end
                 end
             end
-            for _, stackKey in ipairs(matched) do
-                add(className, stackKey)
-            end
-            -- Other variants of the same name stay as fallbacks: a miss on the
-            -- wanted variant just means no listing sells it right now.
-            for index = 1, math.min(#other, 8) do
-                add(className, other[index])
-            end
         end
     end
-    -- Bare name stack last: eggs are indexed that way, pets are not.
-    add(classes[1] or "Pet", Purchase.stackKey({ id = target.name }))
     self.stackCache[cacheKey] = candidates
     return candidates
 end
 
--- Hop route comes from the mode: Single Item searches the trading terminal for
--- a server selling the target's stack and joins that instance, falling back to
--- the generic random Trading Plaza move; Item List always takes the random move.
--- Returns moved, err.
-function Scanner:hop(state)
+-- Both the normal scan and the final check after a server lookup must agree.
+local function matchingCost(state, offer)
+    local target = Booths.ruleMatch(state, offer)
+    if not target then return nil end
+    local cost = Wallet.cost(offer.diamondCost, offer.amount)
+    if not cost or not offer.uid then return nil, true end
+    -- The cap is per item. Reserve and settle the full stack cost.
+    if offer.diamondCost <= target.maxGems then return cost end
+    return nil
+end
+
+-- Publish the same snapshot used for decisions. Only the preview is trimmed.
+local function capture(self, version)
+    if self.reading then
+        clearWait(self)
+        return nil
+    end
+    self.reading = true
+    local ok, offers, coverage = pcall(Booths.readyListings)
+    self.reading = false
+    if not self:current(version) then return nil end
+    if not ok or not coverage then
+        clearWait(self)
+        self.coverage, self.preview = nil, nil
+        if self.onCoverage then self.onCoverage(nil) end
+        error(ok and "Missing booth coverage" or offers, 0)
+    end
+    local previous = self.coverage
+    -- One loaded but empty panel cannot vouch for the other claimed booths.
+    -- Fully loaded empty booths and an empty plaza still follow normal timing.
+    coverage.unreadable = coverage.missingFolder == true
+        or (coverage.total > 0 and not coverage.complete and #offers == 0)
+    if coverage.unreadable then
+        clearWait(self)
+    elseif previous and previous.complete ~= coverage.complete then
+        -- Start a fresh wait when loading begins or the last booth becomes readable.
+        clearWait(self)
+    elseif previous and not coverage.complete then
+        -- Keep a single deadline even when the number of stalled booths changes.
+        coverage.hopIn = previous.hopIn
+    elseif previous and self.idleSince then
+        -- A newly claimed or replaced booth deserves a full observation window.
+        for booth, owner in pairs(coverage.owners) do
+            if previous.owners[booth] ~= owner then
+                clearWait(self)
+                break
+            end
+        end
+    end
+    coverage.offers = #offers
+    self.coverage = coverage
+    self.preview = table.move(offers, 1, math.min(8, #offers), 1, {})
+    if self.onCoverage and (not previous or previous.ready ~= coverage.ready
+        or previous.total ~= coverage.total or previous.offers ~= coverage.offers
+        or previous.readable ~= coverage.readable or previous.reason ~= coverage.reason
+        or previous.unreadable ~= coverage.unreadable) then
+        self.onCoverage(coverage)
+    end
+    return offers, coverage
+end
+
+-- The loading timeout overlaps the configured wait and cooldown.
+local function hopDeadline(self)
+    local delay = self.state.HopDelay
+    if not self.coverage.complete then delay = math.max(delay, BOOTH_TIMEOUT) end
+    local due = self.idleSince + delay
+    if self.lastHop then
+        due = math.max(due, self.lastHop + (self.state.HopCooldown or 10))
+    end
+    return due
+end
+
+-- Recheck after either kind of lookup. Only explicit Hop now bypasses the idle policy.
+local function allowDeparture(self, version, automatic)
+    if not self:current(version) then return false, "Cancelled" end
+    if not automatic then return true end
+    local offers, coverage = capture(self, version)
+    if not offers or coverage.unreadable then return false, "Waiting for readable booths." end
+    for _, offer in ipairs(offers) do
+        local cost, invalid = matchingCost(self.state, offer)
+        if cost or invalid then
+            clearWait(self)
+            return false, "Listing changed. Checking again."
+        end
+    end
+    if not self:current(version) or not self.idleSince or os.clock() < hopDeadline(self) then
+        return false, "Scan changed. Checking again."
+    end
+    return true
+end
+
+local function regularHop(self, version, automatic)
+    local job, reason = Plaza.find(self.lastPlaza)
+    if not self:current(version) then return false, "Cancelled" end
+    if not job then return false, reason end
+    local allowed, err = allowDeparture(self, version, automatic)
+    if not allowed then return false, err end
+
+    -- OnTeleport can fire before the call returns.
+    self.lastPlaza = job
+    self.plazaRequest = { job = job, time = os.time() }
+    local moved, err = Plaza.join(job)
+    if not moved then self.plazaRequest = nil end
+    return moved, err
+end
+
+function Scanner:hop(state, automatic)
+    local version = self.generation
+    if not self:current(version) then return false, "Stopped" end
+    self.plazaRequest = nil
     if state.Mode ~= "Single" then
-        return Purchase.hop()
+        return regularHop(self, version, automatic)
     end
     local target = state.Single
     if target and target.name then
         for _, candidate in ipairs(self:stackCandidates(target)) do
+            if not self:current(version) then return false, "Cancelled" end
             local searched, result = Purchase.terminalSearch(candidate.className, candidate.stackKey, 1)
+            if not self:current(version) then return false, "Cancelled" end
             if not searched then
                 return false, result
             end
             if result then
                 if type(result.place_id) == "number" and type(result.job_id) == "string" then
+                    local allowed, reason = allowDeparture(self, version, automatic)
+                    if not allowed then return false, reason end
                     local joined, err = Purchase.joinInstance(
                         result.place_id, result.job_id, result.booth, candidate.stackKey, candidate.className)
                     if joined then
@@ -199,169 +284,241 @@ function Scanner:hop(state)
             -- Miss: try the next candidate stack key.
         end
     end
-    return Purchase.hop()
+    if not self:current(version) then return false, "Cancelled" end
+    return regularHop(self, version, automatic)
 end
 
-local function targetFor(state, offer)
-    if state.Mode == "Single" then
-        local target = state.Single
-        if not target then
-            return nil, nil
-        end
-        if not Booths.itemMatch(target, offer) then
-            return nil, nil
-        end
-        return target, target.maxGems
-    end
-    local rule = Booths.ruleMatch(state, offer)
-    if not rule then
-        return nil, nil
-    end
-    return rule, rule.maxGems
+local function notify(self, message, tone)
+    if self.notifier and not self.stopped then self.notifier:Push(message, tone) end
 end
 
--- One scan pass. Purchases happen synchronously so each transaction is counted
--- exactly once and reservations never overlap.
-function Scanner:cycle()
+local function hopNow(self, version, automatic)
     local state = self.state
-    if not state then
-        return { scanned = 0, purchases = 0, sessionSpend = self.sessionSpend }
+    if not state then return false, "Scanner idle" end
+    self.pendingHop = nil
+    if not automatic then clearWait(self) end
+    if not self.session:checkpoint() then
+        clearWait(self)
+        return false, self.session.warning
     end
-    local wallet = Wallet.read()
-    local listings = Booths.readyListings()
-    local scanned, purchases, eligible = 0, 0, 0
-    local cap = state.SessionCap and state.SessionCap > 0 and state.SessionCap or nil
-    for _, offer in ipairs(listings) do
-        scanned += 1
-        local target, capPrice = targetFor(state, offer)
-        local cost = offer.diamondCost * math.max(1, offer.amount)
-        if target and capPrice and cost <= capPrice then
-            eligible += 1
-            local tries = self.attempts[offer.uid] or 0
-            if tries >= (state.MaxTriesPerListing or 6) then
-                -- attempt limit reached for this listing
-            elseif os.clock() < self.nextAttempt then
-                -- rate limit: leave the slot for the next cycle
-            elseif not state.AutoBuy then
-                -- Manual buy mode: toast each matching offer once per listing.
-                if not self.found[offer.uid] then
-                    self.found[offer.uid] = true
-                    if self.notifier then
-                        self.notifier:Push(("Found %s x%d for %d"):format(
-                            offer.name or offer.id or "item", offer.amount, cost))
-                    end
-                end
-            else
-                self.attempts[offer.uid] = tries + 1
-                if not Wallet.canSpend(wallet, cost, self.sessionSpend, state.Reserve, cap) then
-                    -- budget blocks this offer; keep scanning cheaper ones
-                else
-                    local ok, err = Purchase.purchase(offer)
-                    -- Purchase log: one line per attempt, uid/name/amount/result.
-                    print(("[Iceylands] purchase uid=%s name=%s amount=%d result=%s%s"):format(
-                        tostring(offer.uid),
-                        tostring(offer.name or offer.id),
-                        tonumber(offer.amount) or 1,
-                        ok and "success" or "failed",
-                        ok and "" or (" (" .. tostring(err) .. ")")))
-                    if not ok then
-                        self.nextAttempt = os.clock() + ATTEMPT_COOLDOWN
-                    end
-                    if ok then
-                        purchases += 1
-                        self.sessionSpend += cost
-                        self:persistSessionSpend()
-                        if self.notifier then
-                            local name = offer.name or offer.id or "item"
-                            self.notifier:Push(
-                                ("Bought %s x%d for %d"):format(name, offer.amount, cost),
-                                "success")
-                        end
-                    elseif self.notifier and os.clock() - self.lastErrorLog > 5 then
-                        self.lastErrorLog = os.clock()
-                        self.notifier:Push(err or "purchase rejected")
-                    end
-                end
-            end
-        end
+    if not self:current(version) then return false, "Cancelled" end
+    if state.Mode == "Single" and state.Single and state.Single.name then
+        notify(self, "Searching for a server with the selected item...")
     end
-
-    -- Auto hop with nothing eligible and nothing bought: hops whenever the
-    -- current server holds no matching offer, regardless of how many booths
-    -- are claimed. Respects HopCooldown; the hop waits out HopDelay seconds
-    -- first so Auto hop can be switched off before the teleport fires. Any
-    -- eligible offer, purchase or disabling the toggle cancels the pending hop.
-    if state.HopEnabled and eligible == 0 and purchases == 0 and os.clock() >= self.nextHop then
-        local delay = tonumber(state.HopDelay) or 0
-        if self.pendingHop == 0 then
-            self.pendingHop = os.clock() + delay
-            if self.notifier and delay > 0 then
-                self.notifier:Push(
-                    ("Hopping in %ds - turn off Auto hop to cancel"):format(math.ceil(delay)))
-            end
-        elseif os.clock() >= self.pendingHop then
-            self.pendingHop = 0
-            self:persistSessionSpend()
-            local moved, err = self:hop(state)
-            self.nextHop = os.clock() + (state.HopCooldown or 10)
-            self.attempts = {}
-            self.found = {}
-            if not moved and self.notifier then
-                self.notifier:Push(err or "hop failed")
-            end
-        end
-    else
-        self.pendingHop = 0
-    end
-
-    return { scanned = scanned, purchases = purchases, sessionSpend = self.sessionSpend }
-end
-
--- Immediate hop for the manual buttons: skips the delay and the plaza gate.
--- Returns moved, err.
-function Scanner:hopNow()
-    local state = self.state
-    if not state then
-        return false, "scanner idle"
-    end
-    self.pendingHop = 0
-    self:persistSessionSpend()
-    local moved, err = self:hop(state)
-    self.nextHop = os.clock() + (state.HopCooldown or 10)
-    self.attempts = {}
-    self.found = {}
+    local moved, err = self:hop(state, automatic)
+    if not automatic or self.idleSince then self.lastHop = os.clock() end
+    clearWait(self)
+    if moved then self.attempts, self.found = {}, {} end
     return moved, err
 end
 
-function Scanner:start()
-    if self.running then
+function Scanner:hopNow()
+    return exclusive(self, hopNow)
+end
+
+local WARNING_SECONDS = 3
+
+local function checkIdle(self, version, result)
+    if not self.state.HopEnabled or result.present or result.blocked or result.invalid > 0
+        or result.coverage.unreadable then
+        if self.pendingHop and result.present and self.state.HopEnabled then
+            notify(self, "Match found. Auto hop paused.")
+        end
+        clearWait(self)
         return
     end
-    self.running = true
+    local now = os.clock()
+    self.idleSince = self.idleSince or now
+    local due = hopDeadline(self)
+    showTimeout(self, math.max(0, math.ceil(due - now)))
+    if now >= due then
+        local moved, err = hopNow(self, version, true)
+        if not moved and self:current(version) then notify(self, err or "Hop failed") end
+    elseif not self.pendingHop and due - now <= WARNING_SECONDS then
+        self.pendingHop = due
+        notify(self, ("Hop check in %ds - turn off Auto hop to cancel"):format(math.ceil(due - now)))
+    end
+end
+
+-- The scan interval is measured from the start of the previous pass.
+local function waitForScan(self, worker, started)
+    local state, version = self.state, self.generation
+    local interval = state and (state.ScanInterval or 1.5) or 5
+    if state and state.HopEnabled then interval = 0.5 end
+    local wakeAt = started + math.max(0.5, interval)
+    repeat
+        task.wait(math.clamp(wakeAt - os.clock(), 0, 0.5))
+    until self.worker ~= worker or self.generation ~= version or os.clock() >= wakeAt
+end
+
+local function offerSummary(offer, total)
+    return ("%s x%d  •  %s"):format(offer.name or offer.id or "item", offer.amount,
+        Prices.describe(offer.diamondCost, offer.amount, total))
+end
+
+local function charge(self, version, offer, cost, balance, result)
+    local session = self.session
+    if not session:reserve(cost) then
+        result.blocked = session.warning
+        return
+    end
+    if not self:current(version) then
+        session:settle(false, balance)
+        return
+    end
+    self.attempts[offer.uid] = (self.attempts[offer.uid] or 0) + 1
+    local ok, confirmed, reason = pcall(Purchase.purchase, offer)
+    if not ok or type(confirmed) ~= "boolean" then confirmed = nil end
+    -- A switch or stop cannot undo a charge already sent.
+    local saved = session:settle(confirmed, balance)
+    self.sessionSpend = session.spent
+    result.sessionSpend = session.spent
+    if confirmed then
+        result.purchases += 1
+        result.available = balance - cost
+        result.recheck = true
+    else
+        self.nextAttempt = os.clock() + ATTEMPT_COOLDOWN
+    end
+    if not saved then
+        result.blocked = session.warning
+    elseif self:current(version) then
+        if confirmed then
+            notify(self, "Bought " .. offerSummary(offer, cost), "success")
+        else
+            notify(self, reason or "Purchase declined")
+        end
+    end
+end
+
+local function process(self, version, offer, result)
+    local state = self.state
+    result.scanned += 1
+    local cost, invalid = matchingCost(state, offer)
+    if invalid then result.invalid += 1 end
+    if not cost then return end
+    -- A matching listing stays present until a later scan sees it gone.
+    -- Retry limits, wallet checks and prior notifications do not remove it.
+    result.present = true
+    if not state.AutoBuy then
+        result.eligible += 1
+        if not self.found[offer.uid] then
+            self.found[offer.uid] = true
+            notify(self, "Found " .. offerSummary(offer, cost))
+        end
+        return
+    end
+    if (self.attempts[offer.uid] or 0) >= (state.MaxTriesPerListing or 6) then
+        result.exhausted += 1
+        return
+    end
+    if result.available == nil or result.recheck then
+        local observed = self.session:balance(Wallet.read())
+        result.available = observed and math.min(observed, result.available or observed)
+        result.recheck = false
+        if result.available == nil then
+            result.blocked = "Balance unavailable. Spending paused."
+            return
+        end
+    end
+    local balance = result.available
+    if not self:current(version) then return end
+    if not Wallet.canSpend(balance, cost, self.session.spent, state.Reserve, state.SessionCap) then
+        result.budgetDenied += 1
+        return
+    end
+    result.eligible += 1
+    if os.clock() >= self.nextAttempt then charge(self, version, offer, cost, balance, result) end
+end
+
+local function run(self, version)
+    local state = self.state
+    local result = { scanned = 0, purchases = 0, sessionSpend = self.session.spent,
+        exhausted = 0, budgetDenied = 0, eligible = 0, invalid = 0 }
+    if not state or Targets.blockReason(state) then
+        clearWait(self)
+        return result
+    end
+    if state.AutoBuy then result.blocked = self.session:blocked(state.SessionCap) end
+    if not result.blocked then
+        local offers, coverage = capture(self, version)
+        if not offers then return result end
+        result.coverage, result.incomplete = coverage, not coverage.complete
+        for _, offer in ipairs(offers) do
+            if not self:current(version) then return result end
+            process(self, version, offer, result)
+            if result.blocked then break end
+        end
+    end
+    if self:current(version) then
+        if not result.blocked then self.lastWarning = nil end
+        if result.blocked and result.blocked ~= self.lastWarning then
+            self.lastWarning = result.blocked
+            notify(self, result.blocked)
+        end
+        checkIdle(self, version, result)
+    end
+    return result
+end
+
+function Scanner:cycle()
+    local result, reason = exclusive(self, run)
+    return result or { scanned = 0, purchases = 0, sessionSpend = self.session.spent, blocked = reason }
+end
+
+-- While a lookup or charge yields, keep watching without issuing another action.
+local function tick(self)
+    if self.inTransit or self.stopped or self.reading then return end
+    if not self.busy then
+        self:cycle()
+    elseif self.state and self.state.HopEnabled then
+        allowDeparture(self, self.generation, true)
+    end
+end
+
+function Scanner:start()
+    if self.running then return end
+    local worker = {}
+    self.running, self.stopped, self.worker = true, false, worker
+    local function step()
+        if self.worker ~= worker then return end
+        local ok, err = pcall(tick, self)
+        if not ok and self.worker == worker then
+            clearWait(self)
+            notify(self, tostring(err))
+        end
+    end
     task.spawn(function()
-        while self.running do
-            local state = self.state
-            local ok, err = pcall(function()
-                self:cycle()
-            end)
-            if not ok and self.notifier then
-                self.notifier:Push(tostring(err))
-            end
-            task.wait(state and math.max(0.5, state.ScanInterval or 1.5) or 5)
+        while self.worker == worker do
+            local started = os.clock()
+            task.spawn(step)
+            if self.worker ~= worker then return end
+            waitForScan(self, worker, started)
         end
     end)
 end
 
+function Scanner:setInTransit(value)
+    if not value then self.plazaRequest = nil end
+    if self.inTransit == value then return end
+    self.inTransit = value
+    self.generation += 1
+    clearWait(self)
+end
+
 function Scanner:stop()
-    self.running = false
+    self.running, self.stopped, self.worker = false, true, nil
+    self.generation += 1
+    clearWait(self)
 end
 
 function Scanner:setState(state)
+    self.generation += 1
     self.state = state
+    self.coverage, self.preview = nil, nil
     self.found = {}
-    if not state or state.HopEnabled == false then
-        self.pendingHop = 0
-    end
+    clearWait(self)
+    self.lastWarning = nil
 end
 
 return Scanner

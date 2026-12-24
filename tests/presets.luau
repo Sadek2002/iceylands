@@ -3,6 +3,7 @@ local serde = require("@lune/serde")
 local roblox = require("@lune/roblox")
 local luau = require("@lune/luau")
 local constants = require("../src/shared/Constants")
+local catalog = require("../src/shared/Catalog")
 
 local json = {
     JSONDecode = function(_, text) return serde.decode("json", text) end,
@@ -14,6 +15,7 @@ local mockGame = {
 }
 local modules = {
     ["src/shared/Constants.lua"] = constants,
+    ["src/shared/Catalog.lua"] = catalog,
 }
 local function loadModule(path, files)
     local environment = {
@@ -23,10 +25,18 @@ local function loadModule(path, files)
     }
     if files then
         environment.isfile = function(path) return files[path] ~= nil end
-        environment.isfolder = function() return true end
-        environment.makefolder = function() error("Unexpected folder") end
+        environment.isfolder = function() return not files.missingFolder end
+        environment.makefolder = function(folder)
+            assert(folder == constants.Folder and files.missingFolder)
+            files.missingFolder = false
+        end
         environment.writefile = function(path, value)
-            assert(not files.readOnly)
+            assert(not files.readOnly and not files.missingFolder)
+            if path == constants.ConfigFile and files.shortWrite then
+                files[path] = value:sub(1, 10)
+                if files.shortWrite == "once" then files.shortWrite = nil end
+                return
+            end
             files[path] = value
         end
         environment.readfile = function(path) return files[path] end
@@ -53,7 +63,7 @@ local files = {}
 local Config = loadModule("src/core/Config.lua", files)
 local store = Config.new()
 local state = assert(store:Load("Default"))
-assert(#state.Items == 0)
+assert(#catalog == 12 and #state.Items == 0)
 local items = [[
 [
     {"name":"Exclusive Egg 75","class":"Egg","maxGems":"160M"},
@@ -84,7 +94,7 @@ local exported, copied = Config.Export(restored)
 assert(not copied and #assert(Config.Import(exported, state)).Items == 3)
 local legacy = assert(Config.Import([[{"Filters":[{"Match":"Egg","Class":"Egg","MaxPrice":180000000}],"HopInterval":67,"HopEnabled":false}]], state))
 assert(legacy.Items[1].partial and legacy.Items[1].maxGems == 180000000)
-assert(not legacy.HopEnabled and legacy.HopScanInterval == 67)
+assert(not legacy.HopEnabled and legacy.HopDelay == 67)
 for _, bad in ipairs({
     "{", "{}", "false", '[{"name":"a","maxGems":0}]', '[{"uid":"not-valid","maxGems":1}]',
     '[{"name":"a","maxGems":1},{"name":" A ","maxGems":2}]',
@@ -94,9 +104,10 @@ for _, bad in ipairs({
 }) do
     assert(not Config.Import(bad, state), bad)
 end
-assert(#state.Items == 0 and state.HopEnabled)
+assert(#state.Items == 0 and not state.HopEnabled and not state.AutoBuy)
 files.readOnly = true
 assert(not reopened:Save("Failed", state) and not reopened.Profiles.Failed)
+local original = files[constants.ConfigFile]
 files[constants.ConfigFile] = "{broken"
 local fallback = Config.new()
 assert(fallback.Warning and not fallback.Files and fallback:Save("Safe", state))
@@ -108,6 +119,8 @@ print("Preset validation, JSON, snapshots, persistence and fallback passed")
 
 -- Preset management: rename, duplicate and delete.
 files.readOnly = false
+assert(not store:Save("Unsafe", state) and files[constants.ConfigFile] == "{broken")
+files[constants.ConfigFile] = original
 assert(store:Save("Manage", restored))
 local ok, renamed = store:Rename("Manage", "Renamed")
 assert(ok and renamed == "Renamed" and store.Profiles.Renamed and not store.Profiles.Manage)
@@ -151,8 +164,19 @@ assert(Presets.Validate({ Items = {}, HopRoute = "Plaza" }).HopRoute == "Plaza")
 assert(not Presets.Validate({ Items = {}, HopRoute = "Random" }))
 assert(not Presets.Validate({ Items = {}, HopRoute = 1 }))
 assert(Presets.Validate({ Items = {}, HopDelay = 10 }).HopDelay == 10)
-assert(Presets.Validate({ Items = {} }).HopDelay == 3) -- default
-assert(not Presets.Validate({ Items = {}, HopDelay = 31 }))
+assert(Presets.Validate({ Items = {} }).HopDelay == 7 and Presets.Defaults().ScanInterval == 0.5)
+local previous = { HopScanInterval = 45, HopDelay = 7, ScanInterval = 0.5, HopCooldown = 10 }
+local converted = assert(Presets.Validate(previous))
+assert(converted.HopDelay == 7 and converted.HopScanInterval == nil and previous.HopScanInterval == 45)
+assert(Presets.Validate(converted).HopDelay == 7)
+assert(Presets.Validate({ HopScanInterval = 45, HopDelay = 3 }).HopDelay == 48)
+assert(Presets.Validate({ HopScanInterval = 45, HopDelay = 0 }).HopDelay == 45)
+assert(Presets.Validate({ HopScanInterval = 600, HopDelay = 30 }).HopDelay == 630)
+assert(Presets.Validate({ HopScanInterval = 20, HopDelay = 4 }).HopDelay == 24)
+assert(not Presets.Validate({ HopScanInterval = -1, HopDelay = 7 }))
+assert(not Presets.Validate({ HopScanInterval = 45, HopDelay = 31 }))
+assert(not Presets.Validate({ HopDelay = 631 }))
+assert(not Presets.Validate({ HopDelay = 7.1 }))
 print("Item enabled flags, toast and hop preference validation passed")
 
 local migrated = assert(Config.Import([[{"Items":[],"ExampleToggle":true,"ExampleSlider":75,
@@ -160,3 +184,148 @@ local migrated = assert(Config.Import([[{"Items":[],"ExampleToggle":true,"Exampl
 assert(#migrated.Items == 0 and not migrated.ExampleToggle and not migrated.ForagingRadius)
 assert(Presets.PlaceId("") == "15502339080")
 print("Retired field migration passed")
+
+-- Boundaries and legacy spellings.
+assert(Presets.Gems("1.001K") == 1001 and Presets.Gems("1.003k") == 1003)
+assert(Presets.Gems(" 20.3M ") == 20300000 and Presets.Gems("0.000000001B") == 1)
+assert(Presets.Gems("1.01000K") == 1010 and Presets.Gems("9007199254740991") == 9007199254740991)
+for _, value in ipairs({ "1.0001K", "0", "0.01", "1.2.3", "9007199254740992", "999999999B" }) do
+    assert(not Presets.Gems(value), value)
+end
+local function cat(variants)
+    return { name = "Cat", maxGems = 1, variants = variants }
+end
+local canonical = assert(Presets.Items({ cat({ "Rainbow", "Golden", "Rainbow" }) }))
+assert(table.concat(canonical[1].variants, ",") == "Golden,Rainbow")
+assert(Presets.Items({ cat({ "Golden" }), cat({ "Rainbow" }) }))
+assert(not Presets.Items({ cat({ "Golden" }), { name = "Cat", maxGems = 1, finish = "Golden" } }))
+assert(not Presets.Items({ { tier = "Huge", maxGems = 1, variants = { "Golden", "Rainbow" } },
+    { tier = "Huge", maxGems = 2, variants = { "Rainbow", "Golden" } } }))
+for _, invalid in ipairs({ {}, { [2] = "Golden" }, { "Golden", extra = "Normal" }, { "Gold" } }) do
+    assert(not Presets.Items({ cat(invalid) }))
+end
+assert(not Presets.Items({ { name = "Cat", maxGems = 1, rap = -1 } }))
+local many = Presets.Defaults()
+for i = 1, 100 do
+    many.Items[i] = { name = string.rep("x", 76) .. i, variants = table.create(60, "Golden"), maxGems = 10 }
+end
+assert(#serde.encode("json", many) > 65536)
+assert(session:Save("Large", many))
+local encoded = assert(Config.Export(many))
+local compact = assert(Config.Import(encoded, state))
+assert(#compact.Items == 100 and #compact.Items[100].variants == 1)
+assert(#assert(Config.Import(Config.Export({}), state)).Items == 0)
+local boundary = encoded .. string.rep(" ", 65536 - #encoded)
+assert(Config.Import(boundary, state) and not Config.Import(boundary .. " ", state))
+local normalEncode = json.JSONEncode
+json.JSONEncode = function() return string.rep("x", 65537) end
+local tooBig, clipboard, reason = Config.Export(many)
+assert(not tooBig and not clipboard and reason == "JSON exceeds 64 KB")
+assert(not session:Save("Oversize", many) and not session.Profiles.Oversize)
+assert(not Config.Import(encoded, state))
+json.JSONEncode = normalEncode
+print("Exact prices, canonical finish sets and JSON limits passed")
+
+local base = string.rep("a", 32)
+assert(session:Save(base, state))
+for i = 1, 12 do
+    local suffix = i == 1 and " copy" or " copy " .. i
+    local made, name = session:Duplicate(base)
+    assert(made and name == base:sub(1, 32 - #suffix) .. suffix)
+end
+local unicode = string.rep(utf8.char(0x1f431), 8)
+assert(session:Save(unicode, state))
+local made, name = session:Duplicate(unicode)
+assert(made and utf8.len(name) and name == unicode:sub(1, 24) .. " copy")
+print("Copy names respect the byte limit and UTF-8 boundaries")
+
+do
+    local config = Config.preview()
+    local profile = config:Load("Default")
+    profile.LowDetail, profile.Reserve, profile.SessionCap = true, 25000, 300000
+    profile.Single = { name = "Egg", maxGems = 3500 }
+    profile.Items = { { tier = "Huge", finish = "Shiny Golden", maxGems = 15000, enabled = false } }
+    assert(config:Save(unicode, profile))
+    local exported = assert(Config.ExportPreset(unicode, profile))
+    local named = serde.decode("json", exported)
+    assert(named.Name == unicode and not named.Settings.Items and #named.Items == 1)
+    local preview = assert(config:PreviewPreset(exported, profile))
+    assert(preview.name == unicode:sub(1, 28) .. " (2)" and utf8.len(preview.name))
+    assert(preview.state.LowDetail and preview.state.Single.name == "Egg")
+    assert(preview.state.Reserve == 25000 and preview.state.SessionCap == 300000)
+    assert(preview.state.Items[1].finish == "Shiny Golden" and not preview.state.Items[1].enabled)
+    assert(config.Active == unicode and not config.Profiles[preview.name])
+    assert(config:Save(preview.name, preview.state))
+    assert(config:PreviewPreset(exported, profile).name == unicode:sub(1, 28) .. " (3)")
+    assert(config:PreviewPreset([[{"Items":[]}]], profile))
+    assert(config:PreviewPreset("[]", profile))
+    assert(not config:PreviewPreset([[{"Name":"New","Settings":{"Items":[]},"Items":[]}]], profile))
+    assert(not config:PreviewPreset([[{"Name":"New","Settings":{"Reserve":-1},"Items":[]}]], profile))
+    assert(not config:PreviewPreset(string.rep("x", 65537), profile))
+    print("Named preset validation, preview isolation and collision handling passed")
+end
+
+local disk = {}
+local DiskConfig = loadModule("src/core/Config.lua", disk)
+local writer = DiskConfig.new()
+local file = constants.ConfigFile
+for _, mutate in ipairs({
+    function() return writer:Save("One", restored) end,
+    function() return writer:Rename("One", "Two") end,
+    function() return writer:Duplicate("Two", "Three") end,
+    function() return writer:Delete("Three") end,
+}) do
+    local before, active, profiles = disk[file], writer.Active, writer.Profiles
+    disk.readOnly = true
+    assert(not mutate() and disk[file] == before)
+    assert(writer.Profiles == profiles and writer.Active == active)
+    disk.readOnly, disk.missingFolder = false, true
+    assert(mutate() and not disk.missingFolder)
+    assert(DiskConfig.new().Active == writer.Active)
+end
+local before, profiles = disk[file], writer.Profiles
+disk.shortWrite = "once"
+assert(not writer:Save("Partial", state))
+assert(writer.Profiles == profiles and disk[file] == before and disk[file .. ".bak"] == before)
+disk.shortWrite = "always"
+assert(not writer:Rename("Two", "Lost"))
+local recovered = DiskConfig.new()
+assert(recovered.Warning and not recovered.Files and recovered.Active == "Two" and not recovered.Profiles.Lost)
+assert(recovered.Profiles.Two.Items[2].maxGems == 20300000)
+print("Folder creation, failed writes, rollback and backup recovery passed")
+
+local recoveryFiles = {}
+local recoveryConfig = loadModule("src/core/Config.lua", recoveryFiles)
+local recoveryStore = recoveryConfig.new()
+local optedIn = Presets.Defaults()
+optedIn.AutoBuy, optedIn.HopEnabled = true, true
+assert(recoveryStore:Save("Enabled", optedIn))
+assert(recoveryStore:Save("Updated", optedIn))
+recoveryFiles[constants.ConfigFile] = "{broken"
+local recoveredState = assert(recoveryConfig.new():Load("Enabled"))
+assert(not recoveredState.AutoBuy and not recoveredState.HopEnabled)
+local a, b = Config.new(), Config.new()
+assert(a:Save("From A", restored))
+local savedBytes = files[constants.ConfigFile]
+local wrote, reason = b:Save("From B", restored)
+assert(not wrote and reason:find("changed") and files[constants.ConfigFile] == savedBytes)
+assert(not b.Profiles["From B"] and Config.new().Profiles["From A"])
+local oldDecode = json.JSONDecode
+json.JSONDecode = function() error("Reparsed unchanged data") end
+assert(a:Save("From A", restored))
+json.JSONDecode = oldDecode
+files[constants.ConfigFile] = nil
+assert(not a:Save("Recreate", restored))
+assert(not Config.new().Files)
+assert(Presets.Validate({ ScanInterval = 0.1 }).ScanInterval == 0.5)
+for _, target in ipairs({
+    { name = "Cat", uid = "broken", maxGems = 10 },
+    { name = "Cat", class = 42, maxGems = 10 },
+    { name = "Cat", uuid = "bad", maxGems = 10 },
+    { name = "Cat", finish = "Normal", variants = { "Golden" }, maxGems = 10 },
+}) do
+    assert(not Presets.Target(target) and not Presets.Items({ target }))
+end
+assert(Presets.Items({ { name = "Huge Cat", tier = "Huge", maxGems = 50 },
+    { name = "Huge Dog", tier = "Huge", maxGems = 50 } }))
+print("Stale writes, cached verification, safe defaults and identity validation passed")

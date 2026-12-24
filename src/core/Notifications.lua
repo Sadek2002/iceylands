@@ -9,26 +9,18 @@ local Notifications = {}
 Notifications.__index = Notifications
 
 function Notifications.new(root)
-    local mark = _G.IceylandsLoader.Mark or function() end
-    mark("N new start")
     local self = setmetatable({}, Notifications)
 
-    mark("N before Instance.new")
     local holder = Instance.new("Frame")
-    mark("N instance created")
     holder.Name = "Toasts"
-    mark("N named")
-    mark("N frame")
     holder.ZIndex = 10
     holder.AnchorPoint = Vector2.new(1, 1)
     holder.Position = UDim2.new(1, -18, 1, -18)
     holder.Size = UDim2.new(1, -36, 1, -36)
     local bounds = Instance.new("UISizeConstraint", holder)
     bounds.MaxSize = Vector2.new(332, 240)
-    mark("N bounds")
     holder.BackgroundTransparency = 1
     holder.Parent = root
-    mark("N parent")
 
     local list = Instance.new("UIListLayout")
     list.FillDirection = Enum.FillDirection.Vertical
@@ -56,7 +48,7 @@ function Notifications:_state()
 end
 
 function Notifications:_reducedMotion()
-    if self.Services and self.Services.LowDetail then return true end
+    if self.Services and self.Services.LowDetail == true then return true end
     local ok, value = pcall(function()
         return GuiService.ReducedMotionEnabled
     end)
