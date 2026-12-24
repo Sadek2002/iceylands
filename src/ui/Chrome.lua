@@ -67,6 +67,7 @@ function Chrome.mount(window, frame, name, onAlerts)
     local rail = surface(frame, "Sidebar")
     local quick = quickControls(rail, window, app)
     local cap = Layout.Row(rail, 20)
+    cap.Name = "RailCap"
     cap.BackgroundColor3, cap.BackgroundTransparency = colors.Chrome, 0
     cap.ZIndex = 0
     local edge = Frost.line(rail, 0)
@@ -150,7 +151,7 @@ function Chrome.mount(window, frame, name, onAlerts)
     local save = Layout.Action(presets, "Save preset", 180, 0, function()
         local ok, message = app.Config:Save(app.Config.Active, app.State)
         if ok then window:SetDirty(false) end
-        app.Toasts:Push(message, ok and "success" or nil)
+        app.Toasts:PresetResult(ok, message, app.Config.Active, #app.State.Items)
     end)
     Frost.action(save, "Save", 33)
     Frost.border(save)

@@ -312,6 +312,8 @@ do
         local panel = window.Frame
         assert(panel.BackgroundTransparency == 0 and window.Rail.BackgroundTransparency == 0)
         assert(panel:FindFirstChild("WindowHeader").BackgroundTransparency == 0)
+        local cap = window.Rail:FindFirstChild("RailCap")
+        assert(cap.BorderSizePixel == 0, "the rail cap must not draw a line through the tab icons")
         assert(window.Tabs.Items.Button.Text == "Watchlist")
         assert(window.Tabs.Items.Icon:IsA("ImageLabel"))
         if size[1] == 1440 then
@@ -554,7 +556,13 @@ assert(#notifications.Visible == 1)
 delayed[#delayed].run()
 assert(#notifications.Visible == 0)
 click("Scan now")
-click("×", notifications.Visible[1])
+do
+    local notice = notifications.Visible[1]
+    local panel = notice:FindFirstChild("ToastCard")
+    assert(panel.BackgroundTransparency == 0 and not panel:FindFirstChildWhichIsA("GuiButton", true))
+    assert(panel:FindFirstChild("Countdown", true) and panel:FindFirstChild("BellIcon", true))
+    delayed[#delayed].run()
+end
 assert(#notifications.Visible == 0)
 click("Settings")
 click("", label("Alert sounds").Parent)
@@ -1184,6 +1192,8 @@ do
             active.Toasts:Push("Bought Golden Cat", "success", "Purchases", {
                 id = "Cat", className = "Pet", finish = "Golden",
             })
+            assert(active.Toasts.Visible[#active.Toasts.Visible]:FindFirstChild("CatalogImage", true).Image
+                == "https://tr.rbxcdn.com/gold/Png")
             local receipt = serde.decode("json", sent[1].Body).embeds[1]
             assert(receipt.thumbnail.url == "https://tr.rbxcdn.com/gold/Png")
             assert(receipt.description == "Bought Golden Cat")
@@ -1267,7 +1277,8 @@ do
             find("TextLabel", "Hop paused  •  1 match", banner)
             update({ matches[10] })
             find("TextLabel", "Last Egg x4", banner)
-            click("×", holder:FindFirstChild("FoundOffers"))
+            delayed[#delayed].run()
+            assert(not holder:FindFirstChild("FoundOffers"))
             local recorded = #active.Toasts.History
             local prior = active.Webhooks.Emit
             active.Webhooks.Emit = function() error("Reopening a toast must not send a webhook") end
@@ -1275,16 +1286,18 @@ do
             active.Webhooks.Emit = prior
             assert(#active.Toasts.History == recorded)
             local reopened = assert(holder:FindFirstChild("FoundOffers"))
-            find("TextLabel", "1 offer found", reopened)
-            find("TextLabel", "Last Egg x4", reopened)
+            find("TextLabel", "Last Egg", reopened)
+            find("TextLabel", "4 available  •  156M each", reopened)
         end
         update({})
         assert(not banner.Visible and not active.Window.Matches)
         assert(not stall:FindFirstChild("IceylandsMatch"))
         update({ matches[1] })
         local single = assert(holder:FindFirstChild("FoundOffers"))
-        find("TextLabel", "1 offer found", single)
-        click("×", single)
+        find("TextLabel", "Glitter Egg", single)
+        assert(single:FindFirstChild("CatalogImage", true).Image == "rbxassetid://75")
+        assert(not single:FindFirstChildWhichIsA("GuiButton", true))
+        delayed[#delayed].run()
         update({ matches[1] })
         assert(not holder:FindFirstChild("FoundOffers"), "dismissal lasts for this listing")
         if active.State.HopEnabled then
@@ -1388,10 +1401,40 @@ click("Apply limits")
 assert(studio.State.SessionCap == 500e6 and studio.State.Reserve == 100e6)
 click("Save preset")
 assert(studio.Config.Profiles.Default.Items[1].rap == 105e6)
+do
+    local notices = studio.Toasts.Visible
+    local save = notices[#notices]
+    find("TextLabel", "Default  •  1 watchlist rule", save)
+    assert(save:FindFirstChild("CheckIcon", true))
+    local first = delayed[#delayed]
+    studio.Toasts:Push("Pending", nil, "Hop pending")
+    local stale = delayed[#delayed]
+    studio.Toasts:Push("Replacement", nil, "Hop pending")
+    stale.run()
+    first.run()
+    assert(#notices == 1 and notices[1].Name == "HopWarning")
+    find("TextLabel", "Replacement", notices[1])
+    assert(notices[1]:FindFirstChild("HopIcon", true))
+    studio.Toasts:ClearHop()
+    studio.Toasts:Push("Receipt", "success", "Purchases", {
+        id = "Glitter Egg", className = "Egg", amount = 4, diamondCost = 156e6,
+    })
+    find("TextLabel", "Bought 4 × Glitter Egg", notices[1])
+    find("TextLabel", "156M each  /  624M total", notices[1])
+    assert(notices[1]:FindFirstChild("ListingIcon", true).Text == "G")
+    delayed[#delayed].run()
+end
 click("Settings")
 click("", label("Low detail mode").Parent)
 assert(studio.LowDetail and studio.Window.Backdrop.Visible and gui:GetAttribute("LowDetailActive"))
 assert(studio.Toasts:_reducedMotion() and graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.QualityLevel1)
+studio.Toasts:Push("Low detail")
+do
+    local low = studio.Toasts.Visible[#studio.Toasts.Visible]
+    assert(not low:FindFirstChild("Countdown", true))
+    delayed[#delayed].run()
+    assert(not low.Parent)
+end
 studio.Window:Toggle()
 assert(studio.Window.Restore.Visible and studio.Window.Backdrop.Visible)
 click("Restore graphics")

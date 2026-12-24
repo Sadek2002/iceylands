@@ -167,7 +167,7 @@ function PresetTab.Mount(page, services)
     option(1, "Save", "Save", function()
         local ok, message = config:Save(config.Active, state)
         if ok then window:SetDirty(false) refresh() end
-        services.Toasts:Push(message, ok and "success" or nil)
+        services.Toasts:PresetResult(ok, message, config.Active, #state.Items)
     end)
     option(2, "Save as", "Copy", function() create("Full setup") end)
     option(3, "Export", "Export", function() transfer(false) end)

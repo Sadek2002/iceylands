@@ -24,6 +24,7 @@ end
 
 function Layout.Row(parent, height)
     local row = Instance.new("Frame")
+    row.BorderSizePixel = 0
     row.BackgroundTransparency = 1
     row.Size = UDim2.new(1, 0, 0, height)
     row.Parent = parent
