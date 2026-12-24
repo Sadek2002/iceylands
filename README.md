@@ -63,8 +63,10 @@ are per frame. They do not measure total CPU utilization or power consumption.
 
 The watchlist has shortcut cards for Huges, Titanics and Gargantuans. Switch to
 **Exclusives** for the 85%, 90% and 95% groups. Each card uses its own 48-frame
-sprite sheet where local images are supported. Individual items use catalog
-thumbnails. The symbol remains visible if tier artwork cannot load.
+sprite sheet where local images are supported. The picker and selected-item
+cards show the native tier badges, including one, two or three stars for
+Exclusives. Watchlist groups keep their animated artwork. Individual items
+use catalog thumbnails. A symbol remains visible if tier artwork cannot load.
 
 Choose **One price** for all six finishes or **Per variant** to give each
 finish a different maximum. A disabled price stays saved. Clear its field to

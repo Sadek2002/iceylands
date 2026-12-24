@@ -493,16 +493,28 @@ do
         local knob = button:FindFirstChildOfClass("Frame")
         assert(knob.Position.X.Scale == (app.State.HopEnabled and 1 or 0))
     end
+    local expectedIcons = {
+        ["All Huges"] = "17846631169",
+        ["All Titanics"] = "15200206892",
+        ["All Gargantuan"] = "107212846292795",
+        ["All 85% Exclusives"] = "17846631605",
+        ["All 90% Exclusives"] = "17846631442",
+        ["All 95% Exclusives"] = "17846631307",
+    }
+    local function checkIcon(parent, name)
+        local tile = find("TextLabel", name, parent).Parent
+        local image = assert(tile:FindFirstChild("CatalogImage", true), name)
+        assert(image.Image == "rbxassetid://" .. expectedIcons[name], name)
+    end
     local function pickTier(action, text)
         click(action)
         local dialog = assert(gui:FindFirstChild("SingleItemPicker", true))
-        for _, name in ipairs({ "All Huges", "All Titanics", "All Gargantuan",
-            "All 85% Exclusives", "All 90% Exclusives", "All 95% Exclusives" }) do
-            find("TextLabel", name, dialog)
-        end
+        for name in pairs(expectedIcons) do checkIcon(dialog, name) end
         typeText(dialog:FindFirstChild("CatalogSearch", true), text)
         delayed[#delayed].run()
+        checkIcon(dialog, text)
         find("TextLabel", text, dialog).Parent.Activated.fire()
+        checkIcon(window.Content, text)
     end
     toggle()
     assert(not app.State.HopEnabled)
@@ -1267,6 +1279,7 @@ do
     assert(studio.Config.Active == "Blank" and #studio.State.Items == 0 and not studio.State.Single)
     assert(studio.State.Reserve == 0 and studio.State.SessionCap == 0)
     click("Items")
+    assert(not named("Prices_Huge"):FindFirstChild("CatalogImage", true), "Keep group artwork independent")
     named("Prices_Huge").Activated.fire()
     click("Per variant")
     local finishes = loadModule("src/core/Presets.lua").Finishes
