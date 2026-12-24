@@ -7,6 +7,8 @@ local Picker = Runtime.LoadModule("src/ui/ItemPicker.lua")
 local TweenService = game:GetService("TweenService")
 local GuiService = game:GetService("GuiService")
 local colors = Theme.Colors
+local Badges = Runtime.LoadModule("src/ui/Badges.lua")
+local TierPrices = Runtime.LoadModule("src/ui/TierPrices.lua")
 local Watchlist = {}
 
 local function cell(parent, text, x, width, tint, bold)
@@ -17,6 +19,7 @@ local function cell(parent, text, x, width, tint, bold)
 end
 
 function Watchlist.Mount(page, app)
+    if app.TierDraft then return TierPrices.editor(page, app) end
     local window = app.Window
     local compact = window.Compact
     local items = app.State.Items
@@ -38,7 +41,10 @@ function Watchlist.Mount(page, app)
         Editor.Mount(panel, app)
     end
     local main = Layout.Row(page, 0)
-    main.Size = UDim2.new(1, split and -337 or 0, 1, 0)
+    local inset = split and 0 or 113
+    main.Size = UDim2.new(1, split and -337 or 0, 1, -inset)
+    main.Position = UDim2.fromOffset(0, inset)
+    if not split then TierPrices.cards(page, app) end
     local heading = Layout.Row(main, 38)
     local title = Layout.Text(heading, "Watchlist", 21, colors.Text, true)
     title.Size = UDim2.new(0, 115, 1, 0)
@@ -177,14 +183,28 @@ function Watchlist.Mount(page, app)
             rap.TextSize = 11
             if item.rap then rap.Text = "RAP " .. rap.Text end
         end
+        if #price.Text <= 8 then
+            local gem = Layout.Row(row, 16)
+            gem.Size = UDim2.fromOffset(16, 16)
+            gem.Position = UDim2.new(1, priceX, 0, compact and 12 or 24)
+            Badges.mount(gem, "Gem")
+            price.Position += UDim2.fromOffset(19, 0)
+            price.Size -= UDim2.fromOffset(19, 0)
+        end
         local edit = Layout.Action(row, "", 1, 80, function() Editor.Open(app, i) end)
         edit.Name = "EditItem"
         edit.BackgroundTransparency = 1
         edit.Size = UDim2.new(1, -80, 1, 0)
         Components.Switch(row, item.enabled ~= false, function(value)
-            item.enabled = value
+            item.enabled, item.groupPaused = value, nil
+            if item.tier then
+                for _, other in ipairs(app.State.Items) do
+                    if other.tier == item.tier then other.groupPaused = nil end
+                end
+            end
             if app.ItemIndex == i and app.ItemDraft then app.ItemDraft.enabled = value end
             window:RulesChanged()
+            if item.tier and not split then window:SelectTab("Items") return false end
             if app.ItemSort == "Status" then sortRows() end
             if app.ItemFilter == "Enabled" or app.ItemFilter == "Disabled" then filter(false) end
         end, app)

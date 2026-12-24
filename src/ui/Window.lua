@@ -1,6 +1,8 @@
 local UserInputService = game:GetService("UserInputService")
 local Runtime = _G.IceylandsLoader
 local Theme = Runtime.LoadModule("src/shared/Theme.lua")
+local AlertSettings = Runtime.LoadModule("src/ui/AlertSettings.lua")
+local Badges = Runtime.LoadModule("src/ui/Badges.lua")
 local MatchFeedback = Runtime.LoadModule("src/ui/MatchFeedback.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local colors = Theme.Colors
@@ -124,6 +126,19 @@ function Window.new(root, services)
         services.Toasts:Push(message, ok and "success" or nil)
     end)
     self:SetDirty(false)
+    local alerts = Layout.Action(header, utf8.char(0x1F514), 34, 177, function()
+        self:SelectTab("Settings")
+        AlertSettings.history(self.Content, services)
+    end)
+    alerts.Name = "Alerts"
+    alerts.TextSize = 16
+    self.AlertDot = Layout.Round(Layout.Row(alerts, 8), 4)
+    self.AlertDot.Position = UDim2.new(1, -8, 0, 0)
+    self.AlertDot.Size = UDim2.fromOffset(8, 8)
+    self.AlertDot.BackgroundColor3 = colors.Accent
+    self.AlertDot.BackgroundTransparency = 0
+    self.AlertDot.BorderSizePixel = 0
+    self.AlertDot.Visible = false
 
     local rail = Layout.Row(frame, 0)
     rail.Name = "Sidebar"
@@ -138,8 +153,12 @@ function Window.new(root, services)
         caption.Position = UDim2.fromOffset(0, y)
         caption.Size = UDim2.new(1, 0, 0, 20)
         local value = Layout.Text(self.Budget, "", 16, colors.Text, true)
-        value.Position = UDim2.fromOffset(0, y + 21)
-        value.Size = UDim2.new(1, 0, 0, 24)
+        local gem = Layout.Row(self.Budget, 21)
+        gem.Position = UDim2.fromOffset(0, y + 22)
+        gem.Size = UDim2.fromOffset(21, 21)
+        Badges.mount(gem, "Gem")
+        value.Position = UDim2.fromOffset(26, y + 21)
+        value.Size = UDim2.new(1, -26, 0, 24)
         return value
     end
     self.Limit = amount("Session limit", 0)
@@ -181,6 +200,8 @@ function Window.new(root, services)
         local widthChanged = self.Wide ~= sidebar or self.Compact ~= compact
         self.Compact = compact
         self.Profile.Visible = not compact
+        title.Size = UDim2.fromOffset(compact and 94 or 101, 58)
+        title.TextSize = compact and 16 or 18
         local split = width >= 1050
         local changed = self.Split ~= nil and self.Split ~= split
         self.Split, self.Wide, self.Width = split, sidebar, width
@@ -188,20 +209,20 @@ function Window.new(root, services)
         local budgetVisible = sidebar and height >= 540
         local budgetChanged = self.Budget.Visible ~= budgetVisible
         self.Budget.Visible = budgetVisible
-        rail.Position = UDim2.fromOffset(0, sidebar and 0 or 58)
+        rail.Position = sidebar and UDim2.fromOffset(0, 0) or UDim2.new(0, 0, 1, -50)
         rail.Size = sidebar and UDim2.new(0, 190, 1, 0) or UDim2.new(1, 0, 0, 48)
         tabArea.Position = UDim2.fromOffset(14, sidebar and 80 or 3)
         tabArea.Size = UDim2.new(1, -28, 1, sidebar and -95 or -6)
         tabs.FillDirection = sidebar and Enum.FillDirection.Vertical or Enum.FillDirection.Horizontal
-        local left, top = sidebar and 212 or 18, sidebar and 80 or 120
+        local left, top = sidebar and 212 or 18, sidebar and 80 or 62
         self.Origin = UDim2.fromOffset(left, top)
         content.Position = self.Origin
-        content.Size = UDim2.new(1, -left - 18, 1, -top - 51)
-        baseline.Position = UDim2.new(0, sidebar and 190 or 0, 1, -48)
+        content.Size = UDim2.new(1, -left - 18, 1, -top - (sidebar and 51 or 100))
+        baseline.Position = UDim2.new(0, sidebar and 190 or 0, 1, sidebar and -48 or -96)
         baseline.Size = UDim2.new(1, sidebar and -190 or 0, 0, 1)
-        footer.Position = UDim2.new(0, left, 1, -45)
+        footer.Position = UDim2.new(0, left, 1, sidebar and -45 or -94)
         footer.Size = UDim2.new(1, -left - 18, 0, 42)
-        divider.Position = UDim2.fromOffset(sidebar and 190 or 0, sidebar and 60 or 106)
+        divider.Position = UDim2.fromOffset(sidebar and 190 or 0, sidebar and 60 or 58)
         divider.Size = UDim2.new(1, sidebar and -190 or 0, 0, 1)
         self:Arrange()
         if self.Selected and (widthChanged or (changed and self.Selected == "Items")) then
@@ -540,11 +561,11 @@ function Window:SelectTab(name)
     self.OnHopStopped, self.ScanLabel = nil, nil
     self.Selected = name
     self.PageName.Text = name
-    self.Save.Visible = name ~= "Presets" and not (name == "Items" and self.Services.ItemDraft)
-    self.Profile.Size = UDim2.new(1, self.Save.Visible and -386 or -278, 1, 0)
+    self.Save.Visible = name ~= "Presets" and not (name == "Items" and (self.Services.ItemDraft or self.Services.TierDraft))
+    self.Profile.Size = UDim2.new(1, -428, 1, 0)
     self.Profile.Position = UDim2.fromOffset(204, 0)
     if self.Wide then
-        self.Profile.Position = UDim2.new(1, -323, 0, 0)
+        self.Profile.Position = UDim2.new(1, -364, 0, 0)
         self.Profile.Size = UDim2.fromOffset(140, 58)
     end
     for tabName, item in pairs(self.Tabs) do

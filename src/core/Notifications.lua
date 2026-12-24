@@ -3,6 +3,7 @@ local GuiService = game:GetService("GuiService")
 local Runtime = _G.IceylandsLoader
 local Theme = Runtime.LoadModule("src/shared/Theme.lua")
 local Prices = Runtime.LoadModule("src/shared/Prices.lua")
+local Badges = Runtime.LoadModule("src/ui/Badges.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local Presets = Runtime.LoadModule("src/core/Presets.lua")
 local colors = Theme.Colors
@@ -19,7 +20,7 @@ function Notifications.new(root)
     holder.Position = UDim2.new(1, -18, 1, -18)
     holder.Size = UDim2.new(1, -36, 1, -36)
     local bounds = Instance.new("UISizeConstraint", holder)
-    bounds.MaxSize = Vector2.new(332, 240)
+    bounds.MaxSize = Vector2.new(360, 268)
     holder.BackgroundTransparency = 1
     holder.Parent = root
 
@@ -33,6 +34,7 @@ function Notifications.new(root)
 
     self.Holder = holder
     self.Visible = {}
+    self.History = {}
     holder.Destroying:Once(function()
         table.clear(self.Visible)
     end)
@@ -112,23 +114,62 @@ function Notifications:_show(toast, duration, key)
     return dismiss
 end
 
-function Notifications:Push(message, tone)
+function Notifications:_record(title, message)
+    local newest = self.History[1]
+    if newest and newest.title == title and newest.message == message and title ~= "Purchases" then return end
+    local window = self.Services and self.Services.Window
+    if window and window.AlertDot then window.AlertDot.Visible = true end
+    table.insert(self.History, 1, { title = title, message = message })
+    if #self.History > 40 then table.remove(self.History) end
+end
+
+local function thumbnail(app, parent, offer)
+    local catalog = app and app.Catalog
+    local entry = catalog and catalog.entry and offer.id and catalog.entry(offer.id, offer.className)
+    local url = entry and entry.icon
+    local badge = Layout.Text(parent, ((offer.name or offer.id or "?"):match(utf8.charpattern) or "?"):upper(),
+        14, colors.AccentSoft, true)
+    badge.Name = "ListingIcon"
+    badge.Size, badge.Position = UDim2.fromOffset(36, 36), UDim2.new(0, 0, 0.5, -18)
+    badge.TextXAlignment = Enum.TextXAlignment.Center
+    badge.BackgroundTransparency, badge.BackgroundColor3 = 0.3, colors.PanelLight
+    Layout.Round(badge, 8)
+    if type(url) == "string" and url ~= "" then
+        Badges.catalog(badge, url)
+    end
+    return badge
+end
+
+function Notifications:Push(message, tone, event, offer)
+    local app = self.Services
+    self:_record(event or "Iceylands", message)
+    if app and app.Webhooks and event then
+        if event == "Purchases" then
+            app.Webhooks:Emit("Purchases", message)
+        else
+            -- Only send known warning types. Internal error strings can contain private details.
+            local public = event == "Hop pending" or event == "Over budget"
+            app.Webhooks:Emit("Warnings", public and message or event .. ". Check Iceylands for details.")
+        end
+    end
     local toast = Instance.new("Frame")
     toast.BackgroundColor3 = colors.Panel
     toast.BackgroundTransparency = 0.12
-    toast.Size = UDim2.new(1, 0, 0, 52)
+    toast.Size = UDim2.new(1, 0, 0, offer and 68 or 56)
 
     Instance.new("UICorner", toast).CornerRadius = Theme.Corner
 
     local stroke = Instance.new("UIStroke")
-    stroke.Color = tone == "success" and colors.Success or colors.Stroke
+    stroke.Color = tone == "success" and colors.Success or event and colors.Warning or colors.Stroke
     stroke.Transparency = 0.45
     stroke.Parent = toast
 
     local label = Instance.new("TextLabel")
     label.BackgroundTransparency = 1
-    label.Position = UDim2.fromOffset(14, 0)
-    label.Size = UDim2.new(1, -50, 1, 0)
+    if offer then thumbnail(app, toast, offer).Position = UDim2.new(0, 12, 0.5, -18) end
+    local inset = offer and 58 or 14
+    label.Position = UDim2.fromOffset(inset, 0)
+    label.Size = UDim2.new(1, -inset - 38, 1, 0)
     label.Font = Theme.Font
     label.TextSize = 14
     label.TextColor3 = colors.Text
@@ -140,7 +181,7 @@ function Notifications:Push(message, tone)
     toast.BackgroundTransparency = 1
     self:_animate(toast, TweenInfo.new(0.18), { BackgroundTransparency = 0.12 })
 
-    self:_present(toast)
+    self:_present(toast, event == "Hop pending" and "HopWarning" or nil)
 end
 
 function Notifications:_present(toast, key, header)
@@ -158,18 +199,26 @@ function Notifications:_present(toast, key, header)
     close.TextSize = 21
 end
 
-function Notifications:ClearFinds()
+local function clear(self, key)
     for i, toast in ipairs(self.Visible) do
-        if toast.Name == "FoundOffers" then
+        if toast.Name == key then
             table.remove(self.Visible, i):Destroy()
             return
         end
     end
 end
 
+function Notifications:ClearHop()
+    clear(self, "HopWarning")
+end
+
+function Notifications:ClearFinds()
+    clear(self, "FoundOffers")
+end
+
 -- Three visible rows plus one partially scrolled row, even on a busy server.
 local ROW_HEIGHT = 47
-local function offerList(toast, matches)
+local function offerList(toast, matches, app)
     local list = Instance.new("ScrollingFrame")
     list.Position = UDim2.fromOffset(14, 34)
     list.Size = UDim2.new(1, -21, 1, -42)
@@ -184,10 +233,13 @@ local function offerList(toast, matches)
     for i = 1, math.min(4, #matches) do
         local row = Layout.Row(list, ROW_HEIGHT)
         local item = Layout.Text(row, "", 13, colors.Text, true)
-        item.Size = UDim2.new(1, -10, 0, 20)
+        item.Position = UDim2.fromOffset(44, 0)
+        item.Size = UDim2.new(1, -50, 0, 20)
         local detail = Layout.Text(row, "", 12, colors.AccentSoft)
-        detail.Position = UDim2.fromOffset(0, 20)
-        detail.Size = UDim2.new(1, -10, 0, 19)
+        detail.Position = UDim2.fromOffset(44, 20)
+        detail.Size = UDim2.new(1, -50, 0, 24)
+        detail.TextSize = 11
+        detail.TextWrapped = true
         rows[i] = { frame = row, item = item, detail = detail }
     end
     local previous
@@ -198,6 +250,8 @@ local function offerList(toast, matches)
         for i, row in ipairs(rows) do
             local match = matches[offset + i]
             local offer = match.offer
+            if row.icon then row.icon:Destroy() end
+            row.icon = thumbnail(app, row.frame, offer)
             local category = offer.className or ""
             if category == "Pet" and offer.finish then category = offer.finish .. " Pet" end
             row.frame.Position = UDim2.fromOffset(0, (offset + i - 1) * ROW_HEIGHT)
@@ -209,8 +263,23 @@ local function offerList(toast, matches)
     if #matches > #rows then list:GetPropertyChangedSignal("CanvasPosition"):Connect(render) end
 end
 
-function Notifications:Found(matches)
+function Notifications:Found(matches, fresh)
     local count = #matches
+    if count == 0 then return end
+    if fresh then
+        local lines = {}
+        for i = 1, math.min(40, #fresh) do
+            local match = fresh[i]
+            local offer = match.offer
+            local text = ("%s x%d  /  %s"):format(offer.name or offer.id, offer.amount,
+                Prices.describe(offer.diamondCost, offer.amount, match.cost))
+            self:_record("Item found", text)
+            if i <= 5 then table.insert(lines, text) end
+        end
+        if #fresh > 5 then table.insert(lines, ("+%d more listings"):format(#fresh - 5)) end
+        local hooks = self.Services and self.Services.Webhooks
+        if hooks then hooks:Emit("Item found", table.concat(lines, "\n")) end
+    end
     local toast = Layout.Round(Layout.Row(nil, 42 + ROW_HEIGHT * math.min(count, 3)), 12)
     toast.BackgroundColor3 = colors.Background
     toast.BorderSizePixel = 0
@@ -222,7 +291,7 @@ function Notifications:Found(matches)
         14, colors.Accent, true)
     title.Position = UDim2.fromOffset(14, 0)
     title.Size = UDim2.new(1, -56, 1, 0)
-    offerList(toast, matches)
+    offerList(toast, matches, self.Services)
     self:_animate(toast, TweenInfo.new(0.18), { BackgroundTransparency = 0.08 })
     self:_present(toast, "FoundOffers", header)
 end

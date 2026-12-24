@@ -2,6 +2,14 @@ local Runtime = _G.IceylandsLoader
 local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 
 local files = {
+    Gem = "gem-v1.png",
+    ["Huge"] = "Huge-v1.png",
+    ["Titanic"] = "Titanic-v1.png",
+    ["Gargantuan"] = "Gargantuan-v1.png",
+    ["Exclusive 85"] = "Exclusive85-v1.png",
+    ["Exclusive 90"] = "Exclusive90-v1.png",
+    ["Exclusive 95"] = "Exclusive95-v1.png",
+
     SnowflakeCircleLarge = "snowflake_circle_large.png",
     SnowflakeCircleSmall = "snowflake_circle_small.png",
     MinimizedIcon = "minimized_icon.png",

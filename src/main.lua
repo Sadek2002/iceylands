@@ -14,6 +14,7 @@ local TravelState = Runtime.LoadModule("src/core/TravelState.lua")
 local Workspace = Runtime.LoadModule("src/ui/Workspace.lua")
 local Sniping = Runtime.LoadModule("src/tabs/Sniping.lua")
 
+local Webhooks = Runtime.LoadModule("src/core/Webhooks.lua")
 local Main = {}
 
 local function getParent()
@@ -189,8 +190,10 @@ function Main.Start()
         Wallet = Runtime.LoadModule("src/core/Wallet.lua"),
         SnipingTab = Sniping.Mount,
         Toasts = toasts,
+        Webhooks = Webhooks.new(player.UserId),
         State = config:Load(config.Active),
     }
+    root.Destroying:Once(function() services.Webhooks:Stop() end)
     toasts:Configure(services)
 
     services.Catalog.start()

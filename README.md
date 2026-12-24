@@ -61,6 +61,18 @@ are per frame. They do not measure total CPU utilization or power consumption.
 
 ## Items
 
+The watchlist has shortcut cards for Huges, Titanics and Gargantuans. Switch to
+**Exclusives** for the 85%, 90% and 95% groups. Each card uses its own 48-frame
+sprite sheet where local images are supported. Individual items use catalog
+thumbnails. The symbol remains visible if tier artwork cannot load.
+
+Choose **One price** for all six finishes or **Per variant** to give each
+finish a different maximum. A disabled price stays saved. Clear its field to
+remove it. The tier switch pauses the group and restores only the finishes
+that were on. Each separately priced finish counts toward the 100-rule limit.
+Named items keep their own rules. Overlapping legacy rules must be resolved
+in the list before editing their group.
+
 - Use **+ Add item** to search the catalog by display name or ID. Pick a result
   to fill in its class and identity. In Studio, enter the name and class manually.
 - Choose **All Huges**, **All Titanics** or **All Gargantuan** for an entire
@@ -243,15 +255,39 @@ Check your balance and transaction history first. To start over, switch to
 spending file requires the same confirmation because it has no account ID.
 If another window changed the file, reload before continuing.
 
+## Notifications and Discord webhooks
+
+Bottom-right notifications stay visible when the window is minimized. Tap the bell or open
+**Settings → View alerts** for up to 40 recent updates in this plaza.
+
+**Settings → Discord webhooks → Configure** offers three independent routes.
+All start off. Paste a Discord webhook URL for each route you enable, then
+select **Save webhooks**. Item found sends up to five new listings per batch
+with prices. Purchases sends confirmed purchases. Warnings sends hop notices,
+budget issues and failures. Reopening Configure shows the last delivery result.
+No player, server or account identifiers are included. Delivery requires a
+client with an HTTP request function. Studio keeps network delivery disabled.
+
+URLs are secrets. By default they last only until leaving the server. With
+file support, **Remember on device** stores URLs in plaintext in an account-specific
+file under `Iceylands/`. Turn it off and save to clear that file's contents.
+URLs are excluded from presets, JSON exports and travel state.
+
 ## Presets
 
-Enter a name to save a separate preset. Saving an existing name
-replaces that preset. **Load** restores a snapshot. **Export preset** produces
-one JSON object with `Name`, `Items` and `Settings`. Use **Copy JSON** if clipboard
-access is available. To import, paste the JSON, select **Preview** and check
-the name, item count and session limit before confirming. Import saves a new
-preset and pauses automatic actions. Duplicate names get a suffix such as
-`(2)`. Save any unsaved changes before importing.
+**New preset** defaults to **Empty**. Choose **Settings** to retain preferences
+and spending limits without the watchlist or target. **Save as** starts with
+**Full setup**, including your current edits. **Duplicate** copies the last
+saved version and leaves the active preset open. To replace another preset,
+use **Overwrite with current setup** on its row and confirm.
+
+The active card indicates unsaved changes. Load or reload a saved preset to
+switch setups with automation paused. Session spending carries over.
+**Export preset** produces JSON with `Name`, `Items` and `Settings`.
+Use **Copy JSON** when clipboard access is available. To import, paste JSON,
+select **Review** and check the name, item count and session limit before
+confirming. Import adds a saved copy without switching. Duplicate names get
+a suffix such as `(2)`.
 
 Studio uses session storage. Export JSON to keep settings across sessions.
 With local file support, the last saved preset loads from
@@ -285,6 +321,8 @@ same selection as `"variants": ["Golden"]`. Omit both fields for any finish.
 A UID is unique across rows regardless of finish.
 
 ## Tests
+
+Run `lune run tests/webhooks.luau` for isolated webhook and storage tests.
 
 Run `lune run tests/lowdetail.luau` for restoration, failure handling and camera swaps.
 Run `lune run tests/performance.luau` to check the sampler with synthetic frame data.

@@ -2,6 +2,7 @@ local Runtime = _G.IceylandsLoader
 local Components = Runtime.LoadModule("src/ui/Components.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local colors = Runtime.LoadModule("src/shared/Theme.lua").Colors
+local Badges = Runtime.LoadModule("src/ui/Badges.lua")
 local Picker = {}
 local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 local tiers, tierOrder = Constants.TierLabels, Constants.TierOrder
@@ -20,24 +21,21 @@ function Picker.finishLabel(item)
 end
 
 function Picker.tile(row, title, icon, tier, size)
-    local tile
-    if type(icon) == "string" and icon ~= "" then
-        tile = Instance.new("ImageLabel")
-        tile.Image = icon
-        tile.Parent = row
-    else
-        local symbol = tier and utf8.char(0x2655) or (title:match(utf8.charpattern) or "?"):upper()
-        local stars = Constants.ExclusiveLevels[tier]
-        if stars then symbol = string.rep(utf8.char(0x2605), stars) end
-        local fontSize = stars and math.min(16, math.floor(size / stars)) or (tier and 19 or 14)
-        tile = Layout.Text(row, symbol, fontSize, tier and colors.Warning or colors.AccentSoft, true)
-        tile.TextXAlignment = Enum.TextXAlignment.Center
+    local symbol = tier and utf8.char(0x2655) or (title:match(utf8.charpattern) or "?"):upper()
+    local stars = Constants.ExclusiveLevels[tier]
+    if stars then symbol = string.rep(utf8.char(0x2605), stars) end
+    local fontSize = stars and math.min(16, math.floor(size / stars)) or (tier and 19 or 14)
+    local tile = Layout.Text(row, symbol, fontSize, tier and colors.Warning or colors.AccentSoft, true)
+    tile.TextXAlignment = Enum.TextXAlignment.Center
+    if not tier and type(icon) == "string" and icon ~= "" then
+        Badges.catalog(tile, icon)
     end
     tile.BackgroundColor3 = colors.PanelLight
     tile.BackgroundTransparency = 0.3
     tile.Size = UDim2.fromOffset(size, size)
     tile.Position = UDim2.new(0, 8, 0.5, -size / 2)
     Layout.Round(tile, 7)
+    if tier then Badges.mount(tile, tier) end
     return tile
 end
 
