@@ -204,6 +204,9 @@ local notifications = loadModule("src/core/Notifications.lua").new(gui)
 local app = {
     Config = config, State = config:Load("Default"),
     Toasts = notifications,
+    Catalog = loadModule("src/core/LiveCatalog.lua"),
+    Wallet = { read = function() return 200e6 end },
+    SnipingTab = loadModule("src/tabs/Sniping.lua").Mount,
     Destroy = function() end,
 }
 assert(not app.State.AutoBuy and not app.State.HopEnabled and #app.State.Items == 0)
@@ -211,10 +214,7 @@ app.State.Items = { { name = "Exclusive Egg 75", class = "Egg", maxGems = 160000
 local window = loadModule("src/ui/Window.lua").new(gui, app)
 app.Window = window
 notifications:Configure(app)
-window:AddTab("Items", 76, loadModule("src/tabs/Items.lua").Mount)
-window:AddTab("Sniping settings", 154, loadModule("src/tabs/Sniping.lua").Mount)
-window:AddTab("Presets", 90, loadModule("src/tabs/Presets.lua").Mount)
-window:SelectTab("Items")
+loadModule("src/ui/Workspace.lua").mount(app)
 
 local function find(class, text, root)
     for _, object in ipairs((root or gui):GetDescendants()) do
@@ -236,49 +236,54 @@ local function typeText(box, text)
     if changed.fire then changed.fire() end
 end
 local function fill(title, value)
-    typeText(find("TextBox", nil, label(title).Parent), value)
+    local inspector = gui:FindFirstChild("Inspector", true)
+    typeText(find("TextBox", nil, find("TextLabel", title, inspector).Parent), value)
 end
 
--- Live rows no longer compare against sample prices; the RAP column shows a
--- placeholder until the game pushes RAP_Update2 values.
+local function pick(query, title)
+    click("+ Add item")
+    typeText(assert(gui:FindFirstChild("CatalogSearch", true)), query)
+    find("TextLabel", title, gui:FindFirstChild("Inspector", true)).Parent.Activated.fire()
+end
+local function edit(title)
+    label(title).Parent:FindFirstChild("EditItem").Activated.fire()
+end
+
 label("RAP")
-assert(find("TextLabel", "—"))
-click("Catalog")
-local search = find("TextBox")
-typeText(search, "robot")
-label("1 of 12 items")
-assert(not label("Huge Jester Lion").Parent.Visible)
-click("Add", label("Huge Robot").Parent)
-fill("Max gems", "21M")
-click("Sniping settings")
+label("No RAP")
+assert(window.Limit.Text == "None")
+pick("robot", "Robot")
+fill("Max price", "21M")
+click("Sniping")
 click("Items")
 assert(not window.Save.Visible)
 find("TextBox", "21M")
 click("Add item")
--- Saving closes the editor directly; the list shows the cap and a RAP placeholder.
+assert(#app.State.Items == 1)
+click("Save anyway")
 assert(#app.State.Items == 2 and app.State.Items[2].maxGems == 21000000)
 assert(window.Save.Visible)
-local robotRow = label("Huge Robot").Parent
+local robotRow = label("Robot").Parent
 assert(find("TextLabel", "21M", robotRow))
-assert(find("TextLabel", "—", robotRow))
+assert(find("TextLabel", "No RAP", robotRow))
 assert(#notifications.Visible == 0)
 assert(notifications.Holder.AnchorPoint == roblox.Vector2.new(1, 1))
 
 do
     local item = app.State.Items[2]
-    item.variants = { "Golden" }
+    item.finish, item.variants = nil, { "Golden" }
     window:SetDirty(false)
-    click("Edit", label("Huge Robot").Parent)
+    edit("Robot")
     click("Rainbow")
     click("Golden")
     assert(table.concat(app.ItemDraft.variants) == "Rainbow")
-    click("Cancel")
+    click("Close")
     assert(table.concat(item.variants) == "Golden" and not window.Dirty)
 
-    click("Edit", label("Huge Robot").Parent)
+    edit("Robot")
     gui.AbsoluteSize = roblox.Vector2.new(390, 844)
     gui:GetPropertyChangedSignal("AbsoluteSize").fire()
-    assert(window.Width == 560)
+    assert(window.Compact and window.Width <= 390)
     local available = window.Width - 36 - 9
     for _, name in ipairs(loadModule("src/core/Presets.lua").Finishes) do
         local chip = find("TextButton", name)
@@ -289,7 +294,7 @@ do
     end
     click("Shiny Rainbow")
     assert(#app.ItemDraft.variants == 2)
-    click("Cancel")
+    click("Close")
     gui.AbsoluteSize = roblox.Vector2.new(1280, 720)
     gui:GetPropertyChangedSignal("AbsoluteSize").fire()
 
@@ -297,9 +302,10 @@ do
     local original = assert(config.Export(app.State))
     app.State = assert(config.Import(original, app.State))
     window:SelectTab("Items")
-    click("Edit", label("Huge Robot").Parent)
-    fill("Max gems", "25M")
-    click("Apply changes")
+    edit("Robot")
+    fill("Max price", "25M")
+    click("Save changes")
+    click("Save anyway")
     local saved = assert(config.Import(assert(config.Export(app.State)), app.State)).Items[2]
     assert(saved.maxGems == 25e6 and saved.rap == 17000 and saved.partial and saved.finish == "Golden")
     assert(saved.class == item.class and saved.name == item.name and saved.enabled == item.enabled)
@@ -307,37 +313,25 @@ do
     window:SelectTab("Items")
 end
 print("Cancel isolation, price-only edits and narrow finish controls passed")
-click("Edit", label("Huge Robot").Parent)
-fill("Max gems", "0")
-click("Apply changes")
-label("Enter a positive whole gem amount, like 20.3M.")
+edit("Robot")
+fill("Max price", "0")
+click("Save changes")
 assert(app.State.Items[2].maxGems == 21000000)
--- Toasts follow the Alert duration preference, defaulting to 6 seconds.
 assert(delayed[#delayed].seconds == 6)
-click("×", notifications.Visible[1])
-assert(#notifications.Visible == 0)
 delayed[#delayed].run()
-click("Cancel")
-click("Edit", label("Exclusive Egg 75").Parent)
-fill("Max gems", "175M")
-click("Apply changes")
-assert(app.State.Items[1].maxGems == 175000000)
--- The editor picks items only from the catalog search: type a term, click the
--- result, and its id/class become the fixed identity.
-click("+ New item")
-typeText(find("TextBox", nil, label("Catalog search").Parent), "gourd")
-label("Gourd Piggy").Parent.Activated.fire()
-fill("Max gems", "1.5K")
+click("Close")
+pick("gourd", "Gourd Piggy")
+fill("Max price", "10k")
+fill("RAP", "15k")
 click("Add item")
-assert(app.State.Items[3].maxGems == 1500 and app.State.Items[3].name == "Gourd Piggy")
-click("Edit", label("Gourd Piggy").Parent)
-click("Remove item")
+edit("Gourd Piggy")
+click("Remove")
 assert(#app.State.Items == 3)
-click("Confirm removal")
+click("Remove item")
 assert(#app.State.Items == 2)
 typeText(find("TextBox"), "missing")
-assert(label("No items match your filters.").Parent.Visible)
-click("Sniping settings")
+assert(label("No matching items.").Parent.Visible)
+click("Sniping")
 -- The harness has no Scanner, so both buttons report it via a toast.
 assert(#notifications.Visible == 0)
 click("Scan now")
@@ -354,7 +348,9 @@ assert(#notifications.Visible == 0)
 click("Scan now")
 click("×", notifications.Visible[1])
 assert(#notifications.Visible == 0)
-click("", label("Alert sound").Parent)
+click("Settings")
+click("", label("Alert sounds").Parent)
+click("Sniping")
 assert(app.State.ToastSounds)
 app.State.ToastDuration = 12
 click("Scan now")
@@ -389,92 +385,87 @@ assert(not app.State.HopEnabled and not label("Idle time (s)").Parent.Parent.Vis
 window.Save.Activated.fire()
 assert(config.Profiles.Default.AutoBuy and not config.Profiles.Default.HopEnabled)
 click("Items")
-click("Edit", label("Exclusive Egg 75").Parent)
-click("", label("Enabled").Parent)
-click("Apply changes")
+local egg = label("Exclusive Egg 75").Parent
+local function switch(row)
+    for _, button in ipairs(row:GetChildren()) do
+        if button:IsA("TextButton") and button.Name ~= "EditItem" then
+            button.Activated.fire()
+            return
+        end
+    end
+    error("Missing switch")
+end
+switch(egg)
 assert(app.State.Items[1].enabled == false)
-find("TextLabel", "Egg  •  Paused")
 typeText(find("TextBox"), "egg")
-label("1 of 2 items")
 click("Disabled")
-label("1 of 2 items")
+assert(egg.Visible)
 click("Enabled")
-label("0 of 2 items")
-assert(label("No items match your filters.").Parent.Visible)
+assert(not egg.Visible and label("No matching items.").Parent.Visible)
 click("Disabled")
-click("Price")
-label("1 of 2 items")
+click("Max price")
+assert(egg.LayoutOrder == 2)
 click("All")
 typeText(find("TextBox"), "")
-label("2 items")
-click("Name")
-click("Edit", label("Exclusive Egg 75").Parent)
-click("", label("Enabled").Parent)
-click("Apply changes")
+click("Item")
+assert(egg.LayoutOrder == 1)
+switch(egg)
 assert(app.State.Items[1].enabled)
 click("Presets")
-label("Window controls")
 app.Scanner = loadModule("src/core/Scanner.lua").new()
 app.Scanner:setState(app.State)
 config.Profiles.Default.Reserve = 100000000
 click("Load")
 assert(app.Scanner.state == app.State and not app.State.AutoBuy and app.State.Reserve == 100000000)
-fill("JSON", [[{"Items":[],"AutoBuy":true,"HopEnabled":true,"Reserve":50000000}]])
+click("Import preset")
+fill("JSON", [[{"Name":"Default","Items":[],"Settings":{"AutoBuy":true,"HopEnabled":true,"Reserve":50000000}}]])
+click("Preview")
+label("Default (2)  /  0 items  /  Session limit: None")
+assert(config.Active == "Default")
 click("Import")
+assert(config.Active == "Default (2)" and config.Profiles.Default.Reserve == 100000000)
 assert(app.Scanner.state == app.State and not app.State.AutoBuy and not app.State.HopEnabled)
 assert(app.Scanner.state.Reserve == 50000000)
-click("Sniping settings")
+click("Export preset")
+local exported = find("TextBox").Text
+local preview = assert(config:PreviewPreset(exported, app.State))
+assert(preview.name == "Default (2) (2)" and preview.state.Reserve == 50e6)
+click("Cancel")
+click("Budget")
 click("New session")
 click("Confirm reset")
 assert(app.Scanner.sessionSpend == 0)
+click("Sniping")
 click("", label("Auto hop").Parent)
 assert(app.State.HopEnabled)
 for _, timer in ipairs(delayed) do timer.run() end
-assert(#notifications.Visible == 0)
-app.State.Items = {}
+
 click("Items")
-assert(label("Add your first item or browse the catalog.").Parent.Visible)
-click("+ New item")
--- The search is the only picker: type a term, click the result row.
-typeText(find("TextBox", nil, label("Catalog search").Parent), "robot")
-label("Robot").Parent.Activated.fire()
-fill("Max gems", "20M")
+local generation = app.Scanner.generation
+pick("titan", "All Titanics")
+fill("Max price", "5M")
 click("Add item")
-assert(#notifications.Visible == 0)
-assert(app.State.Items[1].name == "Robot" and app.State.Items[1].class == "Pet")
-click("Edit", label("Robot").Parent)
-fill("Max gems", "20.3M")
-click("Apply changes")
--- No toast on save; the row shows the cap and the RAP placeholder.
-local robotRow = label("Robot").Parent
-find("TextLabel", "20.3M", robotRow)
-assert(find("TextLabel", "—", robotRow))
-assert(#notifications.Visible == 0)
--- A tier rule needs no search pick: the tier alone is a valid identity.
-click("+ New item")
-click("Titanic")
-fill("Max gems", "5M")
+click("Save anyway")
+assert(app.Scanner.generation > generation)
+assert(app.State.Items[1].tier == "Titanic" and app.State.Items[1].name == nil)
+edit("All Titanics")
+click("Add another finish")
+assert(not app.ItemIndex and app.ItemDraft.finish == "Golden" and not app.ItemDraft.maxGems)
+click("Normal")
+label("This item and finish are already listed.")
+click("Gold")
+click("", label("Shiny").Parent)
+fill("Max price", "20M")
+fill("RAP", "30M")
 click("Add item")
-assert(app.State.Items[2].tier == "Titanic" and app.State.Items[2].name == nil)
-assert(label("All Titanic Pets"))
--- The editor's catalog picker searches the game's live directories.
-click("+ New item")
-assert(label("Search above and click a result to pick an item."))
-local liveSearch = find("TextBox", nil, label("Catalog search").Parent)
-typeText(liveSearch, "gourd")
-label("Gourd Piggy")
-typeText(liveSearch, "test")
-local hitRow = label("Luminous Test Egg  •  Test Egg Alpha").Parent
-hitRow.Activated.fire()
--- Selecting adopts the directory id and class; identity is read-only.
-assert(label("Luminous Test Egg"))
-assert(label("id Test Egg Alpha  •  Egg"))
-fill("Max gems", "160M")
+assert(app.State.Items[2].finish == "Shiny Golden" and app.State.Items[1].finish == "Normal")
+pick("test", "Luminous Test Egg")
+assert(app.ItemDraft.name == "Test Egg Alpha" and app.ItemDraft.class == "Egg" and not app.ItemDraft.finish)
+fill("Max price", "160M")
 click("Add item")
+click("Save anyway")
 local alphaRow = label("Luminous Test Egg").Parent
 find("TextLabel", "160M", alphaRow)
-assert(label("Egg", alphaRow))
--- The row's icon comes from the directory entry.
 assert(find("ImageLabel", nil, alphaRow))
 assert(#notifications.Visible == 0)
 window:Toggle()
@@ -631,8 +622,8 @@ click("Save changes")
 assert(studio.State.Items[1].rap == 105e6 and studio.State.Items[1].finish == "Shiny Golden")
 click("Budget")
 click("Set limit")
-fill("Session limit", "500M")
-fill("Stop at", "100M")
+typeText(find("TextBox", "", studio.Window.Content), "500M")
+editField("Stop at", "100M")
 click("Apply")
 assert(studio.State.SessionCap == 500e6 and studio.State.Reserve == 100e6)
 click("Save preset")

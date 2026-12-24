@@ -11,9 +11,8 @@ local Window = Runtime.LoadModule("src/ui/Window.lua")
 local Notifications = Runtime.LoadModule("src/core/Notifications.lua")
 local Scanner = Runtime.LoadModule("src/core/Scanner.lua")
 local TravelState = Runtime.LoadModule("src/core/TravelState.lua")
-local Items = Runtime.LoadModule("src/tabs/Items.lua")
+local Workspace = Runtime.LoadModule("src/ui/Workspace.lua")
 local Sniping = Runtime.LoadModule("src/tabs/Sniping.lua")
-local PresetTab = Runtime.LoadModule("src/tabs/Presets.lua")
 
 local Main = {}
 
@@ -173,12 +172,15 @@ function Main.Start()
 
     local services = {
         Config = config,
+        Catalog = Runtime.LoadModule("src/core/LiveCatalog.lua"),
+        Wallet = Runtime.LoadModule("src/core/Wallet.lua"),
+        SnipingTab = Sniping.Mount,
         Toasts = toasts,
         State = config:Load(config.Active),
     }
     toasts:Configure(services)
 
-    task.defer(Runtime.LoadModule("src/core/LiveCatalog.lua").names)
+    task.defer(services.Catalog.names)
     local scanner = Scanner.new(toasts)
     services.Scanner = scanner
     local dirty, resumeWarning = TravelState.restore(services)
@@ -199,10 +201,7 @@ function Main.Start()
     end
     services.Destroy = destroy
 
-    app:AddTab("Items", 76, Items.Mount)
-    app:AddTab("Sniping settings", 154, Sniping.Mount)
-    app:AddTab("Presets", 90, PresetTab.Mount)
-    app:SelectTab("Items")
+    Workspace.mount(services)
     LoadingScreen.play(root, config.Active, #services.State.Items)
     if not root.Parent then return end
     app:SetHotkey(services.State.ToggleKey)

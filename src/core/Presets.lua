@@ -31,6 +31,7 @@ function Presets.Defaults()
         MaxTriesPerListing = 6,
         ToastDuration = 6,
         ToastSounds = false,
+        LowDetail = false,
         Mode = "List",
         AutoBuy = false,
         Reserve = 0,
@@ -55,10 +56,10 @@ function Presets.Name(value)
     return clean(value, NAME_BYTES)
 end
 
-function Presets.CopyName(base, profiles)
+local function availableName(base, profiles, importing)
     local count = 1
     while true do
-        local suffix = count == 1 and " copy" or " copy " .. count
+        local suffix = importing and (" (%d)"):format(count + 1) or count == 1 and " copy" or " copy " .. count
         local room = NAME_BYTES - #suffix
         local prefix = base
         if #base > room then
@@ -68,6 +69,14 @@ function Presets.CopyName(base, profiles)
         if not profiles[name] then return name end
         count += 1
     end
+end
+
+function Presets.CopyName(base, profiles)
+    return availableName(base, profiles, false)
+end
+
+function Presets.ImportName(base, profiles)
+    return profiles[base] and availableName(base, profiles, true) or base
 end
 
 function Presets.PlaceId(value)
@@ -196,6 +205,10 @@ local function itemKey(uid, tier, class, name, partial, finish, variants)
         tier or "", tier and "pet" or (class or ""):lower(), (name or ""):lower(),
         partial and "partial" or "exact", finish or table.concat(variants or {}, ","),
     }, "\0")
+end
+
+function Presets.RuleKey(row)
+    return itemKey(row.uid, row.tier, row.class, row.name, row.partial, row.finish, row.variants)
 end
 
 function Presets.Items(rows)

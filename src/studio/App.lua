@@ -4,9 +4,7 @@ local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 local Notifications = Runtime.LoadModule("src/core/Notifications.lua")
 local Window = Runtime.LoadModule("src/ui/Window.lua")
 local Loading = Runtime.LoadModule("src/ui/LoadingScreen.lua")
-local PresetTab = Runtime.LoadModule("src/tabs/Presets.lua")
-local Watchlist = Runtime.LoadModule("src/studio/Watchlist.lua")
-local Preferences = Runtime.LoadModule("src/studio/Preferences.lua")
+local Workspace = Runtime.LoadModule("src/ui/Workspace.lua")
 local App = {}
 
 function App.Mount(root)
@@ -16,8 +14,6 @@ function App.Mount(root)
         Config = config,
         State = state,
         Toasts = Notifications.new(root),
-        SettingsTab = true,
-        LowDetail = false,
     }
     app.Toasts:Configure(app)
     local window = Window.new(root, app)
@@ -27,11 +23,7 @@ function App.Mount(root)
         root:Destroy()
     end
     root.Destroying:Once(function() window:Destroy() end)
-    window:AddTab("Items", nil, Watchlist.Mount)
-    window:AddTab("Budget", nil, Preferences.Budget)
-    window:AddTab("Presets", nil, PresetTab.Mount)
-    window:AddTab("Settings", nil, Preferences.Settings)
-    window:SelectTab("Items")
+    Workspace.mount(app)
     window:SetHotkey(app.State.ToggleKey)
     return app
 end

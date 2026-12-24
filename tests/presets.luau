@@ -228,6 +228,32 @@ local made, name = session:Duplicate(unicode)
 assert(made and utf8.len(name) and name == unicode:sub(1, 24) .. " copy")
 print("Copy names respect the byte limit and UTF-8 boundaries")
 
+do
+    local config = Config.preview()
+    local profile = config:Load("Default")
+    profile.LowDetail, profile.Reserve, profile.SessionCap = true, 25000, 300000
+    profile.Single = { name = "Egg", maxGems = 3500 }
+    profile.Items = { { tier = "Huge", finish = "Shiny Golden", maxGems = 15000, enabled = false } }
+    assert(config:Save(unicode, profile))
+    local exported = assert(Config.ExportPreset(unicode, profile))
+    local named = serde.decode("json", exported)
+    assert(named.Name == unicode and not named.Settings.Items and #named.Items == 1)
+    local preview = assert(config:PreviewPreset(exported, profile))
+    assert(preview.name == unicode:sub(1, 28) .. " (2)" and utf8.len(preview.name))
+    assert(preview.state.LowDetail and preview.state.Single.name == "Egg")
+    assert(preview.state.Reserve == 25000 and preview.state.SessionCap == 300000)
+    assert(preview.state.Items[1].finish == "Shiny Golden" and not preview.state.Items[1].enabled)
+    assert(config.Active == unicode and not config.Profiles[preview.name])
+    assert(config:Save(preview.name, preview.state))
+    assert(config:PreviewPreset(exported, profile).name == unicode:sub(1, 28) .. " (3)")
+    assert(config:PreviewPreset([[{"Items":[]}]], profile))
+    assert(config:PreviewPreset("[]", profile))
+    assert(not config:PreviewPreset([[{"Name":"New","Settings":{"Items":[]},"Items":[]}]], profile))
+    assert(not config:PreviewPreset([[{"Name":"New","Settings":{"Reserve":-1},"Items":[]}]], profile))
+    assert(not config:PreviewPreset(string.rep("x", 65537), profile))
+    print("Named preset validation, preview isolation and collision handling passed")
+end
+
 local disk = {}
 local DiskConfig = loadModule("src/core/Config.lua", disk)
 local writer = DiskConfig.new()

@@ -2,465 +2,198 @@ local Runtime = _G.IceylandsLoader
 local Components = Runtime.LoadModule("src/ui/Components.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local Theme = Runtime.LoadModule("src/shared/Theme.lua")
-local Presets = Runtime.LoadModule("src/core/Presets.lua")
-local FinishPicker = Runtime.LoadModule("src/ui/FinishPicker.lua")
-local Catalog = Runtime.LoadModule("src/shared/Catalog.lua")
-local LiveCatalog = Runtime.LoadModule("src/core/LiveCatalog.lua")
+local Editor = Runtime.LoadModule("src/ui/ItemEditor.lua")
+local Picker = Runtime.LoadModule("src/ui/ItemPicker.lua")
+local TweenService = game:GetService("TweenService")
+local GuiService = game:GetService("GuiService")
 local colors = Theme.Colors
-local Items = {}
+local Watchlist = {}
 
--- Only abbreviate prices when the shortened amount is exact.
-local function gems(amount)
-    for _, unit in ipairs({ { 1e9, "B" }, { 1e6, "M" }, { 1e3, "K" } }) do
-        if amount >= unit[1] and amount % (unit[1] / 100) == 0 then
-            return tostring(amount / unit[1]) .. unit[2]
-        end
-    end
-    return string.format("%.0f", amount)
-end
-
-local function header(page, title)
-    local bar = Layout.Row(page, 38)
-    local label = Layout.Text(bar, title, 21, colors.Text, true)
-    label.Size = UDim2.new(1, -245, 1, 0)
-    return bar
-end
-
-local function editor(page, services)
-    local draft, index = services.ItemDraft, services.ItemIndex
-    local items = services.State.Items
-    local bar = header(page, index and "Edit item" or "New item")
-    local function close(changed)
-        services.ItemDraft, services.ItemIndex = nil, nil
-        if changed then
-            if services.Scanner then services.Scanner:setState(services.State) end
-            services.CatalogOpen = false
-            if not index then
-                services.ItemQuery = ""
-            end
-            services.Window:SetDirty(true)
-        end
-        services.Window:SelectTab("Items")
-    end
-
-    local list = Layout.List(page, 52)
-
-    -- The catalog search is the only way to pick an item: type a term, click a
-    -- result, and the id/class become the item's fixed identity (read-only).
-    local picker = Components.Card(list, 44)
-    local hint = Layout.Text(picker, "Catalog search", 13, colors.Text, true)
-    hint.Position = UDim2.fromOffset(14, 0)
-    hint.Size = UDim2.new(0, 110, 1, 0)
-    local liveSearch = Instance.new("TextBox")
-    liveSearch.BackgroundTransparency = 1
-    liveSearch.Position = UDim2.fromOffset(126, 0)
-    liveSearch.Size = UDim2.new(1, -140, 1, 0)
-    liveSearch.ClearTextOnFocus = false
-    liveSearch.Font = Theme.Font
-    liveSearch.TextSize = 13
-    liveSearch.TextColor3 = colors.Text
-    liveSearch.PlaceholderColor3 = colors.Muted
-    liveSearch.PlaceholderText = "Search items, e.g. egg or angel"
-    liveSearch.TextXAlignment = Enum.TextXAlignment.Left
-    liveSearch.Parent = picker
-
-    local results = Instance.new("ScrollingFrame")
-    results.BackgroundTransparency = 1
-    results.BorderSizePixel = 0
-    results.Size = UDim2.new(1, 0, 0, 0)
-    results.Visible = false
-    results.ScrollBarThickness = 4
-    results.ScrollBarImageColor3 = colors.Stroke
-    results.Parent = list
-    Instance.new("UIListLayout", results).Padding = UDim.new(0, 6)
-
-    -- Selected item: image plus read-only id/class lines. Identity can only
-    -- change by picking another search result.
-    local selectedRow = Layout.Row(list, 64)
-    local preview = Instance.new("ImageLabel")
-    preview.Size = UDim2.fromOffset(48, 48)
-    preview.Position = UDim2.fromOffset(8, 8)
-    preview.BackgroundColor3 = colors.PanelLight
-    preview.BackgroundTransparency = 0
-    preview.Visible = false
-    preview.Parent = selectedRow
-    Layout.Round(preview, 8)
-    local displayName = Layout.Text(selectedRow, "", 14, colors.Text, true)
-    displayName.Position = UDim2.fromOffset(64, 10)
-    displayName.Size = UDim2.new(1, -72, 0, 20)
-    local identity = Layout.Text(selectedRow, "", 12, colors.Muted)
-    identity.Position = UDim2.fromOffset(64, 32)
-    identity.Size = UDim2.new(1, -72, 0, 18)
-
-    local function refreshSelected()
-        local id = draft.name
-        local icon = id and LiveCatalog.icon(id, draft.class) or nil
-        preview.Image = icon or ""
-        preview.Visible = icon ~= nil
-        if not id then
-            displayName.Text = draft.uid or (draft.tier and ("All " .. draft.tier .. " Pets")) or "No item selected"
-            identity.Text = (draft.uid or draft.tier) and (draft.class or "Any class")
-                or "Search above and click a result to pick an item."
-            return
-        end
-        local entry = LiveCatalog.entry(id, draft.class)
-        displayName.Text = entry and entry.name or id
-        local parts = {}
-        if entry and entry.name and entry.name ~= id then
-            parts[#parts + 1] = "id " .. id
-        end
-        parts[#parts + 1] = draft.class or "Any class"
-        if draft.uid then
-            parts[#parts + 1] = "UID " .. draft.uid
-        end
-        identity.Text = table.concat(parts, "  •  ")
-    end
-
-    local function select(hit)
-        if draft.name ~= hit.id or draft.class ~= hit.class or draft.uid then
-            draft.rap = nil
-        end
-        draft.name = hit.id
-        draft.class = hit.class
-        draft.uid = nil
-        refreshSelected()
-    end
-
-    local function refreshResults()
-        for _, child in ipairs(results:GetChildren()) do
-            if child:IsA("GuiObject") then
-                child:Destroy()
-            end
-        end
-        local hits = LiveCatalog.search(liveSearch.Text, 6)
-        for _, hit in ipairs(hits) do
-            local row = Instance.new("TextButton")
-            row.BackgroundColor3 = colors.Panel
-            row.Size = UDim2.new(1, -8, 0, 40)
-            row.Text = ""
-            row.Parent = results
-            Layout.Round(row, 8)
-            local icon
-            if hit.icon then
-                icon = Instance.new("ImageLabel")
-                icon.Size = UDim2.fromOffset(30, 30)
-                icon.Position = UDim2.fromOffset(6, 5)
-                icon.Image = hit.icon
-                icon.BackgroundTransparency = 1
-                icon.Parent = row
-            end
-            local label = Layout.Text(row, hit.name and hit.name ~= hit.id and (hit.name .. "  •  " .. hit.id) or hit.id, 13, colors.Text, true)
-            label.Position = UDim2.fromOffset(icon and 44 or 12, 0)
-            label.Size = UDim2.new(1, -140, 1, 0)
-            local klass = Layout.Text(row, hit.class or "", 12, colors.Muted)
-            klass.Position = UDim2.new(1, -90, 0, 0)
-            klass.Size = UDim2.new(0, 78, 1, 0)
-            klass.TextXAlignment = Enum.TextXAlignment.Right
-            row.Activated:Connect(function()
-                select(hit)
-            end)
-        end
-        results.Size = UDim2.new(1, 0, 0, #hits > 0 and (#hits * 46 + 6) or 0)
-        results.Visible = #hits > 0
-    end
-
-    liveSearch:GetPropertyChangedSignal("Text"):Connect(refreshResults)
-
-    if draft.name then
-        liveSearch.Text = draft.name
-        refreshResults()
-    end
-    refreshSelected()
-
-    local price = Components.Field(list, "Max gems", draft.maxGems or "", "e.g. 20.3M or 20300000")
-    price:GetPropertyChangedSignal("Text"):Connect(function()
-        draft.maxGems = price.Text ~= "" and price.Text or nil
-    end)
-
-    -- Pet tier category rule: "All Titanic Pets" buys any Pet whose name
-    -- carries the tier word, at this rule's cap. None keeps the picked item.
-    Layout.Section(list, "Pet tier (category rules)")
-    Components.Segments(list, { "None", "Titanic", "Huge", "Gargantuan" },
-        draft.tier or "None", function(name)
-            local tier = name ~= "None" and name or nil
-            if draft.tier ~= tier then draft.rap = nil end
-            draft.tier = tier
-            refreshSelected()
-        end)
-
-    Layout.Section(list, "Finish variants")
-    FinishPicker(list, draft, 3, function() draft.rap = nil end)
-    Layout.Text(list, "Leave empty to accept any finish. Pets only.", 12, colors.Muted)
-
-    Components.Toggle(list, "Enabled", "Paused items are skipped while scanning.", draft.enabled ~= false, function(on)
-        draft.enabled = on
-    end)
-
-    Layout.Action(bar, "Cancel", 86, 128, function() close(false) end)
-    Layout.Action(bar, index and "Apply changes" or "Add item", 120, 0, function()
-        if not draft.name and not draft.tier and not draft.uid then
-            services.Toasts:Push("Pick an item from the search or choose a pet tier.")
-            return
-        end
-        local updated = table.clone(items)
-        local changed = Presets.Draft(draft)
-        changed.maxGems = price.Text
-        updated[index or #items + 1] = changed
-        local valid, err = Presets.Items(updated)
-        if not valid then
-            if not Presets.Gems(price.Text) then
-                err = "Enter a positive whole gem amount, like 20.3M."
-            elseif err:find("Duplicate") then
-                err = "This item is already on your list."
-            elseif err:find("Invalid item") then
-                err = "Pick an item from the catalog search or choose a valid tier."
-            end
-            services.Toasts:Push(err)
-            return
-        end
-        services.State.Items = valid
-        close(true)
-    end, "primary")
-    if index then
-        local footer = Layout.Row(list, 34)
-        local confirm = false
-        local remove
-        remove = Layout.Action(footer, "Remove item", 150, 0, function()
-            if not confirm then
-                confirm = true
-                remove.Text = "Confirm removal"
-                return
-            end
-            table.remove(items, index)
-            close(true)
-        end, "danger")
-    end
-end
-
-local function cell(row, text, x, y, width, color, size, bold)
-    local label = Layout.Text(row, text, size, color, bold)
-    label.Position = UDim2.new(x < 0 and 1 or 0, x, 0, y)
-    label.Size = UDim2.new(width < 0 and 1 or 0, width, 0, 20)
+local function cell(parent, text, x, width, tint, bold)
+    local label = Layout.Text(parent, text, 13, tint, bold)
+    label.Position = UDim2.new(x < 0 and 1 or 0, x, 0, 0)
+    label.Size = UDim2.new(width < 0 and 1 or 0, width, 1, 0)
     return label
 end
 
-local function entry(list, item, price, catalog, index, open)
-    local row = Components.Card(list, 60)
-    local initial = item.uid and "#" or (item.name or item.class or ""):match("^%a")
-    local tint = item.class == "Egg" and colors.Warning or item.class == "Pet" and colors.AccentSoft or colors.Success
-    -- Show the live icon when the game's directory has one; fall back to a letter tile.
-    local icon = not catalog and item.name and LiveCatalog.icon(item.name, item.class) or nil
-    local tile
-    if icon then
-        tile = Instance.new("ImageLabel")
-        tile.Image = icon
-        tile.ScaleType = Enum.ScaleType.Fit
-        tile.Parent = row
-    else
-        tile = cell(row, initial and initial:upper() or "•", 12, 12, 36, tint, 16, true)
-        tile.TextXAlignment = Enum.TextXAlignment.Center
-    end
-    tile.Size = UDim2.fromOffset(36, 36)
-    tile.Position = UDim2.fromOffset(12, 12)
-    tile.BackgroundColor3 = colors.Panel:Lerp(tint, 0.13)
-    tile.BackgroundTransparency = 0
-    Layout.Round(tile, 10)
-    local meta
-    if item.uid then
-        meta = "UID • " .. item.uid:sub(1, 8)
-    elseif item.tier then
-        meta = "All " .. item.tier .. " Pets"
-    else
-        meta = item.class or "Any class"
-    end
-    local finishes = item.variants and table.concat(item.variants, ", ") or item.finish
-    if finishes then
-        meta ..= "  •  " .. finishes
-    end
-    if item.partial then meta ..= "  /  Partial (manual only)" end
-    if item.enabled == false then
-        meta ..= "  •  Paused"
-    end
-    -- Prefer the live display name; watchlist names may hold directory ids.
-    local display = not catalog and item.name and LiveCatalog.name(item.name, item.class) or nil
-    local title = display or item.name or (item.tier and ("All " .. item.tier .. " Pets") or item.uid or "Item")
-    local name = cell(row, title, 60, 10, -348, colors.Text, 14, true)
-    local detail = cell(row, meta, 60, 30, -348, colors.Muted, 12)
-    local function fit()
-        local compact = not catalog and row.AbsoluteSize.X < 565
-        tile.Visible = not compact
-        local left = compact and 12 or 60
-        name.Position = UDim2.fromOffset(left, 10)
-        detail.Position = UDim2.fromOffset(left, 30)
-        name.Size = UDim2.new(1, -left - (catalog and 194 or 288), 0, 20)
-        detail.Size = name.Size
-    end
-    row:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
-    fit()
-    if not catalog then
-        cell(row, gems(item.maxGems), -278, 20, 86, colors.AccentSoft, 14, true)
-    end
-    -- RAP is pushed by the game (RAP_Update2); until one arrives there is no
-    -- value to show, so live rows keep the "—" placeholder.
-    local compare = not catalog and price
-    cell(row, price and gems(price) or "—", -184, compare and 10 or 20, 90, colors.Text, 14, true)
-    if compare then
-        local within = price <= item.maxGems
-        cell(row, within and "Within cap" or "Above cap", -184, 30, 94, within and colors.Success or colors.Warning, 12)
-    end
-    Layout.Action(row, index and "Edit" or "Add", 68, 12, open)
-    return row
-end
-
-function Items.Mount(page, services)
-    if services.ItemDraft then
-        editor(page, services)
-        return
-    end
-    local items = services.State.Items
-    local catalog = services.CatalogOpen
-    local queryKey = catalog and "CatalogQuery" or "ItemQuery"
-    local bar = header(page, catalog and "Sample catalog" or "Snipe list")
-    local function edit(item, index)
-        services.ItemDraft = Presets.Draft(item)
-        services.ItemIndex = index
-        if item.maxGems then
-            services.ItemDraft.maxGems = string.format("%.0f", item.maxGems)
+function Watchlist.Mount(page, app)
+    local window = app.Window
+    local compact = window.Compact
+    local items = app.State.Items
+    local split = window.Split and app.ItemDraft ~= nil
+    if app.ItemDraft then
+        if not split then
+            Editor.Mount(page, app)
+            return
         end
-        services.Window:SelectTab("Items")
+        local panel = Layout.Row(page, 0)
+        panel.Name = "Inspector"
+        panel.Size = UDim2.new(0, 303, 1, 0)
+        panel.Position = UDim2.new(1, -303, 0, 0)
+        local divider = Layout.Row(page, 0)
+        divider.Size = UDim2.new(0, 1, 1, 0)
+        divider.Position = UDim2.new(1, -320, 0, 0)
+        divider.BackgroundColor3 = colors.PanelLight
+        divider.BackgroundTransparency = 0
+        Editor.Mount(panel, app)
     end
-    Layout.Action(bar, catalog and "Back to list" or "Catalog", 101, 122, function()
-        services.CatalogOpen = not catalog
-        services.Window:SelectTab("Items")
-    end)
-    Layout.Action(bar, "+ New item", 114, 0, function() edit({}) end, "primary")
-
+    local main = Layout.Row(page, 0)
+    main.Size = UDim2.new(1, split and -337 or 0, 1, 0)
+    local heading = Layout.Row(main, 38)
+    local title = Layout.Text(heading, "Watchlist", 21, colors.Text, true)
+    title.Size = UDim2.new(0, 115, 1, 0)
+    local count = Layout.Text(heading, "", 13, colors.AccentSoft, true)
+    count.Position = UDim2.fromOffset(116, 6)
+    count.Size = UDim2.fromOffset(34, 26)
+    count.BackgroundColor3 = colors.PanelLight
+    count.BackgroundTransparency = 0.3
+    count.TextXAlignment = Enum.TextXAlignment.Center
+    Layout.Round(count, 7)
+    Layout.Action(heading, "+ Add item", 112, 6, function() Editor.Open(app) end, "primary")
     local search = Instance.new("TextBox")
-    search.Position = UDim2.fromOffset(0, 50)
-    search.Size = UDim2.new(1, -158, 0, 36)
+    search.Name = "Search"
     search.BackgroundColor3 = colors.Panel
-    search.ClearTextOnFocus = false
-    search.TextXAlignment = Enum.TextXAlignment.Left
+    search.Size = UDim2.new(1, compact and 0 or -300, 0, 38)
+    search.Position = UDim2.fromOffset(0, 52)
     search.Font = Theme.Font
     search.TextSize = 13
-    search.TextColor3 = colors.Text
+    search.TextXAlignment = Enum.TextXAlignment.Left
+    search.PlaceholderText = "Search items..."
     search.PlaceholderColor3 = colors.Muted
-    search.PlaceholderText = catalog and "Search sample items" or "Search by name, class or UID"
-    search.Text = services[queryKey] or ""
-    search.Parent = page
+    search.TextColor3 = colors.Text
+    search.Text = app.ItemQuery or ""
+    search.ClearTextOnFocus = false
+    search.ClipsDescendants = true
+    search.Parent = main
     Layout.Round(search)
-    Instance.new("UIPadding", search).PaddingLeft = UDim.new(0, 12)
-    local count = cell(page, "", -154, 58, 146, colors.Muted, 13)
-    count.TextXAlignment = Enum.TextXAlignment.Right
-
-    local columns = Layout.Row(page, 20)
-    columns.Position = UDim2.fromOffset(1, 130)
-    columns.Size = UDim2.new(1, -9, 0, 20)
-    cell(columns, "ITEM", 12, 0, 80, colors.Muted, 11, true)
-    if not catalog then
-        cell(columns, "MAX GEMS", -278, 0, 86, colors.Muted, 11, true)
-    end
-    cell(columns, "RAP", -184, 0, 100, colors.Muted, 11, true)
-
-    local list = Layout.List(page, 156)
+    Instance.new("UIPadding", search).PaddingLeft = UDim.new(0, 10)
+    local columns = Layout.Row(main, 26)
+    local top = compact and 143 or 104
+    columns.Position = UDim2.fromOffset(0, top)
+    columns.Size = UDim2.new(1, -9, 0, 26)
+    local priceX = compact and -154 or -265
+    local list = Layout.List(main, top + 32)
     local rows = {}
-    for i, item in ipairs(catalog and Catalog or items) do
-        local index, price
-        if catalog then
-            price = item.gems
-            for j, existing in ipairs(items) do
-                if not existing.uid and existing.name and existing.name:lower() == item.name:lower()
-                    and (existing.class or ""):lower() == item.class:lower() then
-                    index = j
-                    break
-                end
+    local headers = {}
+    local function sortRows()
+        local key = app.ItemSort or "Name"
+        for name, button in pairs(headers) do
+            button.TextColor3 = key == name and colors.AccentSoft or colors.Muted
+        end
+        table.sort(rows, function(a, b)
+            if key == "Price" and a.item.maxGems ~= b.item.maxGems then
+                return a.item.maxGems < b.item.maxGems
             end
-        else
-            -- RAP values arrive via the game's RAP_Update2 push; there is no
-            -- offline source, so live rows show the "—" placeholder.
-            index = i
-        end
-        local row = entry(list, item, price, catalog, index, function()
-            edit(index and items[index] or { name = item.name, class = item.class, maxGems = price }, index)
-        end)
-        rows[row] = {
-            row = row,
-            item = item,
-            text = table.concat({ item.name or "", item.class or "", item.uid or "" }, " "):lower(),
-        }
-    end
-    local status
-    local filter
-    local function reindex()
-        for _, record in pairs(rows) do
-            record.order = nil
-        end
-        local ordered = {}
-        for _, record in pairs(rows) do
-            ordered[#ordered + 1] = record
-        end
-        local sort = services.ItemSort or "Name"
-        table.sort(ordered, function(a, b)
-            if sort == "Price" then
-                local left, right = a.item.maxGems or math.huge, b.item.maxGems or math.huge
-                if left ~= right then return left < right end
-            elseif sort == "Status" then
-                if (a.item.enabled ~= false) ~= (b.item.enabled ~= false) then
-                    return a.item.enabled ~= false
-                end
+            if key == "Status" and (a.item.enabled == false) ~= (b.item.enabled == false) then
+                return a.item.enabled ~= false
             end
-            return (a.item.name or a.item.uid or "") < (b.item.name or b.item.uid or "")
+            if a.text ~= b.text then return a.text < b.text end
+            return a.index < b.index
         end)
-        for slot, record in ipairs(ordered) do
-            record.row.LayoutOrder = slot
-            record.order = slot
-        end
+        for i, record in ipairs(rows) do record.row.LayoutOrder = i end
     end
-    status = Components.Segments(page, { "All", "Enabled", "Disabled" }, services.ItemStatus or "All", function(name)
-        services.ItemStatus = name
-        filter()
-    end)
-    status.Position = UDim2.fromOffset(0, 94)
-    status.Size = UDim2.fromOffset(210, 26)
-
-    local order = Components.Segments(page, { "Name", "Price", "Status" }, services.ItemSort or "Name", function(name)
-        services.ItemSort = name
-        reindex()
-    end)
-    order.Position = UDim2.fromOffset(222, 94)
-    order.Size = UDim2.fromOffset(190, 26)
-
-    local empty = Layout.Row(list, 90)
+    local function headingButton(text, key, x, width)
+        local button = Layout.Action(columns, text, width, 0, function()
+            app.ItemSort = key
+            sortRows()
+            list.CanvasPosition = Vector2.zero
+        end)
+        button.AnchorPoint = Vector2.zero
+        button.Position = UDim2.new(x < 0 and 1 or 0, x, 0, 0)
+        button.Size = UDim2.fromOffset(width, 26)
+        button.BackgroundTransparency = 1
+        button.TextSize = 12
+        button.TextXAlignment = Enum.TextXAlignment.Left
+        headers[key] = button
+    end
+    headingButton("Item", "Name", 10, 78)
+    headingButton("Max price", "Price", priceX, 85)
+    if not compact then cell(columns, "RAP", -157, 70, colors.Muted) end
+    headingButton("Enabled", "Status", -63, 63)
+    local empty = Layout.Row(main, 64)
+    empty.Position = UDim2.new(0, 0, 0.5, math.floor(top / 2) - 16)
+    local symbol = Layout.Text(empty, utf8.char(0x2744), 28, colors.AccentSoft)
+    symbol.TextXAlignment = Enum.TextXAlignment.Center
+    symbol.Size = UDim2.new(1, 0, 0, 32)
     local message = Layout.Text(empty, "", 14, colors.Muted)
     message.TextXAlignment = Enum.TextXAlignment.Center
-    filter = function()
-        services[queryKey] = search.Text
-        local term = search.Text:lower()
-        local statusFilter = services.ItemStatus or "All"
+    message.Position = UDim2.fromOffset(0, 36)
+    message.Size = UDim2.new(1, 0, 0, 26)
+    local function filter(animate)
         local visible = 0
-        for _, record in pairs(rows) do
-            local item = record.item
-            local matches = term == "" or record.text:find(term, 1, true) ~= nil
-            local enabled = item.enabled ~= false
-            local passes = matches
-                and (statusFilter == "All" or (statusFilter == "Enabled") == enabled)
-            record.row.Visible = passes
-            if passes then
+        local term = search.Text:lower()
+        app.ItemQuery = search.Text
+        for _, record in ipairs(rows) do
+            local show = record.text:find(term, 1, true) ~= nil
+                and (app.ItemFilter ~= "Enabled" or record.item.enabled ~= false)
+                and (app.ItemFilter ~= "Disabled" or record.item.enabled == false)
+                and (app.ItemFilter ~= "Review" or record.warn)
+            record.row.Visible = show
+            if show then
                 visible += 1
+                if animate and visible <= 10 and not app.LowDetail and not GuiService.ReducedMotionEnabled then
+                    record.name.TextTransparency = 0.65
+                    TweenService:Create(record.name, TweenInfo.new(0.18), { TextTransparency = 0 }):Play()
+                end
             end
         end
-        reindex()
-        local total = catalog and #Catalog or #items
-        count.Text = term == "" and statusFilter == "All"
-            and ("%d item%s"):format(total, total == 1 and "" or "s")
-            or ("%d of %d items"):format(visible, total)
+        count.Text = tostring(visible)
         empty.Visible = visible == 0
-        message.Text = not catalog and #items == 0 and "Add your first item or browse the catalog."
-            or "No items match your filters."
+        message.Text = #items == 0 and "Your watchlist is empty." or "No matching items."
         list.CanvasPosition = Vector2.zero
     end
-    search:GetPropertyChangedSignal("Text"):Connect(filter)
-    filter()
+    local filters = Components.Segments(main, { "All", "Enabled", "Disabled", "Review" }, app.ItemFilter or "All", function(value)
+        app.ItemFilter = value
+        filter(true)
+    end)
+    filters.Position = compact and UDim2.fromOffset(0, 98) or UDim2.new(1, -290, 0, 52)
+    filters.Size = compact and UDim2.new(1, 0, 0, 38) or UDim2.fromOffset(290, 38)
+    for i, item in ipairs(items) do
+        local row = Layout.Row(list, 64)
+        local selected = i == app.ItemIndex
+        row.BackgroundTransparency = selected and 0.14 or 0.63
+        row.BackgroundColor3 = selected and colors.PanelLight or colors.Panel
+        Layout.Round(row, 6)
+        local titleText, icon = Picker.describe(app, item)
+        local finish = item.variants and table.concat(item.variants, ", ") or item.finish
+        local meta = item.class or item.tier or "Item"
+        if finish then meta ..= "  /  " .. finish:gsub("Golden", "Gold") end
+        if item.partial then meta ..= "  /  Partial (manual only)" end
+        Picker.tile(row, titleText, icon, item.tier, 36)
+        local label = cell(row, titleText, 52, priceX - 60, colors.Text, true)
+        label.Position = UDim2.fromOffset(52, 9)
+        label.Size = UDim2.new(1, priceX - 60, 0, 23)
+        local details = cell(row, meta, 52, priceX - 60, colors.Muted)
+        details.Position = UDim2.fromOffset(52, 32)
+        details.Size = label.Size
+        local warn = not item.rap or item.maxGems > item.rap
+        local price = cell(row, Layout.Amount(item.maxGems), priceX, compact and 88 or 104, colors.AccentSoft, true)
+        local rap = cell(row, Layout.Amount(item.rap), compact and priceX or -157, 90, warn and colors.Warning or colors.Muted)
+        if compact then
+            price.Position = UDim2.new(1, priceX, 0, 9)
+            price.Size = UDim2.fromOffset(88, 23)
+            rap.Position = UDim2.new(1, priceX, 0, 32)
+            rap.Size = price.Size
+            rap.TextSize = 11
+            if item.rap then rap.Text = "RAP " .. rap.Text end
+        end
+        local edit = Layout.Action(row, "", 1, 80, function() Editor.Open(app, i) end)
+        edit.Name = "EditItem"
+        edit.BackgroundTransparency = 1
+        edit.Size = UDim2.new(1, -80, 1, 0)
+        Components.Switch(row, item.enabled ~= false, function(value)
+            item.enabled = value
+            if app.ItemIndex == i and app.ItemDraft then app.ItemDraft.enabled = value end
+            window:RulesChanged()
+            if app.ItemSort == "Status" then sortRows() end
+            if app.ItemFilter == "Enabled" or app.ItemFilter == "Disabled" then filter(false) end
+        end, app)
+        table.insert(rows, { index = i, row = row, item = item, name = label, warn = warn,
+            text = (titleText .. " " .. meta .. " " .. (item.name or "") .. " " .. (item.uid or "")):lower() })
+    end
+    sortRows()
+    search:GetPropertyChangedSignal("Text"):Connect(function() filter(true) end)
+    filter(false)
 end
 
-return Items
+return Watchlist
