@@ -36,7 +36,7 @@ local function signal(object, event)
 end
 
 for event, class in pairs({
-    ChildAdded = "Instance", ChildRemoved = "Instance",
+    FocusLost = "TextBox", ChildAdded = "Instance", ChildRemoved = "Instance",
     MouseEnter = "GuiObject", MouseLeave = "GuiObject",
     Activated = "GuiButton", InputBegan = "GuiObject", MouseButton1Down = "GuiButton", Destroying = "Instance",
 }) do
@@ -471,7 +471,7 @@ do
     click("", label("Auto hop").Parent)
     assert(app.State.HopEnabled)
     click("Clear")
-    assert(not app.State.HopEnabled and not label("Idle time (s)").Parent.Parent.Visible)
+    assert(not app.State.HopEnabled and not label("Hop delay (s)").Parent.Parent.Visible)
     assert(not app.State.Single and not app.SingleDraft)
 end
 -- Unapplied picks cannot start Auto hop. A saved tier is a complete target.
@@ -534,10 +534,17 @@ assert(app.State.AutoBuy == false)
 click("Auto buy")
 assert(app.State.AutoBuy)
 click("", label("Auto hop").Parent)
-assert(app.State.HopEnabled and label("Idle time (s)").Parent.Parent.Visible)
-label("Destination is chosen automatically.")
+assert(app.State.HopEnabled and label("Hop delay (s)").Parent.Parent.Visible)
+assert(not pcall(label, "Idle time (s)"))
+local delayBox = find("TextBox", nil, label("Hop delay (s)").Parent)
+for _, value in ipairs({ "7,5", "7", "0", "7.1", "invalid" }) do
+    typeText(delayBox, value)
+    delayBox.FocusLost.fire()
+    local expected = if value == "7,5" then 7.5 else 7
+    assert(app.State.HopDelay == expected and delayBox.Text == tostring(expected))
+end
 click("", label("Auto hop").Parent)
-assert(not app.State.HopEnabled and not label("Idle time (s)").Parent.Parent.Visible)
+assert(not app.State.HopEnabled and not label("Hop delay (s)").Parent.Parent.Visible)
 window.Save.Activated.fire()
 assert(config.Profiles.Default.AutoBuy and not config.Profiles.Default.HopEnabled)
 click("Items")
@@ -593,7 +600,7 @@ click("Confirm reset")
 assert(app.Scanner.sessionSpend == 0)
 click("Sniping")
 click("", label("Auto hop").Parent)
-assert(not app.State.HopEnabled and not label("Idle time (s)").Parent.Parent.Visible)
+assert(not app.State.HopEnabled and not label("Hop delay (s)").Parent.Parent.Visible)
 assert(not window.Dirty, "Rejected toggle must not dirty the loaded preset")
 -- A partial-only list becomes unusable when switching to Auto buy.
 app.State.Items = { { name = "Egg", partial = true, maxGems = 10 } }

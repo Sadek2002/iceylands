@@ -94,7 +94,7 @@ local exported, copied = Config.Export(restored)
 assert(not copied and #assert(Config.Import(exported, state)).Items == 3)
 local legacy = assert(Config.Import([[{"Filters":[{"Match":"Egg","Class":"Egg","MaxPrice":180000000}],"HopInterval":67,"HopEnabled":false}]], state))
 assert(legacy.Items[1].partial and legacy.Items[1].maxGems == 180000000)
-assert(not legacy.HopEnabled and legacy.HopScanInterval == 67)
+assert(not legacy.HopEnabled and legacy.HopDelay == 67)
 for _, bad in ipairs({
     "{", "{}", "false", '[{"name":"a","maxGems":0}]', '[{"uid":"not-valid","maxGems":1}]',
     '[{"name":"a","maxGems":1},{"name":" A ","maxGems":2}]',
@@ -164,8 +164,19 @@ assert(Presets.Validate({ Items = {}, HopRoute = "Plaza" }).HopRoute == "Plaza")
 assert(not Presets.Validate({ Items = {}, HopRoute = "Random" }))
 assert(not Presets.Validate({ Items = {}, HopRoute = 1 }))
 assert(Presets.Validate({ Items = {}, HopDelay = 10 }).HopDelay == 10)
-assert(Presets.Validate({ Items = {} }).HopDelay == 3) -- default
-assert(not Presets.Validate({ Items = {}, HopDelay = 31 }))
+assert(Presets.Validate({ Items = {} }).HopDelay == 48)
+local previous = { HopScanInterval = 45, HopDelay = 7, ScanInterval = 0.5, HopCooldown = 10 }
+local converted = assert(Presets.Validate(previous))
+assert(converted.HopDelay == 7 and converted.HopScanInterval == nil and previous.HopScanInterval == 45)
+assert(Presets.Validate(converted).HopDelay == 7)
+assert(Presets.Validate({ HopScanInterval = 45, HopDelay = 3 }).HopDelay == 48)
+assert(Presets.Validate({ HopScanInterval = 45, HopDelay = 0 }).HopDelay == 45)
+assert(Presets.Validate({ HopScanInterval = 600, HopDelay = 30 }).HopDelay == 630)
+assert(Presets.Validate({ HopScanInterval = 20, HopDelay = 4 }).HopDelay == 24)
+assert(not Presets.Validate({ HopScanInterval = -1, HopDelay = 7 }))
+assert(not Presets.Validate({ HopScanInterval = 45, HopDelay = 31 }))
+assert(not Presets.Validate({ HopDelay = 631 }))
+assert(not Presets.Validate({ HopDelay = 7.1 }))
 print("Item enabled flags, toast and hop preference validation passed")
 
 local migrated = assert(Config.Import([[{"Items":[],"ExampleToggle":true,"ExampleSlider":75,

@@ -91,7 +91,7 @@ function Components.Toggle(parent, title, description, initial, callback, option
     return card, set, hint
 end
 
-function Components.Slider(parent, title, description, min, max, initial, callback, step, format)
+function Components.Slider(parent, title, description, min, max, initial, callback, step, format, editable)
     step = step or 1
     local display = format or tostring
     local card = Components.Card(parent, 76)
@@ -99,7 +99,7 @@ function Components.Slider(parent, title, description, min, max, initial, callba
 
     local hint = caption(card, title, description, 108)
     hint.Size = UDim2.new(1, -108, 0, 18)
-    local valueBox = Instance.new("TextLabel")
+    local valueBox = Instance.new(editable and "TextBox" or "TextLabel")
     valueBox.AnchorPoint = Vector2.new(1, 0)
     valueBox.Position = UDim2.new(1, -14, 0, 20)
     valueBox.Size = UDim2.fromOffset(74, 36)
@@ -123,7 +123,12 @@ function Components.Slider(parent, title, description, min, max, initial, callba
 
     local fill = Instance.new("Frame")
     fill.BackgroundColor3 = Theme.Colors.Accent
-    fill.Size = UDim2.new((value - min) / (max - min), 0, 1, 0)
+    -- Give short waits more room on long ranges. Typed values remain exact.
+    local exponent = editable and 3 or 1
+    local function fraction()
+        return ((value - min) / (max - min)) ^ (1 / exponent)
+    end
+    fill.Size = UDim2.new(fraction(), 0, 1, 0)
     fill.Parent = bar
     corner(fill, UDim.new(1, 0))
 
@@ -141,13 +146,28 @@ function Components.Slider(parent, title, description, min, max, initial, callba
     hit.Parent = bar
 
     local dragging = false
+    local function setValue(nextValue)
+        local changed = nextValue ~= value
+        value = nextValue
+        fill.Size = UDim2.new(fraction(), 0, 1, 0)
+        valueBox.Text = display(value)
+        if changed then callback(value) end
+    end
+    if editable then
+        valueBox.ClearTextOnFocus = false
+        valueBox.FocusLost:Connect(function()
+            local number = tonumber((valueBox.Text:gsub(",", ".")))
+            if number and number >= min and number <= max and (number - min) % step == 0 then
+                setValue(number)
+            else
+                valueBox.Text = display(value)
+            end
+        end)
+    end
     local function setFromX(x)
         local alpha = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
-        local steps = math.round((max - min) * alpha / step)
-        value = math.clamp(math.round((min + steps * step) * 100) / 100, min, max)
-        fill.Size = UDim2.new((value - min) / (max - min), 0, 1, 0)
-        valueBox.Text = display(value)
-        callback(value)
+        local steps = math.round((max - min) * alpha ^ exponent / step)
+        setValue(math.clamp(math.round((min + steps * step) * 100) / 100, min, max))
     end
 
     hit.MouseButton1Down:Connect(function(x)

@@ -35,7 +35,6 @@ function Scanner.new(notifier)
         attempts = {},
         found = {},
         nextAttempt = 0,
-        nextHop = 0,
         stackCache = {},
     }, Scanner)
 end
@@ -52,7 +51,10 @@ local function exclusive(self, fn)
     self.busy = true
     local ok, value, reason = pcall(fn, self, self.generation)
     self.busy = false
-    if not ok then error(value, 0) end
+    if not ok then
+        self.idleSince, self.pendingHop = nil, nil
+        error(value, 0)
+    end
     return value, reason
 end
 
@@ -194,8 +196,11 @@ local function hopNow(self, version)
     self.pendingHop, self.idleSince = nil, nil
     if not self.session:checkpoint() then return false, self.session.warning end
     if not self:current(version) then return false, "Cancelled" end
+    if state.Mode == "Single" and state.Single and state.Single.name then
+        notify(self, "Searching for a server with the selected item...")
+    end
     local moved, err = self:hop(state)
-    self.nextHop = os.clock() + (state.HopCooldown or 10)
+    self.lastHop = os.clock()
     if moved then self.attempts, self.found = {}, {} end
     return moved, err
 end
@@ -204,26 +209,48 @@ function Scanner:hopNow()
     return exclusive(self, hopNow)
 end
 
+local WARNING_SECONDS = 3
+
+-- One deadline from the first empty scan. A recent attempt can extend the
+-- deadline, but cooldown and idle time elapse together.
+local function hopDeadline(self)
+    local due = self.idleSince + self.state.HopDelay
+    if self.lastHop then
+        due = math.max(due, self.lastHop + (self.state.HopCooldown or 10))
+    end
+    return due
+end
+
 local function checkIdle(self, version, result)
-    local state = self.state
-    local now = os.clock()
-    if not state.HopEnabled or result.eligible > 0 or result.purchases > 0
-        or result.blocked or result.invalid > 0 or now < self.nextHop then
+    if not self.state.HopEnabled or result.present or result.blocked or result.invalid > 0 then
+        if self.pendingHop and result.present and self.state.HopEnabled then
+            notify(self, "Match found. Auto hop paused.")
+        end
         self.idleSince, self.pendingHop = nil, nil
         return
     end
+    local now = os.clock()
     self.idleSince = self.idleSince or now
-    if now - self.idleSince < (state.HopScanInterval or 0) then return end
-    if not self.pendingHop then
-        local delay = state.HopDelay or 0
-        self.pendingHop = now + delay
-        if delay > 0 then
-            notify(self, ("Hopping in %ds - turn off Auto hop to cancel"):format(math.ceil(delay)))
-        end
-    elseif now >= self.pendingHop then
+    local due = hopDeadline(self)
+    if now >= due then
         local moved, err = hopNow(self, version)
         if not moved and self:current(version) then notify(self, err or "Hop failed") end
+    elseif not self.pendingHop and due - now <= WARNING_SECONDS then
+        self.pendingHop = due
+        notify(self, ("Hop check in %ds - turn off Auto hop to cancel"):format(math.ceil(due - now)))
     end
+end
+
+-- Keep one worker. A slow manual scan preference must not delay a newly
+-- enabled watch. While waiting, only check for configuration changes.
+local function waitForScan(self, worker, started)
+    local state, version = self.state, self.generation
+    local interval = state and (state.ScanInterval or 1.5) or 5
+    if state and state.HopEnabled then interval = 0.5 end
+    local wakeAt = started + math.max(0.5, interval)
+    repeat
+        task.wait(math.clamp(wakeAt - os.clock(), 0, 0.5))
+    until self.worker ~= worker or self.generation ~= version or os.clock() >= wakeAt
 end
 
 local function charge(self, version, offer, cost, balance, result)
@@ -272,6 +299,9 @@ local function process(self, version, offer, result)
         return
     end
     if cost > maximum then return end
+    -- A matching listing stays present until a later scan sees it gone.
+    -- Retry limits, wallet checks and prior notifications do not remove it.
+    result.present = true
     if not state.AutoBuy then
         result.eligible += 1
         if not self.found[offer.uid] then
@@ -341,10 +371,11 @@ function Scanner:start()
     self.running, self.stopped, self.worker = true, false, worker
     task.spawn(function()
         while self.worker == worker do
+            local started = os.clock()
             local ok, err = pcall(self.cycle, self)
             if not ok then notify(self, tostring(err)) end
             if self.worker ~= worker then return end
-            task.wait(self.state and math.max(0.5, self.state.ScanInterval or 1.5) or 5)
+            waitForScan(self, worker, started)
         end
     end)
 end

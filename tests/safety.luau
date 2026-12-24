@@ -3,6 +3,7 @@ local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local serde = require("@lune/serde")
 local disk, modules, workers = {}, {}, {}
+local waits = {}
 local user, now, clock = 101, 100000, 10
 local failWrite, unavailable = false, false
 local http = {
@@ -23,7 +24,9 @@ local function load(path)
             spawn = function(fn)
                 local worker = coroutine.create(fn)
                 table.insert(workers, worker)
-                assert(coroutine.resume(worker))
+                local ok, delay = coroutine.resume(worker)
+                assert(ok, delay)
+                waits[worker] = delay
             end,
             wait = coroutine.yield,
         },
@@ -57,10 +60,11 @@ Purchase.purchase = function()
     return outcome
 end
 Purchase.hop = function() hops += 1 return true end
+Purchase.terminalSearch = function() return true, nil end
 local function settings()
     return { Mode = "List", Items = { { name = "Cat", maxGems = 100 } },
         AutoBuy = true, HopEnabled = false, MaxTriesPerListing = 2,
-        Reserve = 30, SessionCap = 0, HopScanInterval = 10, HopDelay = 2, HopCooldown = 5 }
+        Reserve = 30, SessionCap = 0, HopDelay = 12, HopCooldown = 5 }
 end
 local function fresh()
     table.clear(disk)
@@ -214,10 +218,10 @@ scanner = fresh()
 rows = {}
 scanner.state.HopEnabled = true
 scanner:cycle()
-clock += 9
+clock += 8
 scanner:cycle()
 assert(hops == 0 and not scanner.pendingHop)
-clock += 1
+clock += 2
 scanner:cycle()
 assert(scanner.pendingHop == clock + 2)
 scanner:setState(settings())
@@ -237,3 +241,130 @@ assert(scanner:cycle().purchases == 0 and charges == 0)
 scanner.state.AutoBuy = false
 assert(scanner:cycle().eligible == 1)
 print("Idle duration, invalidation and manual-only partial rules passed")
+
+-- Step the real worker with a simulated clock. No server calls or wall-clock sleeps.
+for _, interval in ipairs({ 0.5, 1.5, 30 }) do
+    scanner = fresh()
+    rows = {}
+    local state = scanner.state
+    state.ScanInterval, state.HopDelay, state.HopCooldown = interval, 7, 10
+    state.AutoBuy, state.HopEnabled = false, true
+    local start = clock
+    scanner:start()
+    local worker = workers[#workers]
+    local function advanceTo(seconds, expected)
+        while clock - start < seconds do
+            local waitTime = assert(waits[worker])
+            assert(waitTime == 0.5 and clock + waitTime <= start + seconds, "deadline skipped")
+            assert(hops == expected - 1, "early attempt")
+            clock += waitTime
+            local ok, nextWait = coroutine.resume(worker)
+            assert(ok, nextWait)
+            waits[worker] = nextWait
+        end
+        assert(hops == expected and charges == 0)
+    end
+    advanceTo(7, 1)
+    advanceTo(17, 2)
+    scanner:stop()
+end
+print("Seven-second wait with 0.5s, 1.5s and 30s scan intervals passed")
+
+-- A target arriving at the deadline cancels the hop in either mode.
+for _, mode in ipairs({ "Single", "List" }) do
+    for _, autoBuy in ipairs({ true, false }) do
+        scanner = fresh()
+        local state = scanner.state
+        state.AutoBuy, state.HopEnabled, state.HopDelay = autoBuy, true, 7
+        state.Mode = mode
+        state.Single = { name = "Cat", class = "Pet", maxGems = 100 }
+        state.Items = { { name = "Other", maxGems = 10 }, state.Single }
+        local wrong = offer("wrong", 1)
+        wrong.className = "Egg"
+        local expensive = offer("above cap", 101)
+        expensive.className = "Pet"
+        rows = { wrong, expensive }
+        scanner:cycle()
+        clock += 4
+        scanner:cycle()
+        assert(scanner.pendingHop == clock + 3)
+        local match = offer("match", 90)
+        match.className = "Pet"
+        rows[2] = match
+        clock += 3
+        local found = scanner:cycle()
+        assert(found.present and not scanner.pendingHop and not scanner.idleSince)
+        clock += 30
+        scanner:cycle()
+        assert(not scanner.idleSince and hops == 0 and charges == 0)
+        rows[2] = nil
+        scanner:cycle()
+        clock += 6.5
+        scanner:cycle()
+        assert(hops == 0)
+        clock += 0.5
+        scanner:cycle()
+        assert(hops == 1 and charges == 0)
+    end
+end
+print("Presence, category, budget, last-second cancellation and full restart passed")
+
+-- Listing removal by another shopper is observed on the existing worker.
+scanner = fresh()
+scanner.state.ScanInterval, scanner.state.HopDelay = 30, 7
+scanner.state.AutoBuy, scanner.state.HopEnabled = false, true
+rows = { offer("first", 10), offer("second", 20) }
+scanner:start()
+local observer = workers[#workers]
+local function tick()
+    assert(waits[observer] == 0.5)
+    clock += 0.5
+    local ok, delay = coroutine.resume(observer)
+    assert(ok, delay)
+    waits[observer] = delay
+end
+table.remove(rows)
+for _ = 1, 20 do tick() end
+assert(hops == 0 and not scanner.idleSince)
+rows = {}
+tick()
+assert(scanner.idleSince == clock)
+for _ = 1, 13 do tick() end
+assert(hops == 0)
+rows = { offer("new", 25) }
+tick()
+assert(hops == 0 and not scanner.pendingHop and not scanner.idleSince)
+rows = {}
+tick()
+for _ = 1, 14 do tick() end
+assert(hops == 1 and charges == 0)
+scanner:stop()
+print("Half-second availability checks and last listing removal passed")
+
+-- Same list, two qualifying listings and one above the cap. A purchase
+-- response cannot start the timer until the next scan confirms removal.
+for _, autoBuy in ipairs({ false, true }) do
+    scanner = fresh()
+    scanner.state.AutoBuy, scanner.state.HopEnabled, scanner.state.HopDelay = autoBuy, true, 7
+    rows = { offer("first", 10), offer("second", 20), offer("too high", 101) }
+    local found = scanner:cycle()
+    assert(found.present and found.eligible == 2 and not scanner.idleSince)
+    assert(charges == (if autoBuy then 2 else 0))
+    assert(scanner.sessionSpend == (if autoBuy then 30 else 0))
+    if not autoBuy then
+        clock += 8
+        table.remove(rows, 1)
+        scanner:cycle()
+        assert(not scanner.idleSince and hops == 0 and charges == 0)
+    end
+    rows = { offer("too high", 101) }
+    clock += 0.5
+    assert(not scanner:cycle().present and scanner.idleSince == clock)
+    clock += 6.5
+    scanner:cycle()
+    assert(hops == 0)
+    clock += 0.5
+    scanner:cycle()
+    assert(hops == 1 and charges == (if autoBuy then 2 else 0))
+end
+print("Manual and automatic batches with an overpriced listing left behind passed")
