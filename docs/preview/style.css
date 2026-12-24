@@ -1926,3 +1926,96 @@ body.phone #stage {
     max-width: 68px;
   }
 }
+
+.pricing {
+  margin: 0 0 18px;
+}
+.splitSummary {
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 20px;
+  color: #e5f5ff;
+}
+.priceLegend,
+.priceRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(112px, 38%) 44px;
+  align-items: center;
+  gap: 12px;
+}
+.priceLegend {
+  padding: 0 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.priceLegend span:last-child {
+  text-align: center;
+}
+.priceRow {
+  height: 56px;
+  border-top: 1px solid var(--line);
+}
+.priceRow .tag {
+  font-size: 13px;
+  font-weight: 800;
+}
+.priceRow:has([aria-checked='false']) .tag {
+  opacity: 0.68;
+}
+.priceInput {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: #0d1b2f;
+  border: 1px solid #2b415a;
+  padding: 0 9px;
+  border-radius: 10px;
+  height: 40px;
+}
+.priceInput input {
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  font-size: 16px;
+  background: none;
+  border: 0;
+  outline: none;
+  padding: 0;
+}
+.priceInput:focus-within {
+  border-color: var(--ice);
+}
+.priceInput:has([aria-invalid]) {
+  border-color: #ff939e;
+}
+#enabledSummary {
+  padding-top: 10px;
+}
+#issue:not(:empty) {
+  display: block;
+  padding: 10px 0;
+}
+#sharedPrice h4 {
+  margin-top: 20px;
+}
+@container (max-width:390px) {
+  .priceLegend,
+  .priceRow {
+    gap: 4px;
+    grid-template-columns: minmax(0, 1fr) minmax(98px, 37%) 42px;
+  }
+  .priceRow .tag {
+    font-size: 12px;
+    padding: 4px 6px;
+  }
+  .priceInput {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+  .priceInput .gem {
+    width: 16px;
+  }
+  .priceRow {
+    height: 52px;
+  }
+}

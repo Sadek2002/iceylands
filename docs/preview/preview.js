@@ -125,7 +125,71 @@ const cash = (n) =>
   `<span class="cash" title="${n.toLocaleString('en-US')} gems">${gem}<span>${money(n)}</span></span>`
 const ico = (entry, cls = '') =>
   `<span class="pic ${entry.kind} ${cls}">${entry.tier ? `<img src="assets/${entry.kind}.gif" alt="">` : pet(entry.kind)}</span>`
-const enabled = () => state.items.filter((x) => x.active)
+
+// A tier has a master switch. Its per-variant caps expand into separate rules,
+// so switching pricing modes never leaves a hidden Any rule competing on price.
+function expandRules(items) {
+  return items.flatMap((r) =>
+    r.split
+      ? r.prices.flatMap((p, i) => (p.max ? [rule(r.index, p.max, finishes[i], r.active && p.active)] : []))
+      : [r],
+  )
+}
+const enabled = () => expandRules(state.items).filter((x) => x.active)
+function priceSummary(item) {
+  if (!item) return '<small>+ Set price</small>'
+  if (!item.split) return cash(item.max)
+  const count = item.prices.filter((p) => p.active).length
+  return `<span class="splitSummary">${count} ${count === 1 ? 'variant' : 'variants'}</span>`
+}
+function tierPricing() {
+  const rows = finishes.map((name, i) => {
+    const p = draft.prices?.[i] || {
+      active: draft.variants.includes('Any') || draft.variants.includes(name),
+      max: draft.max,
+    }
+    return `<div class="priceRow">
+      <label for="price${i}"><span class="tag ${name}">${name}</span></label>
+      <label class="priceInput">${gem}<input id="price${i}" data-price="${i}" value="${p.max ? money(p.max) : ''}" aria-label="${name} max price" autocomplete="off" placeholder="Set price"></label>
+      ${sw('finish:' + i, p.active, 'Enable ' + name)}
+    </div>`
+  })
+  return `<div class="pricing">${segment('pricing', ['One price', 'Per variant'], draft.split ? 'Per variant' : 'One price')}</div>
+    <div id="separate" ${draft.split ? '' : 'hidden'}>
+      <div class="priceLegend"><span>Variant</span><span>Max per pet</span><span>On</span></div>
+      ${rows.join('')}
+      <small id="enabledSummary"></small>
+    </div>`
+}
+function updatePriceSummary() {
+  const count = document.querySelectorAll('#separate [aria-checked=true]').length
+  $('#enabledSummary').textContent =
+    count +
+    ' of 6 selected · ' +
+    (draft.active ? 'Only selected variants will match.' : 'This tier is paused.')
+}
+function validatePrices() {
+  const prices = []
+  for (const [i, name] of finishes.entries()) {
+    const input = $('#price' + i),
+      active = $(`[data-do="finish:${i}"]`).getAttribute('aria-checked') === 'true'
+    const max = parseMoney(input.value)
+    if ((active || input.value.trim()) && !max) {
+      $('#issue').textContent = 'Enter a positive price for ' + name + ' or leave it blank and off.'
+      input.setAttribute('aria-invalid', 'true')
+      input.focus()
+      return false
+    }
+    prices.push({ active, max: max || 0 })
+  }
+  if (!prices.some((p) => p.active)) {
+    $('#issue').textContent = 'Select a variant. Use the tier switch to pause the whole group.'
+    return false
+  }
+  draft.prices = prices
+  return true
+}
+
 const valid = () => (state.mode === 'Single item' ? !!state.target : enabled().length > 0)
 const variant = (r) => (r.variants.length ? r.variants.join(' + ') : 'Standard')
 const title = (t, text) => `<div class="pageTitle"><h1>${t}</h1>${text || ''}</div>`
@@ -222,7 +286,7 @@ function tierCards(picking = false) {
         idx = state.items.findIndex((r) => r.index === i),
         r = state.items[idx]
       return `<article class="tier t${slot % 3}">${peaks}
-      ${btn(picking ? 'pick:' + i : idx < 0 ? 'new:' + i : 'edit:' + idx, ico(item) + `<span class="tierText"><strong>${item.name}</strong>${picking ? '' : r ? cash(r.max) : '<small>+ Set price</small>'}</span>`, 'tierMain')}
+      ${btn(picking ? 'pick:' + i : idx < 0 ? 'new:' + i : 'edit:' + idx, ico(item) + `<span class="tierText"><strong>${item.name}</strong>${picking ? '' : priceSummary(r)}</span>`, 'tierMain')}
       ${!picking && r ? sw('row:' + idx, r.active, item.name) : ''}</article>`
     })
     .join('')}</div>`
@@ -355,7 +419,7 @@ function presets() {
         .map((name, i) =>
           line(
             esc(name) + (preset === name ? ' · Active' : ''),
-            saved[name].items.length + ' rules',
+            expandRules(saved[name].items).length + ' rules',
             btn('load:' + i, 'Load', 'subtle') +
               btn('delete:' + i, icon('trash-2', 17), 'plain', 'Delete preset'),
           ),
@@ -430,7 +494,7 @@ function picker(copy = false) {
 }
 function options() {
   let copying = sheet === 'copy'
-  const rows = (copying ? state.items : catalog).map((obj, i) => {
+  const rows = (copying ? expandRules(state.items) : catalog).map((obj, i) => {
     const entry = copying ? catalog[obj.index] : obj
     if (!copying && ((entry.tier && !query.trim()) || (choice !== 'All' && choice !== entry.category)))
       return ''
@@ -449,19 +513,24 @@ function edit(item, idx) {
   editing = idx
   draft = structuredClone(item)
   const entry = catalog[draft.index]
+  const tierEditor = entry.tier && !targetMode
   openSheet(
     'edit',
-    targetMode ? 'Single target' : idx >= 0 ? 'Edit rule' : 'New rule',
-    `<div class="option hero">${ico(entry)}<span><strong>${entry.name}</strong><small>${entry.tier ? 'Pet tier' : entry.category + (entry.id ? ' · ' + entry.id : '')}</small></span>${btn('change', 'Change', 'subtle')}</div>
+    targetMode ? 'Single target' : tierEditor ? 'Tier prices' : idx >= 0 ? 'Edit rule' : 'New rule',
+    `<div class="option hero">${ico(entry)}<span><strong>${entry.name}</strong><small>${entry.tier ? 'Pet tier' : entry.category + (entry.id ? ' · ' + entry.id : '')}</small></span>${tierEditor ? sw('active', draft.active, 'Enable tier') : btn('change', 'Change', 'subtle')}</div>
+  ${tierEditor ? tierPricing() : ''}
+  <div id="sharedPrice" ${draft.split ? 'hidden' : ''}>
   ${entry.category === 'Pet' ? '<h4>Variants</h4><div class="choices"></div>' : ''}
   ${field('max', 'Max price per item', draft.max ? money(draft.max) : '', 'e.g. 160M', 'K, M and B shortcuts are supported.')}
   ${entry.tier ? '<small>This rule applies only to pets in this tier.</small>' : field('rap', 'RAP · optional', money(draft.rap || entry.rap), '170M')}
-  ${!targetMode ? line('Enabled', '', sw('active', draft.active, 'Enabled')) : ''}<small id="issue"></small>`,
+  </div>
+  ${!targetMode && !tierEditor ? line('Enabled', '', sw('active', draft.active, 'Enabled')) : ''}<small id="issue" role="alert"></small>`,
     (idx >= 0 ? btn('remove', icon('trash-2', 19), 'danger square', 'Remove rule') : '') +
       btn('close', 'Cancel', 'subtle') +
       btn('apply', targetMode ? 'Set target' : idx >= 0 ? 'Save changes' : 'Add item', 'primary'),
   )
   choices()
+  if (tierEditor) updatePriceSummary()
 }
 function choices() {
   if ($('.choices'))
@@ -648,12 +717,36 @@ function act(key, b) {
       break
     }
     case 'copyRule':
-      edit({ ...state.items[i], active: true }, -1)
+      edit({ ...expandRules(state.items)[i], active: true }, -1)
       break
     case 'choice':
       choice = v
       $('#drawer .segment').outerHTML = segment('choice', ['All', 'Pet', 'Egg', 'Gift'], choice)
       options()
+      break
+    case 'pricing':
+      draft.split = v === 'Per variant'
+      $('#separate').hidden = !draft.split
+      $('#sharedPrice').hidden = draft.split
+      for (const button of document.querySelectorAll('.pricing button'))
+        button.classList.toggle('on', button === b)
+      $('#issue').textContent = ''
+      if (draft.split && !draft.prices && !$('#separate').dataset.edited) {
+        finishes.forEach((name, j) => {
+          $('#price' + j).value = $('#max').value
+          $(`[data-do="finish:${j}"]`).setAttribute(
+            'aria-checked',
+            draft.variants.includes('Any') || draft.variants.includes(name),
+          )
+        })
+      }
+      updatePriceSummary()
+      break
+    case 'finish':
+      delete $('#price' + i).dataset.replacing
+      $('#separate').dataset.edited = 'true'
+      b.setAttribute('aria-checked', b.getAttribute('aria-checked') !== 'true')
+      updatePriceSummary()
       break
     case 'variant': {
       let vals = draft.variants.filter((x) => x !== 'Any')
@@ -664,16 +757,21 @@ function act(key, b) {
     case 'active':
       draft.active = !draft.active
       b.setAttribute('aria-checked', draft.active)
+      if ($('#separate')) updatePriceSummary()
       break
     case 'apply': {
-      const max = parseMoney($('#max').value),
-        rap = $('#rap')?.value.trim()
-      if (!max || (rap && !parseMoney(rap)))
-        return ($('#issue').textContent = 'Enter a positive whole gem amount, e.g. 160M.')
-      if (catalog[draft.index].category === 'Pet' && !draft.variants.length)
-        return ($('#issue').textContent = 'Choose at least one variant.')
-      draft.max = max
-      draft.rap = rap ? parseMoney(rap) : null
+      if (draft.split) {
+        if (!validatePrices()) return
+      } else {
+        const max = parseMoney($('#max').value),
+          rap = $('#rap')?.value.trim()
+        if (!max || (rap && !parseMoney(rap)))
+          return ($('#issue').textContent = 'Enter a positive whole gem amount, e.g. 160M.')
+        if (catalog[draft.index].category === 'Pet' && !draft.variants.length)
+          return ($('#issue').textContent = 'Choose at least one variant.')
+        draft.max = max
+        draft.rap = rap ? parseMoney(rap) : null
+      }
       const conflict = state.items.findIndex(
         (r, n) =>
           n !== editing &&
@@ -851,6 +949,20 @@ document.addEventListener('click', (e) => {
 })
 document.addEventListener('input', (e) => {
   const t = e.target
+  if (t.hasAttribute('data-price')) {
+    $('#separate').dataset.edited = 'true'
+    t.removeAttribute('aria-invalid')
+    $('#issue').textContent = ''
+    const toggle = $(`[data-do="finish:${t.dataset.price}"]`)
+    if (!t.value.trim() && toggle.getAttribute('aria-checked') === 'true') {
+      t.dataset.replacing = 'yes'
+      toggle.setAttribute('aria-checked', false)
+    } else if (t.dataset.replacing && t.value.trim()) {
+      delete t.dataset.replacing
+      toggle.setAttribute('aria-checked', true)
+    }
+    updatePriceSummary()
+  }
   if (t.id === 'search') {
     search = t.value
     drawList()
