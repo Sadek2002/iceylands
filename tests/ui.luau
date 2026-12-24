@@ -996,8 +996,9 @@ local function pointer(kind, x, y)
 end
 local function press(kind)
     local x, y = icon.Position.X.Offset, icon.Position.Y.Offset
-    icon.AbsoluteSize = roblox.Vector2.new(64, 64)
-    icon.AbsolutePosition = roblox.Vector2.new(x - 32, y - 32)
+    local diameter = icon.Size.X.Offset * icon:FindFirstChildOfClass("UIScale").Scale
+    icon.AbsoluteSize = roblox.Vector2.new(diameter, diameter)
+    icon.AbsolutePosition = roblox.Vector2.new(x, y) - icon.AbsoluteSize / 2
     local contact = pointer(kind, x, y)
     icon.InputBegan.fire(contact)
     return contact
@@ -1066,6 +1067,40 @@ press(mouse)
 controls.InputChanged.fire(pointer(movement, 250, 160))
 release(pointer(mouse, 250, 160))
 assert(icon.Visible and pixels == 4)
+do
+    local scale = icon:FindFirstChildOfClass("UIScale")
+    local function resize(width, height, expected)
+        gui.AbsoluteSize = roblox.Vector2.new(width, height)
+        gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+        assert(math.abs(icon.Size.X.Offset * scale.Scale - expected) < 0.01)
+    end
+    resize(1920, 1080, 64)
+    resize(3440, 1080, 64)
+    resize(2560, 1440, 96)
+    resize(3840, 2160, 144)
+    assert(icon.Visible and window.Frame.Size == roblox.UDim2.fromOffset(1160, 790))
+    local contact = press(touch)
+    contact.Position = roblox.Vector2.new(5000, -100)
+    controls.InputChanged.fire(contact)
+    release(contact)
+    assert(icon.Position == roblox.UDim2.fromOffset(3758, 82))
+    assert(pixels == 4, "large launchers still respect reduced motion")
+    -- The outer part of the enlarged circle must accept taps too.
+    icon.AbsolutePosition = roblox.Vector2.new(3758, 82) - icon.AbsoluteSize / 2
+    local edge = pointer(mouse, 3818, 82)
+    icon.InputBegan.fire(edge)
+    release(edge)
+    assert(window.Frame.Visible and not icon.Visible)
+    services.GuiService.ReducedMotionEnabled = false
+    pauseMotion = false
+    window:Toggle()
+    assert(icon.Visible and scale.Scale == 2.25)
+    icon.MouseEnter.fire()
+    assert(math.abs(scale.Scale - 2.25 * 1.05) < 0.001)
+    icon.MouseLeave.fire()
+    resize(7680, 4320, 144)
+    resize(390, 844, 64)
+end
 print("Dragging, snow cleanup, bounds, tap, focus loss, reversal and reduced motion passed")
 
 -- Exercise startup with a simulated transfer, without any live services.

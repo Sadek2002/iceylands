@@ -5,7 +5,12 @@ local Runtime = _G.IceylandsLoader
 local Snowflake = Runtime.LoadModule("src/ui/Snowflake.lua")
 
 local FloatingWindow = {}
-local diameter = Snowflake.Diameter
+-- Scale the launcher independently of the window. An ultrawide screen
+-- with limited height should keep the same target as a 16:9 display.
+local function launcherScale(viewport)
+    local height = math.min(viewport.Y, viewport.X * 9 / 16)
+    return math.clamp(1 + (height - 1080) / 720, 1, 2.25)
+end
 
 local function makeIcon(root)
     local button = Instance.new("ImageButton")
@@ -17,7 +22,7 @@ local function makeIcon(root)
     return button, ring, snow
 end
 
-local function snowTrail(root, drag, position)
+local function snowTrail(root, drag, position, zoom)
     if GuiService.ReducedMotionEnabled then return end
     local offset = position - drag.lastPoint
     local now = os.clock()
@@ -25,9 +30,9 @@ local function snowTrail(root, drag, position)
     drag.lastPoint = position
     drag.nextSnow = now + 0.055
 
-    local origin = position - offset.Unit * (diameter / 2)
+    local origin = position - offset.Unit * (Snowflake.Diameter * zoom / 2)
     for _ = 1, 2 do
-        local size = math.random(2, 4)
+        local size = math.round(math.random(2, 4) * zoom)
         local x = math.round(origin.X) + math.random(-10, 10)
         local y = math.round(origin.Y) + math.random(-10, 10)
         local pixel = Snowflake.pixel(root, size)
@@ -60,7 +65,7 @@ function FloatingWindow.attach(root, frame, header, options)
     local hovered = false
     local transition, drag
     local viewport, windowSize, windowPosition, iconPosition
-    local iconSize = Vector2.new(diameter, diameter)
+    local iconSize, zoom = nil, 1
     local connections = {}
     local scale = 1
     local function reduced()
@@ -79,7 +84,7 @@ function FloatingWindow.attach(root, frame, header, options)
         }):Play()
         if not transition then
             local lift = held and 1.09 or hovered and 1.05 or 1
-            TweenService:Create(iconScale, info, { Scale = reduced() and 1 or lift }):Play()
+            TweenService:Create(iconScale, info, { Scale = zoom * (reduced() and 1 or lift) }):Play()
         end
     end
 
@@ -93,7 +98,7 @@ function FloatingWindow.attach(root, frame, header, options)
         icon.Visible = amount < 0.23
         icon.Position = UDim2.fromOffset(math.round(iconPosition.X), math.round(iconPosition.Y))
         if transition then
-            iconScale.Scale = math.max(0.01, 1 - amount / 0.23)
+            iconScale.Scale = zoom * math.max(0.01, 1 - amount / 0.23)
         end
     end
     progress:GetPropertyChangedSignal("Value"):Connect(draw)
@@ -109,12 +114,15 @@ function FloatingWindow.attach(root, frame, header, options)
         local margin = size.X < 620 and 0 or 20
         scale = math.clamp(math.min((size.X - margin) / width, (size.Y - margin) / height), 0.1, 1)
         windowSize = Vector2.new(width, height) * scale
+        zoom = launcherScale(size)
+        local diameter = Snowflake.Diameter * zoom
+        iconSize = Vector2.new(diameter, diameter)
         if viewport then
             windowPosition = windowPosition / viewport * size
             iconPosition = iconPosition / viewport * size
         else
             windowPosition = size / 2
-            iconPosition = Vector2.new(54, size.Y / 2)
+            iconPosition = Vector2.new(diameter / 2 + 22, size.Y / 2)
         end
         viewport = size
         windowPosition = constrain(windowPosition, size, windowSize)
@@ -187,7 +195,7 @@ function FloatingWindow.attach(root, frame, header, options)
         drag.moved = true
         if drag.target == icon then
             iconPosition = constrain(drag.origin + delta, viewport, iconSize)
-            if not reduced() then snowTrail(root, drag, iconPosition) end
+            if not reduced() then snowTrail(root, drag, iconPosition, zoom) end
         else
             windowPosition = constrain(drag.origin + delta, viewport, windowSize)
         end
