@@ -295,6 +295,15 @@ Changing the destination or restarting the script clears that history.
 **Purchases** sends one receipt per confirmed purchase. One stack of eight
 gets one receipt. Eight separate purchases can each get a receipt even at the
 same price. Both routes include catalog thumbnails when available.
+
+Both routes show estimated profit or loss at RAP for each displayed listing.
+The matching rule's manual override appears as **Custom RAP**. Otherwise the
+webhook uses live RAP for the exact item and finish when preparing the message.
+Missing RAP leaves the estimate unavailable. The percentage uses the stack cost
+as its denominator. For example, eight items at 156M each cost 1.248B. At 170M
+RAP each, the estimated profit is 112M gems (+8.97%). This assumes resale at
+RAP before fees. It has no effect on purchase limits or spending history.
+
 Only public asset IDs go to Roblox's thumbnail service. If the lookup fails,
 the listing text still goes to Discord. Warnings cover hop notices, budget
 issues and failures. No player, server or account identifiers are included.

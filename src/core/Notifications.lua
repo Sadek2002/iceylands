@@ -143,7 +143,7 @@ function Notifications:Push(message, tone, event, offer)
     local icon = offer and ToastView.offerIcon(app, offer)
     if app and app.Webhooks and event then
         if event == "Purchases" then
-            local items = offer and { { text = message, icon = icon } }
+            local items = offer and { app.Webhooks.item(message, icon, offer) }
             app.Webhooks:Emit("Purchases", message, items)
         else
             -- Only send known warning types. Internal error strings can contain private details.

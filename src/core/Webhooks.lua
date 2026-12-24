@@ -2,6 +2,9 @@ local Http = game:GetService("HttpService")
 local Runtime = _G.IceylandsLoader
 local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 local Images = Runtime.LoadModule("src/core/WebhookImages.lua")
+local Prices = Runtime.LoadModule("src/shared/Prices.lua")
+local Rap = Runtime.LoadModule("src/core/Rap.lua")
+local Wallet = Runtime.LoadModule("src/core/Wallet.lua")
 
 local Webhooks = {}
 Webhooks.__index = Webhooks
@@ -96,6 +99,45 @@ function Webhooks:Save(routes, remember)
     return true, next(clean) and "Webhook settings saved" or "Webhooks disabled"
 end
 
+-- Snapshot only the pricing inputs. Live reads run in the delivery worker,
+-- without retaining the booth, listing or seller in the queue.
+function Webhooks.item(text, icon, offer)
+    local item = { text = text, icon = icon }
+    if not offer or not Wallet.cost(offer.diamondCost, offer.amount) then return item end
+    item.unit, item.quantity = offer.diamondCost, offer.amount
+    item.override = offer.rapOverride
+    if not item.override then
+        item.readRap = Rap.reader({ class = offer.className, name = offer.id, finish = offer.finish })
+    end
+    return item
+end
+
+local function estimate(item)
+    if not item.unit then return item.text end
+    local rap = item.override or item.sampleRap
+    if item.readRap then
+        local ok, value = pcall(item.readRap)
+        if ok then rap = value end
+    end
+    local value = Wallet.cost(rap, item.quantity)
+    if not value then return item.text .. "\nRAP unavailable / P&L unavailable" end
+
+    local paid = item.unit * item.quantity
+    local delta = value - paid
+    local reference = (item.override and "Custom RAP " or "RAP ") .. Prices.describe(rap, item.quantity, value)
+    local line, color = "Break-even at RAP  /  0 gems (0.00%)", 0x96ADCA
+    if delta ~= 0 then
+        local profit = delta > 0
+        local sign = profit and "+" or "-"
+        local percent = math.abs(delta) / paid * 100
+        local rate = if percent < 0.005 then "<0.01%" else ("%s%.2f%%"):format(sign, percent)
+        line = ("Est. %s  /  %s%s gems (%s on cost)"):format(
+            profit and "profit" or "loss", sign, Prices.amount(math.abs(delta)), rate)
+        color = profit and 0x57E7B8 or 0xFF97A1
+    end
+    return item.text .. "\n" .. reference .. "\n" .. line, color
+end
+
 local function payload(send, event)
     local title = (event.test and "[TEST] " or "") .. "Iceylands | " .. event.key
     local body = { allowed_mentions = { parse = {} } }
@@ -105,19 +147,27 @@ local function payload(send, event)
         local ok, resolved = pcall(Images.resolve, send, items)
         if ok then urls = resolved end
     end
-    if urls and next(urls) then
-        body.embeds = {}
+    local content = event.text
+    if items and #items > 0 then
+        local lines = {}
+        if urls and next(urls) then body.embeds = {} end
         for i, item in ipairs(items) do
-            table.insert(body.embeds, {
-                title = i == 1 and title or nil,
-                description = item.text,
-                color = event.key == "Purchases" and 0x57E7B8 or 0x74DFFF,
-                thumbnail = urls[i] and { url = urls[i] } or nil,
-            })
+            local text, color = estimate(item)
+            if item.extra then text ..= "\n" .. item.extra end
+            if body.embeds then
+                table.insert(body.embeds, {
+                    title = i == 1 and title or nil,
+                    description = text,
+                    color = color or (event.key == "Purchases" and 0x57E7B8 or 0x74DFFF),
+                    thumbnail = urls[i] and { url = urls[i] } or nil,
+                })
+            else
+                table.insert(lines, text)
+            end
         end
-    else
-        body.content = "**" .. title .. "**\n" .. event.text
+        if not body.embeds then content = table.concat(lines, "\n\n") end
     end
+    if not body.embeds then body.content = "**" .. title .. "**\n" .. content end
     return Http:JSONEncode(body)
 end
 
@@ -220,7 +270,7 @@ local FIND_LIMIT = 4096
 function Webhooks:EmitFinds(matches, describe)
     if self.Stopped or not self.Routes["Item found"] then return false end
     local history = self.FindHistory or { prices = {}, keys = {}, cursor = 1 }
-    local pending, lines, items = {}, {}, {}
+    local pending, items = {}, {}
     local count = 0
     for _, match in ipairs(matches) do
         local offer = match.offer
@@ -230,18 +280,13 @@ function Webhooks:EmitFinds(matches, describe)
             count += 1
             if count <= 5 then
                 local text, icon = describe(match)
-                table.insert(lines, text)
-                table.insert(items, { text = text, icon = icon })
+                table.insert(items, Webhooks.item(text, icon, offer))
             end
         end
     end
     if count == 0 then return false end
-    if count > 5 then
-        local extra = ("+%d more listings"):format(count - 5)
-        table.insert(lines, extra)
-        items[5].text ..= "\n" .. extra
-    end
-    if not self:Emit("Item found", table.concat(lines, "\n"), items) then return false end
+    if count > 5 then items[5].extra = ("+%d more listings"):format(count - 5) end
+    if not self:Emit("Item found", nil, items) then return false end
     self.FindHistory = history
     for key, price in pairs(pending) do
         if not history.prices[key] then
@@ -258,16 +303,19 @@ end
 function Webhooks.sample(key, catalog)
     if key == "Warnings" then return "Hopping in 3s if no matches appear. Stop auto hop to stay." end
     local entry = catalog and catalog.entry and catalog.entry("Exclusive Egg 75", "Egg")
-    local text, icon
+    local name, icon, unit, quantity, sampleRap
     if entry and entry.icon then
-        text = (entry.name or "Exclusive Glitter Egg") .. " x4  /  156M each  /  624M total"
-        icon = entry.icon
+        name = entry.name or "Exclusive Glitter Egg"
+        icon, unit, quantity, sampleRap = entry.icon, 156e6, 4, 170e6
     else
         -- A native tier icon is available even before the catalog finishes loading.
-        text, icon = "Huge pet x1  /  25M", "rbxassetid://17846631169"
+        name, icon = "Huge pet", "rbxassetid://17846631169"
+        unit, quantity, sampleRap = 25e6, 1, 23e6
     end
+    local text = ("%s x%d  /  %s"):format(name, quantity, Prices.describe(unit, quantity, unit * quantity))
     if key == "Purchases" then text = "Bought " .. text end
-    return text, { { text = text, icon = icon } }
+    local item = { text = text, icon = icon, unit = unit, quantity = quantity, sampleRap = sampleRap }
+    return estimate(item), { item }
 end
 
 function Webhooks:Test(key, catalog)

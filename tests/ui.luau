@@ -1231,14 +1231,17 @@ do
             active.Catalog.entry = function()
                 return { icon = "rbxassetid://77", goldenIcon = "https://tr.rbxcdn.com/gold/Png" }
             end
+            rapPrices["Cat/1"] = 80
             active.Toasts:Push("Bought Golden Cat", "success", "Purchases", {
-                id = "Cat", className = "Pet", finish = "Golden",
+                id = "Cat", className = "Pet", finish = "Golden", amount = 1, diamondCost = 100,
             })
             assert(active.Toasts.Visible[#active.Toasts.Visible]:FindFirstChild("CatalogImage", true).Image
                 == "https://tr.rbxcdn.com/gold/Png")
             local receipt = serde.decode("json", sent[1].Body).embeds[1]
             assert(receipt.thumbnail.url == "https://tr.rbxcdn.com/gold/Png")
-            assert(receipt.description == "Bought Golden Cat")
+            assert(receipt.description:find("Bought Golden Cat", 1, true))
+            assert(receipt.description:find("RAP 80", 1, true) and receipt.description:find("-20 gems (-20.00%", 1, true))
+            rapPrices["Cat/1"] = nil
             assert(coroutine.resume(latestThread))
             table.clear(sent)
             click("", find("TextLabel", "Purchases", root).Parent)
@@ -1264,7 +1267,9 @@ do
             } }
         end
         matches[10].offer.name = "Last Egg"
+        rapPrices["Exclusive Egg 75/Egg"] = 170e6
         update(matches)
+        rapPrices["Exclusive Egg 75/Egg"] = nil
         local banner = assert(active.Window.Root:FindFirstChild("HopMatches"))
         assert(not banner.Visible, "hide the banner while expanded or Auto hop is off")
         if active.State.HopEnabled then
@@ -1294,6 +1299,7 @@ do
             local embeds = serde.decode("json", sent[1].Body).embeds
             assert(#embeds == 5 and embeds[1].thumbnail.url == "https://tr.rbxcdn.com/egg/Png")
             assert(embeds[5].description:find("5 more listings"))
+            assert(embeds[1].description:find("+56M gems (+8.97% on cost)", 1, true))
         else
             assert(#sent == 0)
         end
