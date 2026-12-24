@@ -14,11 +14,11 @@ local json = {
     JSONEncode = function(_, value) return require("@lune/serde").encode("json", value) end,
 }
 
-local types = {}
+local types, directory, now = {}, {}, 0
 local mockGame = {
     GetService = function(_, service)
         if service == "Players" then return { LocalPlayer = { UserId = 1 } } end
-        if service == "ReplicatedStorage" then return { Library = { Items = { Types = types } } } end
+        if service == "ReplicatedStorage" then return { Library = { Items = { Types = types }, Directory = directory } } end
         assert(service == "HttpService")
         return json
     end,
@@ -34,6 +34,7 @@ local function loadModule(path)
             return modules[key] or loadModule(key)
         end } },
         game = mockGame,
+        os = if path == "src/core/Booths.lua" then { clock = function() return now end } else os,
         isfile = function(path) return disk[path] ~= nil end,
         readfile = function(path) return disk[path] end,
         isfolder = function() return true end,
@@ -173,6 +174,7 @@ do
     local other = child("Model", folder)
     other:SetAttribute("Owner", 84)
     local readable, mixed = scan()
+    assert(readable[1].booth == booth, "retain the exact booth model for the outline")
     assert(#readable == 1 and readable[1].id == "Cat" and not mixed.complete and mixed.ready == 1 and mixed.total == 2)
     other:Destroy()
     for i = 1, 20 do
@@ -330,17 +332,20 @@ do
     assert(Booths.itemMatch({ tier = "Titanic", variants = { "Normal", "Golden", "Shiny", "Shiny Golden", "Shiny Rainbow" } }, shinyTitanic) == true,
         "match: broad variant list")
 
-    -- Exclusive tiers: matched through the pet directory exclusiveLevel, not
-    -- the name. Resolvers are injectable for tests; live uses RS.Library.Directory.Pets.
-    Booths.setExclusiveResolver(function(id)
-        local levels = {
-            ["Tokusatsu Sabertooth"] = 1,
-            ["Sock Corgi"] = 2,
-            ["Anime Agony"] = 3,
-        }
-        return levels[id]
-    end)
     local exclusive85 = { tier = "Exclusive 85", class = "Pet" }
+    local pet = offer("x1", "Tokusatsu Sabertooth", "Pet", 50)
+    assert(not Booths.itemMatch(exclusive85, pet), "no directory at startup")
+    now += 4
+    directory.Pets = {}
+    assert(not Booths.itemMatch(exclusive85, pet), "empty directory stays retryable")
+    now += 4
+    directory.Pets = {
+        ["Tokusatsu Sabertooth"] = { exclusiveLevel = 1, name = "Shared" },
+        ["Sock Corgi"] = { exclusiveLevel = "2", name = "Shared" },
+        ["Anime Agony"] = { exclusiveLevel = 3, name = "Anime Agony" },
+        ["Regular"] = { name = "Cat" },
+        ["Wrong"] = { exclusiveLevel = 4 },
+    }
     assert(Booths.itemMatch(exclusive85, offer("x1", "Tokusatsu Sabertooth", "Pet", 50)) == true,
         "match: exclusive 85 rule hits a level 1 pet")
     assert(Booths.itemMatch({ tier = "Exclusive 90", class = "Pet" }, offer("x2", "Sock Corgi", "Pet", 50)) == true,
@@ -357,7 +362,13 @@ do
     assert(Booths.itemMatch({ tier = "Exclusive 95", class = "Pet" },
         { uid = "x7", id = "unknown-id", name = "Anime Agony", className = "Pet", diamondCost = 50 }),
         "match: exclusive rule accepts the display name when the id is unknown")
-    Booths.setExclusiveResolver(nil)
+    local exclusive95 = { tier = "Exclusive 95" }
+    for _, wrong in ipairs({ "Regular", "Sock Corgi", "Wrong" }) do
+        assert(not Booths.itemMatch(exclusive95, { className = "Pet", id = wrong, name = "Anime Agony" }))
+    end
+    assert(not Booths.itemMatch(exclusive85, { className = "Pet", id = "Missing", name = "Shared" }))
+    assert(not Booths.itemMatch({ tier = "Exclusive 85", finish = "Golden" }, pet))
+    assert(Booths.itemMatch({ tier = "Exclusive 85", variants = { "Normal", "Rainbow" } }, pet))
 
     -- Preset-shaped targets (name+uid identity) keep working with variants.
     assert(Booths.itemMatch({ name = "Titanic Dragon", uid = "u8", variants = { "Golden" } }, goldenTitanic) == true,
@@ -366,8 +377,7 @@ do
         "match: identity target with finish rejects normal")
 end
 
--- The cycle: budget-gated purchases in Single mode, one toast per found
--- listing in Manual mode, and the plaza gate never blocking a hop.
+-- Both modes publish all matching offers before any purchase response.
 do
     local Wallet = modules["src/core/Wallet.lua"]
     local Booths = modules["src/core/Booths.lua"]
@@ -378,6 +388,8 @@ do
     local hops = 0
     local scanner = Scanner.new({ Push = function(_, message) toasts[#toasts + 1] = message end })
 
+    local displayed
+    scanner.onMatches = function(matches) displayed = matches end
     Wallet.read = function() return 5_500_000 end
     Booths.readyListings = function()
         return {
@@ -402,10 +414,11 @@ do
         AutoBuy = true, HopEnabled = false,
     })
     scanner:cycle()
+    assert(displayed and #displayed == 2, "Auto buy shows both matching offers")
     assert(#purchases == 2 and purchases[1] == "aaa111" and purchases[2] == "bbb222", "cycle: both unit prices qualify")
     assert(scanner.sessionSpend == 5_000_000, "cycle: session spend includes every unit")
 
-    -- Manual mode toasts instead of buying, once per listing per server.
+    -- Manual feedback uses the same prices and quantities without buying.
     toasts, purchases = {}, {}
     scanner:setState({
         Mode = "Single", Single = { name = target.name, class = "Pet", maxGems = 3_500_000 },
@@ -414,11 +427,14 @@ do
     })
     scanner:cycle()
     assert(#purchases == 0, "cycle: manual mode buys nothing")
-    assert(#toasts == 2, "cycle: manual mode toasts every matching listing")
-    assert(toasts[1] == "Found Titanic Dragon x1  •  2M", "cycle: toast carries name, amount and price")
-    assert(toasts[2] == "Found Titanic Dragon x2  •  1.5M each  /  3M total", "cycle: toast uses the stacked cost")
+    assert(#displayed == 2 and #toasts == 0, "one snapshot instead of separate alerts")
+    assert(displayed[1].offer.uid == "aaa111" and displayed[1].cost == 2_000_000)
+    assert(displayed[2].offer.amount == 2 and displayed[2].cost == 3_000_000)
+    scanner:setInTransit(true)
+    assert(displayed == nil)
+    scanner:setInTransit(false)
     scanner:cycle()
-    assert(#toasts == 2, "cycle: manual toast is deduped per listing on the same server")
+    assert(#displayed == 2)
 
     -- A single empty scan must start a wait, regardless of plaza population.
     local before = hops
@@ -440,7 +456,9 @@ do
         AutoBuy = false, HopEnabled = false,
     })
     scanner:cycle()
-    assert(#toasts == 2, "cycle: fresh server toasts again after hop")
+    assert(#displayed == 2, "fresh server displays its own matches")
+    scanner:stop()
+    assert(displayed == nil)
 end
 
 -- Preset validation for the new fields: tiers, finishes, variant lists.

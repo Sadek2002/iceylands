@@ -205,6 +205,9 @@ assert(not Presets.Items({ { tier = "Huge", maxGems = 1, variants = { "Golden", 
 assert(Presets.Items({ { tier = "Exclusive 85", maxGems = 50 },
     { tier = "Exclusive 90", maxGems = 60 }, { tier = "Exclusive 95", maxGems = 70 } }))
 assert(not Presets.Items({ { tier = "Exclusive 80", maxGems = 50 } }))
+assert(not Presets.Items({ { tier = "Exclusive 85", class = "Egg", maxGems = 50 } }))
+local exclusive = Presets.Target({ tier = "Exclusive 95", class = "Pet", maxGems = 100 })
+assert(exclusive and exclusive.tier == "Exclusive 95" and not exclusive.finish)
 for _, invalid in ipairs({ {}, { [2] = "Golden" }, { "Golden", extra = "Normal" }, { "Gold" } }) do
     assert(not Presets.Items({ cat(invalid) }))
 end

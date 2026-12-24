@@ -351,7 +351,13 @@ for _, autoBuy in ipairs({ false, true }) do
     scanner = fresh()
     scanner.state.AutoBuy, scanner.state.HopEnabled, scanner.state.HopDelay = autoBuy, true, 7
     rows = { offer("first", 10), offer("second", 20), offer("too high", 101) }
+    local shown, beforeCharge
+    scanner.onMatches = function(matches)
+        shown, beforeCharge = matches, charges
+    end
     local found = scanner:cycle()
+    assert(beforeCharge == 0 and #shown == 2, "both modes show price matches before any purchase")
+    assert(shown[1].offer.uid == "first" and shown[2].offer.uid == "second")
     assert(found.present and found.eligible == 2 and not scanner.idleSince)
     assert(charges == (if autoBuy then 2 else 0))
     assert(scanner.sessionSpend == (if autoBuy then 30 else 0))
@@ -364,6 +370,7 @@ for _, autoBuy in ipairs({ false, true }) do
     rows = { offer("too high", 101) }
     clock += 0.5
     assert(not scanner:cycle().present and scanner.idleSince == clock)
+    assert(#shown == 0, "an over-cap listing cannot keep an outline")
     clock += 6.5
     scanner:cycle()
     assert(hops == 0)

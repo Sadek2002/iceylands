@@ -182,8 +182,6 @@ function Main.Start()
     local config = Config.new()
     local toasts = Notifications.new(root)
 
-    local LowDetail = Runtime.LoadModule("src/core/LowDetail.lua")
-
     local services = {
         Player = player,
         Config = config,
@@ -192,7 +190,6 @@ function Main.Start()
         SnipingTab = Sniping.Mount,
         Toasts = toasts,
         State = config:Load(config.Active),
-        LowDetail = LowDetail,
     }
     toasts:Configure(services)
 
