@@ -9,10 +9,19 @@ local tiers = {
     ["Exclusive 95"] = "All 95% Exclusives",
 }
 local tierOrder = { "Titanic", "Huge", "Gargantuan", "Exclusive 85", "Exclusive 90", "Exclusive 95" }
+-- The game's own pet-tier icons (RS.Library.Client.UI.ItemUI.Pet): star markers for
+-- the Exclusive percentages, a Huge badge, the gold Titanic crown and the
+-- Gargantuan paw print.
+local tierIcons = {
+    Titanic = "rbxassetid://15200206892", Huge = "rbxassetid://17846631169",
+    Gargantuan = "rbxassetid://107212846292795", ["Exclusive 85"] = "rbxassetid://17846631605",
+    ["Exclusive 90"] = "rbxassetid://17846631442", ["Exclusive 95"] = "rbxassetid://17846631307",
+}
 
 function Picker.describe(app, item)
     local entry = app.Catalog and item.name and app.Catalog.entry(item.name, item.class)
-    return (entry and entry.name) or item.name or item.uid or tiers[item.tier], entry and entry.icon
+    local icon = (entry and entry.icon) or (item.tier and tierIcons[item.tier])
+    return (entry and entry.name) or item.name or item.uid or tiers[item.tier], icon
 end
 
 function Picker.finishLabel(item)
@@ -133,7 +142,7 @@ function Picker.mount(list, app, choose, options)
             for _, tier in ipairs(tierOrder) do
                 if tiers[tier]:lower():find(query, 1, true) then
                     count += 1
-                    option(count, tiers[tier], "Pet", nil, { tier = tier, class = "Pet", finish = "Normal" })
+                    option(count, tiers[tier], "Pet", tierIcons[tier], { tier = tier, class = "Pet", finish = "Normal" })
                 end
             end
             tiersHeading.Visible = count > 0
