@@ -148,7 +148,7 @@ local environment = {
     end },
     TweenInfo = { new = function(duration) return { duration = duration } end },
 }
-for _, key in ipairs({ "Vector2", "UDim", "UDim2", "Color3", "ColorSequence", "Enum", "typeof" }) do
+for _, key in ipairs({ "Vector2", "UDim", "UDim2", "Color3", "ColorSequence", "NumberSequence", "NumberSequenceKeypoint", "Enum", "typeof" }) do
     environment[key] = roblox[key]
 end
 local success, failure = pcall(environment.task.spawn, function() error("spawn failure", 0) end)
@@ -306,12 +306,21 @@ end
 -- Verify the same controls at desktop, tablet, landscape and phone sizes.
 do
     local oldSize = gui.AbsoluteSize
-    for _, size in ipairs({ {1440,900}, {900,650}, {844,390}, {390,844}, {320,568} }) do
+    for _, size in ipairs({ {1440,900}, {900,650}, {868,580}, {844,390}, {390,844}, {320,568} }) do
         gui.AbsoluteSize = roblox.Vector2.new(size[1],size[2])
         gui:GetPropertyChangedSignal("AbsoluteSize").fire()
         local panel = window.Frame
         assert(panel.BackgroundTransparency == 0 and window.Rail.BackgroundTransparency == 0)
-        assert(panel:FindFirstChild("WindowHeader").BackgroundTransparency == 0)
+        local header = panel:FindFirstChild("WindowHeader")
+        assert(header.BackgroundTransparency == 0)
+        -- In the short layout the top of the header fill crosses the scan text.
+        for _, child in ipairs(header:GetChildren()) do
+            if child:IsA("Frame") and child.Size.X.Scale == 1 and child.BackgroundTransparency == 0 then
+                assert(child.BorderSizePixel == 0, "header fills must not draw borders through the status row")
+            end
+        end
+        local cap = window.Rail:FindFirstChild("RailCap")
+        assert(cap.BorderSizePixel == 0, "the rail cap must not draw a line through the tab icons")
         assert(window.Tabs.Items.Button.Text == "Watchlist")
         assert(window.Tabs.Items.Icon:IsA("ImageLabel"))
         if size[1] == 1440 then
@@ -554,7 +563,13 @@ assert(#notifications.Visible == 1)
 delayed[#delayed].run()
 assert(#notifications.Visible == 0)
 click("Scan now")
-click("×", notifications.Visible[1])
+do
+    local notice = notifications.Visible[1]
+    local panel = notice:FindFirstChild("ToastCard")
+    assert(panel.BackgroundTransparency == 0 and not panel:FindFirstChildWhichIsA("GuiButton", true))
+    assert(panel:FindFirstChild("Countdown", true) and panel:FindFirstChild("BellIcon", true))
+    delayed[#delayed].run()
+end
 assert(#notifications.Visible == 0)
 click("Settings")
 click("", label("Alert sounds").Parent)
@@ -1184,6 +1199,8 @@ do
             active.Toasts:Push("Bought Golden Cat", "success", "Purchases", {
                 id = "Cat", className = "Pet", finish = "Golden",
             })
+            assert(active.Toasts.Visible[#active.Toasts.Visible]:FindFirstChild("CatalogImage", true).Image
+                == "https://tr.rbxcdn.com/gold/Png")
             local receipt = serde.decode("json", sent[1].Body).embeds[1]
             assert(receipt.thumbnail.url == "https://tr.rbxcdn.com/gold/Png")
             assert(receipt.description == "Bought Golden Cat")
@@ -1267,7 +1284,8 @@ do
             find("TextLabel", "Hop paused  •  1 match", banner)
             update({ matches[10] })
             find("TextLabel", "Last Egg x4", banner)
-            click("×", holder:FindFirstChild("FoundOffers"))
+            delayed[#delayed].run()
+            assert(not holder:FindFirstChild("FoundOffers"))
             local recorded = #active.Toasts.History
             local prior = active.Webhooks.Emit
             active.Webhooks.Emit = function() error("Reopening a toast must not send a webhook") end
@@ -1275,16 +1293,18 @@ do
             active.Webhooks.Emit = prior
             assert(#active.Toasts.History == recorded)
             local reopened = assert(holder:FindFirstChild("FoundOffers"))
-            find("TextLabel", "1 offer found", reopened)
-            find("TextLabel", "Last Egg x4", reopened)
+            find("TextLabel", "Last Egg", reopened)
+            find("TextLabel", "4 available  •  156M each", reopened)
         end
         update({})
         assert(not banner.Visible and not active.Window.Matches)
         assert(not stall:FindFirstChild("IceylandsMatch"))
         update({ matches[1] })
         local single = assert(holder:FindFirstChild("FoundOffers"))
-        find("TextLabel", "1 offer found", single)
-        click("×", single)
+        find("TextLabel", "Glitter Egg", single)
+        assert(single:FindFirstChild("CatalogImage", true).Image == "rbxassetid://75")
+        assert(not single:FindFirstChildWhichIsA("GuiButton", true))
+        delayed[#delayed].run()
         update({ matches[1] })
         assert(not holder:FindFirstChild("FoundOffers"), "dismissal lasts for this listing")
         if active.State.HopEnabled then
@@ -1377,6 +1397,10 @@ click("Gold")
 editField("RAP", "105M")
 click("Save changes")
 assert(studio.State.Items[1].rap == 105e6 and studio.State.Items[1].finish == "Shiny Golden")
+do
+    local badge = find("TextLabel", "Shiny Gold", named("WatchRows"))
+    assert(badge.Parent:FindFirstChild("VariantBase"):FindFirstChild("ShinySheen"))
+end
 click("Budget")
 editField("Maximum session spending", "500M")
 editField("Minimum gem reserve", "100M")
@@ -1384,10 +1408,40 @@ click("Apply limits")
 assert(studio.State.SessionCap == 500e6 and studio.State.Reserve == 100e6)
 click("Save preset")
 assert(studio.Config.Profiles.Default.Items[1].rap == 105e6)
+do
+    local notices = studio.Toasts.Visible
+    local save = notices[#notices]
+    find("TextLabel", "Default  •  1 watchlist rule", save)
+    assert(save:FindFirstChild("CheckIcon", true))
+    local first = delayed[#delayed]
+    studio.Toasts:Push("Pending", nil, "Hop pending")
+    local stale = delayed[#delayed]
+    studio.Toasts:Push("Replacement", nil, "Hop pending")
+    stale.run()
+    first.run()
+    assert(#notices == 1 and notices[1].Name == "HopWarning")
+    find("TextLabel", "Replacement", notices[1])
+    assert(notices[1]:FindFirstChild("HopIcon", true))
+    studio.Toasts:ClearHop()
+    studio.Toasts:Push("Receipt", "success", "Purchases", {
+        id = "Glitter Egg", className = "Egg", amount = 4, diamondCost = 156e6,
+    })
+    find("TextLabel", "Bought 4 × Glitter Egg", notices[1])
+    find("TextLabel", "156M each  /  624M total", notices[1])
+    assert(notices[1]:FindFirstChild("ListingIcon", true).Text == "G")
+    delayed[#delayed].run()
+end
 click("Settings")
 click("", label("Low detail mode").Parent)
 assert(studio.LowDetail and studio.Window.Backdrop.Visible and gui:GetAttribute("LowDetailActive"))
 assert(studio.Toasts:_reducedMotion() and graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.QualityLevel1)
+studio.Toasts:Push("Low detail")
+do
+    local low = studio.Toasts.Visible[#studio.Toasts.Visible]
+    assert(not low:FindFirstChild("Countdown", true))
+    delayed[#delayed].run()
+    assert(not low.Parent)
+end
 studio.Window:Toggle()
 assert(studio.Window.Restore.Visible and studio.Window.Backdrop.Visible)
 click("Restore graphics")
@@ -1483,6 +1537,25 @@ do
     named("Prices_Huge").Activated.fire()
     click("Per variant")
     local finishes = loadModule("src/core/Presets.lua").Finishes
+    local function badge(name)
+        return find("TextLabel", name, named("Inspector"))
+    end
+    local function base(name)
+        return assert(badge(name).Parent:FindFirstChild("VariantBase"))
+    end
+    assert(base("Shiny Golden").BackgroundColor3 == badge("Golden").BackgroundColor3)
+    assert(badge("Shiny Golden").TextColor3 == badge("Golden").TextColor3)
+    local rainbow = base("Rainbow"):FindFirstChildOfClass("UIGradient")
+    local layered = base("Shiny Rainbow"):FindFirstChildOfClass("UIGradient")
+    assert(layered.Rotation == rainbow.Rotation and layered.Color == rainbow.Color)
+    assert(not base("Rainbow"):FindFirstChild("ShinySheen"))
+    assert(base("Shiny"):FindFirstChildOfClass("UIGradient").Rotation == 65)
+    for _, name in ipairs({ "Shiny Golden", "Shiny Rainbow" }) do
+        local sheen = base(name):FindFirstChild("ShinySheen")
+        local points = sheen:FindFirstChildOfClass("UIGradient").Transparency.Keypoints
+        assert(points[3].Value > 0 and points[3].Value < points[1].Value)
+        assert(base(name):FindFirstChildOfClass("UIStroke") and badge(name).ZIndex > base(name).ZIndex)
+    end
     for i, name in ipairs(finishes) do editField(name, i .. "M") end
     click("Apply prices")
     assert(#studio.State.Items == 6)
