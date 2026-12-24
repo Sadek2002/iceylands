@@ -1,6 +1,5 @@
 local Runtime = _G.IceylandsLoader
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
-local colors = Runtime.LoadModule("src/shared/Theme.lua").Colors
 
 local Snowflake = { Diameter = 64 }
 local diameter = Snowflake.Diameter
@@ -9,15 +8,8 @@ local center = Vector2.new(0.5, 0.5)
 function Snowflake.decorate(circle)
     circle.AnchorPoint = center
     circle.Size = UDim2.fromOffset(diameter, diameter)
-    circle.BackgroundColor3 = colors.Background
-    circle.BackgroundTransparency = 0.46
     circle.ZIndex = 3
-    Layout.Round(circle, diameter)
-
-    local ring = Instance.new("UIStroke", circle)
-    ring.Color = colors.Text
-    ring.Transparency = 0.48
-    ring.Thickness = 1.5
+    local ring = Layout.FloatingSurface(circle, 0.46)
 
     -- Six rounded arms drawn in the UI so the icon also works offline.
     local snow = Layout.Row(circle, diameter)
