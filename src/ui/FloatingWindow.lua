@@ -1,5 +1,4 @@
 local Input = game:GetService("UserInputService")
-local GuiService = game:GetService("GuiService")
 local TweenService = game:GetService("TweenService")
 local Runtime = _G.IceylandsLoader
 local Snowflake = Runtime.LoadModule("src/ui/Snowflake.lua")
@@ -23,7 +22,6 @@ local function makeIcon(root)
 end
 
 local function snowTrail(root, drag, position, zoom)
-    if GuiService.ReducedMotionEnabled then return end
     local offset = position - drag.lastPoint
     local now = os.clock()
     if offset.Magnitude < 12 or now < drag.nextSnow then return end
@@ -69,7 +67,7 @@ function FloatingWindow.attach(root, frame, header, options)
     local connections = {}
     local scale = 1
     local function reduced()
-        return GuiService.ReducedMotionEnabled or (options and (options.LowDetail or (options.State and options.State.Motion == false)))
+        return (options and options.LowDetail) or not Snowflake.motionEnabled(options and options.State)
     end
 
     local function feedback()
@@ -195,7 +193,7 @@ function FloatingWindow.attach(root, frame, header, options)
         drag.moved = true
         if drag.target == icon then
             iconPosition = constrain(drag.origin + delta, viewport, iconSize)
-            if not reduced() then snowTrail(root, drag, iconPosition, zoom) end
+            if Snowflake.motionEnabled(options and options.State) then snowTrail(root, drag, iconPosition, zoom) end
         else
             windowPosition = constrain(drag.origin + delta, viewport, windowSize)
         end

@@ -1167,6 +1167,32 @@ do
     resize(7680, 4320, 144)
     resize(390, 844, 64)
 end
+do
+    window:SetLowDetail(true, true)
+    assert(window.Backdrop.Visible and icon.Visible)
+    checkSnow(window, false)
+    local function dragTo(x)
+        local contact = press(touch)
+        contact.Position = roblox.Vector2.new(x, 400)
+        controls.InputChanged.fire(contact)
+        release(contact)
+    end
+    local before = pixels
+    dragTo(90)
+    assert(pixels == before + 2, "low detail must keep the launcher trail")
+    app.State.Motion = false
+    window:Refresh()
+    dragTo(250)
+    assert(pixels == before + 2, "Motion off must stop the launcher trail")
+    window:Toggle()
+    checkSnow(window, false)
+    app.State.Motion = true
+    window:Refresh()
+    checkSnow(window, true)
+    window:SetLowDetail(false, true)
+    checkSnow(window, true)
+    window:Toggle()
+end
 print("Dragging, snow cleanup, bounds, tap, focus loss, reversal and reduced motion passed")
 
 -- Exercise startup with a simulated transfer, without any live services.
@@ -1468,7 +1494,7 @@ do
     checkSnow(testApp.Window, true)
     local sheets = testApp.Window.Frame:FindFirstChild("WindowSnow"):GetChildren()
     testApp.Window:SetLowDetail(true)
-    checkSnow(testApp.Window, false)
+    checkSnow(testApp.Window, true)
     assert(graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.QualityLevel1)
     root.Destroying.fire()
     for _, strip in ipairs(sheets) do assert(not snowLoops[strip]) end
