@@ -33,7 +33,7 @@ end
 function Config.snapshot(data)
     local state, err = validate(data)
     if not state then return nil, err end
-    local text, reason = encode(state)
+    local text, reason = encode(Presets.forStorage(state))
     if not text then return nil, reason end
     return state, text
 end
@@ -66,7 +66,9 @@ end
 
 -- Only bytes validated on load or verified after our own write are trusted.
 local function persist(self, profiles, active)
-    local text = HttpService:JSONEncode({ active = active, profiles = profiles })
+    local stored = {}
+    for name, profile in pairs(profiles) do stored[name] = Presets.forStorage(profile) end
+    local text = HttpService:JSONEncode({ active = active, profiles = stored })
     if not isfolder(Constants.Folder) then makefolder(Constants.Folder) end
     local previous = self.Revision
     local function unchanged()
@@ -291,7 +293,7 @@ function Config.ExportPreset(name, state)
     if not settings then return nil, err end
     local items = settings.Items
     settings.Items = nil
-    return encode({ Name = clean, Items = items, Settings = settings })
+    return encode({ Name = clean, Items = items, Settings = Presets.forStorage(settings) })
 end
 
 function Config:PreviewPreset(text, current)

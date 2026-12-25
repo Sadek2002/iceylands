@@ -11,8 +11,8 @@ function Targets.blockReason(state)
         if state.Single and state.Single.partial and state.AutoBuy then
             return "Choose an exact target or switch to Manual."
         end
-        if not Targets.usable(state.Single, state.AutoBuy) then
-            return "Set a Single Item target first."
+        if not Targets.usable(state.Single, state.AutoBuy) or not state.Items or not table.find(state.Items, state.Single) then
+            return "Choose an enabled watchlist rule first."
         end
         return nil
     end

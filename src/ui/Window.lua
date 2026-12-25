@@ -14,6 +14,7 @@ local GuiService = game:GetService("GuiService")
 local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 
 local LowDetail = Runtime.LoadModule("src/core/LowDetail.lua")
+local Presets = Runtime.LoadModule("src/core/Presets.lua")
 local Targets = Runtime.LoadModule("src/core/Targets.lua")
 local Window = {}
 Window.__index = Window
@@ -216,6 +217,7 @@ end
 
 function Window:RulesChanged()
     local app = self.Services
+    Presets.linkSingle(app.State)
     local reason = Targets.pauseIfInvalid(app.State)
     if app.Scanner then app.Scanner:setState(app.State) end
     if reason then app.Toasts:Push("Auto hop turned off. " .. reason) end

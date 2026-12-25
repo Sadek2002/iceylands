@@ -79,6 +79,8 @@ function Sniping.Mount(page, services)
     end, "primary")
     Frost.action(scan, "Scan", 14)
     local function hopNow()
+        local reason = state.Mode == "Single" and Targets.blockReason(state)
+        if reason then services.Toasts:Push(reason) return end
         local scanner = services.Scanner
         if not scanner then
             services.Toasts:Push("Scanner unavailable")
@@ -181,7 +183,7 @@ function Sniping.Mount(page, services)
         if state.Mode ~= "Single" then
             routeLabel.Text = "Plaza hop • checks a different server in this plaza (Item List mode)"
         elseif not state.Single then
-            routeLabel.Text = "Set a target to choose the hop route."
+            routeLabel.Text = "Select a watchlist rule to choose the hop route."
         elseif not state.Single.name then
             routeLabel.Text = "Plaza hop • checks a different server for the selected tier"
         else

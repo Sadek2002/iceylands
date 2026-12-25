@@ -641,7 +641,7 @@ assert(plays == 3 and notifications.Sound == notifications.Holder:FindFirstChild
 assert(delayed[#delayed].seconds == 12)
 delayed[#delayed].run()
 app.State.ToastDuration = 6
--- Copy a specific saved finish, then edit its independent price.
+-- Select an existing rule by finish without creating a second price.
 table.insert(app.State.Items, { name = "Robot", finish = "Rainbow", class = "Pet", maxGems = 7e6 })
 assert(not label("Include watchlist").Parent.Visible)
 click("Single Item")
@@ -652,68 +652,75 @@ local savedSelection = assert(config.Import(assert(config.Export(app.State)), ap
 assert(savedSelection.IncludeWatchlist == false)
 click("", label("Include watchlist").Parent)
 assert(app.State.IncludeWatchlist and not app.State.Single)
-click("Copy from Items")
-click("Choose", label("7M  Pet / Rainbow").Parent)
-assert(not app.State.Single)
-fill("Max per item", "8M")
-click("Set target")
-assert(app.State.Single.finish == "Rainbow" and app.State.Single.maxGems == 8e6)
-assert(app.State.Items[3].maxGems == 7e6)
-table.remove(app.State.Items)
-click("Clear")
--- Single Item must distinguish identical IDs and labels across categories.
+do
+    click("Select item")
+    label("Pet  /  Rainbow").Parent.Activated.fire()
+    assert(app.State.Single == app.State.Items[3])
+    assert(app.State.Single.finish == "Rainbow" and app.State.Single.maxGems == 7e6)
+    label("Max 7M gems")
+    assert(not pcall(label, "Max per item") and not pcall(find, "TextButton", "Set target"))
+    local updated = table.clone(app.State.Items[3])
+    updated.maxGems = 8e6
+    app.State.Items[3] = updated
+    window:RulesChanged()
+    assert(app.State.Single == updated)
+    window:SelectTab("Sniping")
+    label("Max 8M gems")
+    table.remove(app.State.Items)
+    window:RulesChanged()
+    assert(not app.State.Single)
+    window:SelectTab("Sniping")
+end
+-- Names can collide. Only exact, enabled watchlist rules may be chosen.
 do
     app.PickerQuery = "Robot"
-    local function matchingResult(action, class)
-        click(action)
-        local dialog = assert(gui:FindFirstChild("SingleItemPicker", true))
-        local box = assert(dialog:FindFirstChild("CatalogSearch", true))
-        assert(box.Text == "" and dialog:FindFirstChild("TierGrid", true).Visible)
-        typeText(box, "Matching Name")
-        assert(delayed[#delayed].seconds == 0.12)
-        delayed[#delayed].run()
-        local row = find("TextLabel", class, dialog).Parent
-        find("TextLabel", "Matching Name", row)
-        find("TextLabel", "Shared Identifier", row)
-        return row, box
+    local saved = app.State.Items
+    app.State.Items = {
+        { name = "Shared Identifier", class = "Pet", finish = "Shiny Golden", maxGems = 20300000 },
+        { name = "Shared Identifier", class = "Egg", maxGems = 50e6 },
+        { name = "Disabled egg", class = "Egg", enabled = false, maxGems = 10 },
+        { name = "Partial egg", class = "Egg", partial = true, maxGems = 10 },
+    }
+    for i = 1, 15 do
+        table.insert(app.State.Items, { name = "Extra egg " .. i, class = "Egg", maxGems = 5 })
     end
-    local pet = matchingResult("Select item", "Pet")
+    click("Select item")
+    local dialog = assert(gui:FindFirstChild("SingleItemPicker", true))
+    assert(not pcall(label, "Disabled egg") and not pcall(label, "Partial egg"))
+    click("Next", dialog)
+    find("TextLabel", "Extra egg 15", dialog)
+    click("Previous", dialog)
+    local box = dialog:FindFirstChild("WatchlistSearch", true)
+    typeText(box, "Matching Name")
+    local pet = find("TextLabel", "Pet  /  Shiny Golden  /  Shared Identifier", dialog).Parent
+    find("TextLabel", "Matching Name", pet)
     pet.Activated.fire()
-    label("Pet  /  Shared Identifier")
-    click("Gold")
-    click("", label("Shiny").Parent)
-    fill("Max per item", "20.3M")
-    click("Set target")
     local target = app.State.Single
-    assert(target.name == "Shared Identifier" and target.class == "Pet")
-    assert(target.finish == "Shiny Golden" and target.maxGems == 20.3e6)
-    local stale, box = matchingResult("Change", "Egg")
-    typeText(box, "Robot")
-    stale.Activated.fire()
+    assert(target == app.State.Items[1] and target.maxGems == 20.3e6)
+    click("Change")
     click("Cancel")
-    assert(app.State.Single == target and app.SingleDraft.class == "Pet")
-    local egg = matchingResult("Change", "Egg")
-    egg.Activated.fire()
-    label("Egg  /  Shared Identifier")
-    assert(not app.SingleDraft.finish and not pcall(label, "Shiny"))
-    assert(find("TextBox", nil, label("Max per item").Parent).Text == "")
-    click("Set target")
     assert(app.State.Single == target)
-    fill("Max per item", "50M")
-    click("Set target")
-    assert(app.State.Single.class == "Egg" and app.State.Single.name == "Shared Identifier")
-    assert(app.State.Single.maxGems == 50e6 and not app.State.Single.finish)
-    label("Target: Matching Name / Egg • max 50M")
-    assert(app.PickerQuery == "Robot" and #app.State.Items == 2)
+    click("Change")
+    dialog = gui:FindFirstChild("SingleItemPicker", true)
+    typeText(dialog:FindFirstChild("WatchlistSearch", true), "Shared Identifier")
+    local egg = find("TextLabel", "Egg  /  Shared Identifier", dialog).Parent
+    find("TextLabel", "Matching Name", egg)
+    egg.Activated.fire()
+    assert(app.State.Single == app.State.Items[2] and app.State.Single.maxGems == 50e6)
+    assert(app.PickerQuery == "Robot")
     app.PickerQuery = nil
-    label("Item hop • terminal search first, then a different server if no result")
     click("", find("TextLabel", "Auto hop", window.Content).Parent)
     assert(app.State.HopEnabled)
-    click("Clear")
-    assert(not app.State.HopEnabled and label("Hop delay (s)").Parent.Parent.Visible)
-    assert(not app.State.Single and not app.SingleDraft)
+    app.State.Items[2].enabled = false
+    window:RulesChanged()
+    assert(not app.State.Single and not app.State.HopEnabled)
+    app.State.Items = {}
+    window:SelectTab("Sniping")
+    assert(find("TextButton", "Open watchlist").Visible and not find("TextButton", "Select item").Visible)
+    app.State.Items = saved
+    window:SelectTab("Sniping")
 end
--- Unapplied picks cannot start Auto hop. A saved tier is a complete target.
+-- A saved tier rule is a complete target, including its specific finish.
 do
     local function toggle()
         local button = find("TextButton", "", find("TextLabel", "Auto hop", window.Content).Parent)
@@ -734,73 +741,34 @@ do
         local image = assert(tile:FindFirstChild("CatalogImage", true), name)
         assert(image.Image == "rbxassetid://" .. expectedIcons[name], name)
     end
-    local function pickTier(action, text)
-        click(action)
-        local dialog = assert(gui:FindFirstChild("SingleItemPicker", true))
-        for name in pairs(expectedIcons) do checkIcon(dialog, name) end
-        typeText(dialog:FindFirstChild("CatalogSearch", true), text)
-        delayed[#delayed].run()
-        checkIcon(dialog, text)
-        find("TextLabel", text, dialog).Parent.Activated.fire()
-        checkIcon(window.Content, text)
-    end
     toggle()
     assert(not app.State.HopEnabled)
-    find("TextLabel", "Set a Single Item target first.", find("TextLabel", "Auto hop", window.Content).Parent)
-    pickTier("Select item", "All Huges")
-    click("Rainbow")
-    click("", label("Shiny").Parent)
-    fill("Max per item", "12M")
-    toggle()
-    assert(not app.State.HopEnabled and not app.State.Single)
-    click("Set target")
-    local target = app.State.Single
-    assert(target.tier == "Huge" and target.class == "Pet" and not target.name)
-    assert(target.finish == "Shiny Rainbow" and target.maxGems == 12e6)
-    label("Plaza hop • checks a different server for the selected tier")
-    -- Any replaces the whole finish, including Shiny, without changing the saved target yet.
-    click("Any")
-    assert(not app.SingleDraft.finish and not app.SingleDraft.variants)
-    assert(not label("Shiny").Parent.Visible and label("All six finishes, including Shiny").Visible)
-    assert(app.State.Single.finish == "Shiny Rainbow")
-    local any = find("TextButton", "Any")
-    for _, name in ipairs({ "Normal", "Gold", "Rainbow" }) do
-        assert(find("TextButton", name).BackgroundColor3 ~= any.BackgroundColor3)
+    find("TextLabel", "Choose an enabled watchlist rule first.", find("TextLabel", "Auto hop", window.Content).Parent)
+    local saved = app.State.Items
+    app.State.Items = {}
+    for _, tier in ipairs({ "Huge", "Titanic", "Gargantuan", "Exclusive 85", "Exclusive 90", "Exclusive 95" }) do
+        table.insert(app.State.Items, { tier = tier, class = "Pet", finish = tier == "Huge" and "Shiny Rainbow" or nil, maxGems = 5e6 })
     end
-    click("Gold")
-    assert(app.SingleDraft.finish == "Golden" and label("Shiny").Parent.Visible)
-    assert(find("TextButton", "Gold").BackgroundColor3 ~= any.BackgroundColor3)
-    click("Any")
-    click("Set target")
-    assert(app.State.Single.tier == "Huge" and not app.State.Single.finish and not app.State.Single.variants)
-    label("Target: All Huges / Pet / Any • max 12M")
-    target = app.State.Single
-    app.SingleDraft = nil
-    window:SelectTab("Sniping")
-    assert(not label("Shiny").Parent.Visible)
-    assert(find("TextButton", "Any").TextColor3 == loadModule("src/shared/Theme.lua").Colors.Accent)
+    click("Select item")
+    local dialog = assert(gui:FindFirstChild("SingleItemPicker", true))
+    for name in pairs(expectedIcons) do checkIcon(dialog, name) end
+    typeText(dialog:FindFirstChild("WatchlistSearch", true), "Shiny Rainbow")
+    assert(not pcall(label, "All Titanics"))
+    label("All Huges").Parent.Activated.fire()
+    checkIcon(window.Content, "All Huges")
+    assert(app.State.Single == app.State.Items[1] and app.State.Single.finish == "Shiny Rainbow")
     toggle()
     assert(app.State.HopEnabled)
-    pickTier("Change", "All Gargantuan")
-    assert(app.SingleDraft.tier == "Gargantuan" and app.SingleDraft.finish == "Normal")
-    assert(app.State.Single == target and find("TextBox", nil, label("Max per item").Parent).Text == "")
-    click("Any")
-    assert(not app.SingleDraft.finish and not app.SingleDraft.variants)
-    fill("Max per item", "2B")
-    click("Set target")
-    assert(app.State.Single.tier == "Gargantuan" and app.State.HopEnabled)
-    pickTier("Change", "All 95% Exclusives")
-    assert(app.SingleDraft.tier == "Exclusive 95")
-    click("Any")
-    fill("Max per item", "5M")
-    click("Set target")
-    assert(app.State.Single.tier == "Exclusive 95" and not app.State.Single.finish)
+    click("Change")
+    label("All 95% Exclusives").Parent.Activated.fire()
+    assert(app.State.Single == app.State.Items[6] and not app.State.Single.finish and app.State.HopEnabled)
     click("Item List")
     label("Plaza hop • checks a different server in this plaza (Item List mode)")
     assert(app.State.HopEnabled)
     click("Single Item")
     click("Clear")
-    assert(not app.State.HopEnabled)
+    assert(not app.State.HopEnabled and not app.State.Single)
+    app.State.Items = saved
     click("Item List")
     toggle()
     assert(app.State.HopEnabled)
@@ -966,13 +934,13 @@ click("Gold")
 assert(app.ItemDraft.finish == "Golden")
 click("Close")
 assert(not app.State.Items[1].finish)
--- Copy a tier independently. An empty list cannot borrow the Single target.
+-- Selecting a tier links the actual row.
 click("Sniping")
 click("Single Item")
-click("Copy from Items")
-label("5M  Pet / Any")
-click("Choose", label("All Titanics").Parent)
-click("Set target")
+click("Select item")
+label("Max 5M gems")
+label("All Titanics").Parent.Activated.fire()
+assert(app.State.Single == app.State.Items[1])
 assert(app.State.Single.tier == "Titanic" and app.State.Single.maxGems == 5e6)
 assert(not app.State.Single.finish and not app.State.Single.variants)
 click("Item List")
@@ -1038,7 +1006,7 @@ find("TextLabel", "All Titanics", gui:FindFirstChild("WatchRows", true)).Parent:
 click("Normal")
 click("Save changes")
 click("Save anyway")
-assert(app.State.Items[1].finish == "Normal" and not app.State.Single.finish)
+assert(app.State.Items[1].finish == "Normal" and not app.State.Single)
 find("TextLabel", "All Titanics", gui:FindFirstChild("WatchRows", true)).Parent:FindFirstChild("EditItem").Activated.fire()
 click("Add another finish")
 assert(not app.ItemIndex and app.ItemDraft.finish == "Golden" and not app.ItemDraft.maxGems)
@@ -1213,6 +1181,7 @@ do
                 session.State.HopEnabled = resumed
                 session.State.Mode = "Single"
                 session.State.Single = { name = "Test", class = "Pet", maxGems = 1 }
+                session.State.Items = { session.State.Single }
                 return false
             end,
             bind = function() return noop end,

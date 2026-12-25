@@ -31,7 +31,7 @@ local function save(services, destination, plazaTarget)
     local data = {
         source = game.JobId, destination = destination, user = services.Player.UserId, time = os.time(),
         plazaTarget = plazaTarget,
-        active = services.Config.Active, state = state, dirty = services.Window.Dirty == true,
+        active = services.Config.Active, state = Presets.forStorage(state), dirty = services.Window.Dirty == true,
         lowDetail = services.LowDetail == true, spent = session.spent, ceiling = session.ceiling,
         files = session.files, revision = session.revision,
     }

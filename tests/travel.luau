@@ -93,7 +93,7 @@ a.State.AutoBuy, a.State.HopEnabled = true, true
 assert(a.Config:Save("Watch", a.State))
 a.State.Mode = "Single"
 a.State.Single = { name = "Cat", class = "Pet", maxGems = 25000 }
-a.State.Items = { { name = "Egg", maxGems = 10000, enabled = false } }
+a.State.Items = { { name = "Egg", maxGems = 10000, enabled = false }, a.State.Single }
 a.State.Reserve, a.State.SessionCap = 100000, 50000
 a.State.HopCooldown, a.State.HopDelay = 17, 7
 a.Window.Dirty, a.LowDetail = true, true
@@ -103,6 +103,8 @@ local saved = disk[constants.ConfigFile]
 depart(a, pro)
 -- Exercise the previous UI transfer format on the first change.
 local legacy = serde.decode("json", transfer)
+assert(not legacy.state.Single.maxGems)
+legacy.state.Single.maxGems = 50000
 legacy.state.LowDetail = nil
 legacy.state.IncludeWatchlist = nil
 legacy.state.HopScanInterval = 45
@@ -110,7 +112,7 @@ transfer = serde.encode("json", legacy)
 local b = open("b", pro)
 assert(not b.warning and b.State.AutoBuy and b.State.HopEnabled)
 assert(b.Config.Active == "Watch" and b.Window.Dirty and b.LowDetail and b.State.LowDetail)
-assert(b.State.Mode == "Single" and b.State.Single.maxGems == 25000)
+assert(b.State.Mode == "Single" and b.State.Single.maxGems == 25000 and b.State.Single == b.State.Items[2])
 assert(b.State.IncludeWatchlist == false, "legacy sessions retain their target-only scope")
 assert(b.State.Items[1].name == "Egg" and not b.State.Items[1].enabled)
 assert(b.State.Reserve == 100000 and b.State.SessionCap == 50000)
@@ -184,6 +186,7 @@ assert(changed.Scanner.sessionSpend == 35000)
 local menu = open("menu", normal, 77)
 menu.State.Mode, menu.State.HopEnabled = "Single", true
 menu.State.Single = { name = "Cat", class = "Pet", maxGems = 25000 }
+menu.State.Items = { menu.State.Single }
 menu.State.HopDelay = 7
 assert(menu.Config:Save("Menu", menu.State))
 assert(menu.Scanner.session:reserve(5000) and menu.Scanner.session:settle(true, 45000))
@@ -228,6 +231,7 @@ assert(not guarded.warning and guarded.State.AutoBuy and not guarded.State.HopEn
 local memory = open("h", normal, 84, true)
 memory.State.Mode = "Single"
 memory.State.Single = { tier = "Titanic", class = "Pet", finish = "Normal", maxGems = 100 }
+memory.State.Items = { memory.State.Single }
 memory.State.AutoBuy, memory.State.HopEnabled = true, true
 assert(memory.Scanner.session:reserve(800) and memory.Scanner.session:settle(true, 1000))
 depart(memory, normal)
