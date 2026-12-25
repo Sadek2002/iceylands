@@ -72,9 +72,8 @@ function Picker.identity(parent, app, draft, change)
     if not draft.uid then Layout.Action(card, "Change", 66, 6, change) end
 end
 
-function Picker.mount(list, app, choose, options)
-    local independent = options and options.independent
-    local search = Components.StackedField(list, "Item name", independent and "" or app.PickerQuery or "", "Search name or ID")
+function Picker.mount(list, app, choose)
+    local search = Components.StackedField(list, "Item name", app.PickerQuery or "", "Search name or ID")
     search.Name = "CatalogSearch"
     search.Parent:FindFirstChildOfClass("TextLabel").Visible = false
     search.Parent.Size = UDim2.new(1, 0, 0, 50)
@@ -135,7 +134,7 @@ function Picker.mount(list, app, choose, options)
         if entry.label.Text ~= title or entry.icon ~= icon or entry.tier ~= draft.tier then
             if entry.tile then entry.tile:Destroy() end
             local tier = draft.tier
-            local style = (independent or not tier) and "native" or "animated"
+            local style = tier and "animated" or "native"
             entry.tile = Picker.tile(entry.row, title, icon, tier, tier and 58 or 42, style)
             if tier then
                 entry.tile.Position = UDim2.new(0.5, -29, 0, 10)
@@ -159,7 +158,7 @@ function Picker.mount(list, app, choose, options)
         if not list.Parent then return end
         generation += 1
         local job = generation
-        if not independent then app.PickerQuery = search.Text end
+        app.PickerQuery = search.Text
         local query = search.Text:lower():match("^%s*(.-)%s*$")
         local function current()
             return job == generation and list.Parent ~= nil

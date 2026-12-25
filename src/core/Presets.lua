@@ -184,16 +184,6 @@ local function tierOf(row)
     return row.tier, true
 end
 
--- Validate both editors through the same identity and amount checks.
-function Presets.Target(row)
-    if type(row) ~= "table" or row.enabled == false then return nil, "Invalid target" end
-    local items, err = Presets.Items({ row })
-    if not items then return nil, err end
-    local target = items[1]
-    target.enabled, target.rap = nil, nil
-    return target
-end
-
 function Presets.Draft(item)
     local draft = table.clone(item)
     if item.variants then draft.variants = table.clone(item.variants) end
@@ -212,7 +202,7 @@ function Presets.RuleKey(row)
     return itemKey(row.uid, row.tier, row.class, row.name, row.partial, row.finish, row.variants)
 end
 
-function Presets.Items(rows)
+local function normalizeRows(rows, identityOnly)
     if type(rows) ~= "table" then
         return nil, "Expected an item array"
     end
@@ -237,7 +227,7 @@ function Presets.Items(rows)
         local tier, okTier = tierOf(row)
         local finish, okFinish = finishOf(row)
         local variants, okVariants = variantsOf(row)
-        if not gems or not (uid or name or tier) or (row.partial ~= nil and type(row.partial) ~= "boolean")
+        if (not identityOnly and not gems) or not (uid or name or tier) or (row.partial ~= nil and type(row.partial) ~= "boolean")
             or (row.enabled ~= nil and type(row.enabled) ~= "boolean")
             or (row.name ~= nil and not name) or (row.class ~= nil and not class)
             or (row.uid ~= nil and (not uid or uuid(row.uid) ~= uid))
@@ -268,6 +258,53 @@ function Presets.Items(rows)
             groupPaused = (tier and row.enabled == false and row.groupPaused == true) or nil }
     end
     return result
+end
+
+function Presets.Items(rows)
+    return normalizeRows(rows, false)
+end
+
+function Presets.selectable(rule)
+    return rule.enabled ~= false and not rule.partial and not rule.uid and (rule.name or rule.tier) ~= nil
+end
+
+-- Keep only identity in JSON. Legacy targets can include a separate price,
+-- but the matching watchlist row is the only source of prices and RAP.
+local function identity(row)
+    return { name = row.name, class = row.class, tier = row.tier, finish = row.finish, variants = row.variants }
+end
+
+function Presets.Target(row)
+    if type(row) ~= "table" then return nil, "Invalid target" end
+    local items, err = normalizeRows({ row }, true)
+    if not items then return nil, err end
+    local target = items[1]
+    target.maxGems, target.rap = nil, nil
+    return target
+end
+
+function Presets.forStorage(state)
+    if not state.Single then return state end
+    local copy = table.clone(state)
+    copy.Single = identity(state.Single)
+    return copy
+end
+
+-- Rebind after validation or a watchlist edit, never by position or by display name.
+function Presets.linkSingle(state)
+    local target = state.Single
+    if not target then return end
+    if Presets.selectable(target) then
+        if table.find(state.Items, target) then return end
+        local key = Presets.RuleKey(target)
+        for _, rule in ipairs(state.Items) do
+            if Presets.selectable(rule) and Presets.RuleKey(rule) == key then
+                state.Single = rule
+                return
+            end
+        end
+    end
+    state.Single = nil
 end
 
 -- Import only visible preferences from older filter exports.
@@ -378,6 +415,8 @@ function Presets.Validate(data)
             return nil, "Unexpected preset field"
         end
     end
+    Presets.linkSingle(state)
+    if state.Mode == "Single" and not state.Single then state.HopEnabled = false end
     return state
 end
 

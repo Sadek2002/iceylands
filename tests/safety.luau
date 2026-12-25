@@ -448,6 +448,7 @@ print("Manual and automatic batches with an overpriced listing left behind passe
 scanner = fresh()
 local combined = scanner.state
 combined.Mode, combined.Single = "Single", { name = "Dog", maxGems = 50 }
+table.insert(combined.Items, combined.Single)
 combined.AutoBuy, combined.HopEnabled, combined.IncludeWatchlist = false, true, true
 combined.HopDelay = 7
 rows = {}
@@ -471,8 +472,9 @@ assert(hops == 1 and combined.Single.name == "Dog")
 scanner = fresh()
 local s = scanner.state
 s.Mode, s.IncludeWatchlist = "Single", true
+rows[1].className = "Pet"
 s.Single = { name = "Cat", maxGems = 30 }
-s.Items = { { name = "Cat", maxGems = 60 }, { name = "Other", maxGems = 10 } }
+s.Items = { { name = "Cat", class = "Pet", maxGems = 60 }, { name = "Other", maxGems = 10 }, s.Single }
 assert(not scanner:cycle().present and charges == 0)
 s.Single.maxGems, s.Items[1].maxGems = 60, 30
 assert(not scanner:cycle().present and charges == 0)
@@ -486,6 +488,8 @@ s.Items[2] = { name = "Oth", maxGems = 10, partial = true }
 assert(not Booths.ruleMatch(s, rows[2]))
 s.AutoBuy = false
 assert(Booths.ruleMatch(s, rows[2]) == s.Items[2])
+s.Single = table.clone(s.Single)
+assert(not scanner:cycle().present, "a detached Single target cannot supply its own price")
 s.Single = nil
 assert(not scanner:cycle().present, "a watchlist cannot replace the required Single target")
 print("Combined target and watchlist, cancellation, overlap and partial restrictions passed")
@@ -596,6 +600,7 @@ for _, single in ipairs({ false, true }) do
         scanner.state.HopEnabled, scanner.state.HopDelay = true, 7
         scanner.state.Mode = single and "Single" or "List"
         scanner.state.Single = { name = "Dog", class = "Pet", maxGems = 90 }
+        if single then table.insert(scanner.state.Items, scanner.state.Single) end
         scanner.state.IncludeWatchlist = true
         rows = {}
         local ready, lookups = true, 0
@@ -675,6 +680,7 @@ do
         scanner.state.HopEnabled, scanner.state.HopDelay, scanner.state.AutoBuy = true, 7, false
         scanner.state.Mode = single and "Single" or "List"
         scanner.state.Single = { name = "Dog", class = "Pet", maxGems = 90 }
+        if single then table.insert(scanner.state.Items, scanner.state.Single) end
         scanner.state.IncludeWatchlist = true
         ready, total, lookups, late, rows = count, claimed, 0, false, {}
         missingFolder, lost = false, false

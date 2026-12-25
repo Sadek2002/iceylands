@@ -421,8 +421,9 @@ do
     local target = { name = "Titanic Dragon", class = "Pet" }
 
     -- Each unit fits the price cap. The two purchases together cost exactly 5M.
+    target.maxGems = 2_500_000
     scanner:setState({
-        Mode = "Single", Single = { name = target.name, class = "Pet", maxGems = 2_500_000 },
+        Mode = "Single", Single = target, Items = { target },
         MaxTriesPerListing = 6, Reserve = 500_000, SessionCap = 5_000_000,
         AutoBuy = true, HopEnabled = false,
     })
@@ -433,8 +434,9 @@ do
 
     -- Manual feedback uses the same prices and quantities without buying.
     toasts, purchases = {}, {}
+    target.maxGems = 3_500_000
     scanner:setState({
-        Mode = "Single", Single = { name = target.name, class = "Pet", maxGems = 3_500_000 },
+        Mode = "Single", Single = target, Items = { target },
         MaxTriesPerListing = 6, Reserve = 0, SessionCap = 0,
         AutoBuy = false, HopEnabled = false,
     })
@@ -463,8 +465,9 @@ do
 
     -- Hop clears per-server manual finds.
     toasts = {}
+    target.maxGems = 3_500_000
     scanner:setState({
-        Mode = "Single", Single = { name = target.name, class = "Pet", maxGems = 3_500_000 },
+        Mode = "Single", Single = target, Items = { target },
         MaxTriesPerListing = 6, Reserve = 0, SessionCap = 0,
         AutoBuy = false, HopEnabled = false,
     })
@@ -516,11 +519,12 @@ do
     -- Full preset round-trip keeps the new fields.
     local preset, presetErr = Presets.Validate({
         Single = { name = "Titanic Dragon", class = "Pet", tier = "Titanic", finish = "Golden", maxGems = "20M" },
-        Items = { { tier = "Huge", maxGems = "5M" } },
+        Items = { { tier = "Huge", maxGems = "5M" },
+            { name = "Titanic Dragon", class = "Pet", tier = "Titanic", finish = "Golden", maxGems = "10M" } },
         AutoBuy = false,
     })
     assert(preset and not presetErr, "preset: full preset with variants accepted")
-    assert(preset.Single.finish == "Golden" and preset.AutoBuy == false, "preset: single fields and AutoBuy preserved")
+    assert(preset.Single == preset.Items[2] and preset.Single.maxGems == 10e6 and preset.AutoBuy == false, "preset: single fields and AutoBuy preserved")
 
     -- Defaults stay valid and carry the new AutoBuy switch.
     local defaults, defaultsErr = Presets.Validate(Presets.Defaults())
@@ -531,7 +535,8 @@ do
     local state = Presets.Validate({
         Mode = "List",
         Single = { name = "Titanic Dragon", class = "Pet", tier = "Titanic", finish = "Golden", maxGems = "20M" },
-        Items = { { tier = "Huge", maxGems = "5M" } },
+        Items = { { tier = "Huge", maxGems = "5M" },
+            { name = "Titanic Dragon", class = "Pet", tier = "Titanic", finish = "Golden", maxGems = "10M" } },
         AutoBuy = false,
         HopEnabled = true,
         HopRoute = "Plaza",

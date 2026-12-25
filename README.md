@@ -88,7 +88,7 @@ beside search to see those rows. The default table only shows individual items.
 - Choose **All Huges**, **All Titanics** or **All Gargantuan** for an entire
   pet tier. These rules require the `Pet` category and look for the tier text
   in the display name (or ID if the name is missing). They skip other and
-  unknown categories. Choose **Any** in Watchlist or Single Item to include Normal,
+  unknown categories. Choose **Any** in Watchlist to include Normal,
   Gold, Rainbow, Shiny, Shiny Gold and Shiny Rainbow under one maximum price.
   **Any** clears individual finishes and hides Shiny. Choosing a specific finish
   turns **Any** off. New tier rules still start at Normal.
@@ -130,13 +130,15 @@ New installations start with an empty list. Cold starts, loading a preset and
 importing JSON all pause Auto buy and Auto hop. Review the current rules and
 budget before enabling either setting.
 
-In **Single Item**, click **Select item** or **Change**. Search by name or ID
-and choose the correct category. Results show the ID when it differs from
-the display name. Choose a finish for pets and enter a maximum price. Picking
-a different item or category resets the draft price and finish. You can also
-select **All Huges**, **All Titanics** or **All Gargantuan** here or copy a
-saved tier from Watchlist. A whole tier uses regular hops because there is no
-single item ID to look up.
+In **Single Item**, click **Select item** or **Change** to choose an enabled
+watchlist item or tier. Search by name, ID, category or finish. Selecting a
+row applies it immediately. Only exact named items and tiers are available.
+A tier uses regular hops because it has no single item ID.
+
+Change the maximum price in **Watchlist**. Single Item follows that price
+and the rule's RAP override. **Clear** removes the selection only. Removing
+or disabling the selected rule, or changing its identity or finish, clears
+the selection and pauses Auto hop in Single Item mode.
 
 **Include watchlist** is on by default in Single Item. The selected target
 determines the hop destination. In each server, both the target and enabled
@@ -147,9 +149,9 @@ target is still required. Item List mode also uses the lowest matching cap.
 An older Single Item session already in transit keeps target-only checks
 until you turn on **Include watchlist**.
 
-**Copy from Items** fills the draft with a saved rule's class, finish and price.
-Only **Set target** applies the draft. Changing the watchlist leaves the target
-alone. **Clear** removes the target.
+Presets save the selected rule's identity. Older presets link to the matching
+watchlist rule and ignore the old separate price. If there is no exact match,
+choose a new target before resuming Single Item mode.
 
 **Auto hop** requires an applied Single Item target or at least one enabled
 rule in Item List, depending on the active mode. Partial rules count only in

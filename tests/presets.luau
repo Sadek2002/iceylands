@@ -267,6 +267,35 @@ assert(not session:Save("Failed", state) and not session.Profiles.Failed)
 json.JSONEncode = normalEncode
 print("Large watchlist transfers, validation and persistence passed")
 
+do
+    local snapshot = {
+        Mode = "Single", HopEnabled = true, IncludeWatchlist = false,
+        Single = { class = "Pet", name = "Same", finish = "Golden", maxGems = 99999 },
+        Items = {
+            { class = "Egg", name = "Same", maxGems = 300 },
+            { class = "Pet", name = "Same", finish = "Normal", maxGems = 900 },
+            { class = "Pet", name = "Same", variants = { "Golden" }, maxGems = 700, rap = 1500 },
+        },
+    }
+    local current = assert(Presets.Validate(snapshot))
+    assert(current.Single == current.Items[3] and current.Single.maxGems == 700 and current.Single.rap == 1500)
+    local text = assert(Config.Export(current))
+    assert(not serde.decode("json", text).Single.maxGems)
+    local loaded = assert(Config.Import(text, state))
+    assert(loaded.Single == loaded.Items[3] and loaded.Single ~= current.Single)
+    loaded.Items[3].maxGems = 400
+    assert(loaded.Single.maxGems == 400 and current.Single.maxGems == 700)
+    snapshot.Single.maxGems = 1
+    assert(assert(Presets.Validate(snapshot)).Single.maxGems == 700)
+    snapshot.Items[3].enabled = false
+    local disabled = assert(Presets.Validate(snapshot))
+    assert(not disabled.Single and not disabled.HopEnabled)
+    table.remove(snapshot.Items)
+    local missing = assert(Presets.Validate(snapshot))
+    assert(not missing.Single and not missing.HopEnabled)
+    assert(not Presets.Items({ { name = "Egg", class = "Egg" } }))
+end
+
 local base = string.rep("a", 32)
 assert(session:Save(base, state))
 for i = 1, 12 do
@@ -285,14 +314,16 @@ do
     local profile = config:Load("Default")
     profile.LowDetail, profile.Reserve, profile.SessionCap = true, 25000, 300000
     profile.Single = { name = "Egg", maxGems = 3500 }
-    profile.Items = { { tier = "Huge", finish = "Shiny Golden", maxGems = 15000, enabled = false } }
+    profile.Items = { { tier = "Huge", finish = "Shiny Golden", maxGems = 15000, enabled = false },
+        { name = "Egg", maxGems = 2400 } }
     assert(config:Save(unicode, profile))
     local exported = assert(Config.ExportPreset(unicode, profile))
     local named = serde.decode("json", exported)
-    assert(named.Name == unicode and not named.Settings.Items and #named.Items == 1)
+    assert(named.Name == unicode and not named.Settings.Items and #named.Items == 2)
+    assert(named.Settings.Single.name == "Egg" and not named.Settings.Single.maxGems)
     local preview = assert(config:PreviewPreset(exported, profile))
     assert(preview.name == unicode:sub(1, 28) .. " (2)" and utf8.len(preview.name))
-    assert(preview.state.LowDetail and preview.state.Single.name == "Egg")
+    assert(preview.state.LowDetail and preview.state.Single == preview.state.Items[2] and preview.state.Single.maxGems == 2400)
     assert(preview.state.Reserve == 25000 and preview.state.SessionCap == 300000)
     assert(preview.state.Items[1].finish == "Shiny Golden" and not preview.state.Items[1].enabled)
     assert(config.Active == unicode and not config.Profiles[preview.name])
