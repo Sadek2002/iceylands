@@ -15,21 +15,31 @@ local Watchlist = {}
 
 local function drawer(page, app)
     local window = app.Window
-    local cover = Layout.Action(page, "", 1, 0, function()
-        app.TierDraft, app.ItemDraft, app.ItemIndex, app.ItemSource, app.Picking = nil, nil, nil, nil, nil
-        app.MultiFinish, app.PickerQuery = nil, nil
-        window:SelectTab("Items")
-    end)
-    cover.Name = "DismissDrawer"
-    cover.AnchorPoint, cover.Position = Vector2.zero, UDim2.fromOffset(-window.Origin.X.Offset, -window.Origin.Y.Offset)
+    local width = math.min(window.Width, 458)
+    local outsideWidth = window.Width - width
+    -- Absorb clicks through gaps in the editor without dismissing the draft.
+    local cover = Layout.Round(Instance.new("TextButton"), 11)
+    cover.Name, cover.Text, cover.Selectable = "DrawerShield", "", false
+    cover.Position = UDim2.fromOffset(-window.Origin.X.Offset, -window.Origin.Y.Offset)
     cover.Size = UDim2.fromOffset(window.Width, window.Height)
     cover.BackgroundColor3, cover.BackgroundTransparency = colors.Black, 0.26
     cover.ZIndex, cover.AutoButtonColor = 4, false
+    cover.Parent = page
+    if outsideWidth > 0 then
+        local outside = Layout.Action(page, "", outsideWidth, 0, function()
+            app.TierDraft, app.ItemDraft, app.ItemIndex, app.ItemSource, app.Picking = nil, nil, nil, nil, nil
+            app.MultiFinish, app.PickerQuery = nil, nil
+            window:SelectTab("Items")
+        end)
+        outside.Name = "DismissDrawer"
+        outside.AnchorPoint, outside.Position = Vector2.zero, cover.Position
+        outside.Size = UDim2.fromOffset(outsideWidth, window.Height)
+        outside.BackgroundTransparency, outside.AutoButtonColor, outside.ZIndex = 1, false, 5
+    end
     local panel = Layout.Round(Layout.Row(page, 0), 18)
-    local width = math.min(window.Width, 458)
     panel.Name = "EditorSheet"
     panel.Size = UDim2.fromOffset(width, window.Height)
-    panel.Position = UDim2.fromOffset(window.Width - width - window.Origin.X.Offset, -window.Origin.Y.Offset)
+    panel.Position = UDim2.fromOffset(outsideWidth - window.Origin.X.Offset, -window.Origin.Y.Offset)
     panel.BackgroundTransparency, panel.BackgroundColor3 = 0, Color3.fromRGB(20, 38, 60)
     panel.Active, panel.ZIndex = true, 5
     Frost.border(panel)

@@ -389,6 +389,19 @@ do
         assert(group.Visible)
         click("Default", group)
         assert(not group.Visible)
+
+        tile.Activated.fire()
+        local sheet = assert(panel:FindFirstChild("EditorSheet", true))
+        local outside = panel:FindFirstChild("DismissDrawer", true)
+        if window.Width > sheet.Size.X.Offset then
+            assert(outside.Position.X.Offset + outside.Size.X.Offset == sheet.Position.X.Offset,
+                "dismiss area must end at the left edge of the editor")
+            outside.Activated.fire()
+        else
+            assert(not outside, "a full-width editor has no outside click area")
+            click("Cancel", sheet)
+        end
+        assert(not app.TierDraft and not sheet.Parent)
     end
     gui.AbsoluteSize = oldSize
     gui:GetPropertyChangedSignal("AbsoluteSize").fire()
@@ -465,6 +478,9 @@ do
     local box = find("TextBox", nil, find("TextLabel", "RAP", gui:FindFirstChild("Inspector", true)).Parent)
     assert(box.Text == "" and box.PlaceholderText:find("20000001"))
     fill("Max per item", "20M")
+    local shield = assert(gui:FindFirstChild("DrawerShield", true))
+    shield.Activated.fire()
+    assert(app.ItemDraft and find("TextBox", "20M", gui:FindFirstChild("EditorSheet", true)))
     click("Gold")
     assert(box.PlaceholderText:find("18M") and not app.ItemDraft.rap)
     click("Add item", gui:FindFirstChild("EditorSheet", true))
