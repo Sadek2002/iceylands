@@ -212,8 +212,8 @@ function Presets.RuleKey(row)
 end
 
 function Presets.Items(rows)
-    if type(rows) ~= "table" or #rows > 100 then
-        return nil, "Expected up to 100 items"
+    if type(rows) ~= "table" then
+        return nil, "Expected an item array"
     end
     local result, seen = {}, {}
     for key in pairs(rows) do

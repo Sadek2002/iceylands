@@ -180,7 +180,6 @@ local function build(app, draft)
         end
         if #items == kept then return nil, "Enter at least one price." end
     end
-    if #items > 100 then return nil, "These prices would exceed 100 watchlist rules." end
     return Presets.Items(items)
 end
 

@@ -76,7 +76,7 @@ use catalog thumbnails. A symbol remains visible if tier artwork cannot load.
 Choose **One price** for all six finishes or **Per variant** to give each
 finish a different maximum. A disabled price stays saved. Clear its field to
 remove it. The tier switch pauses the group and restores only the finishes
-that were on. Each separately priced finish counts toward the 100-rule limit.
+that were on. Each separately priced finish has its own watchlist rule.
 Named items keep their own rules. Overlapping legacy rules must be resolved
 in the list before editing their group. Use **Show tier rules** in the sort menu
 beside search to see those rows. The default table only shows individual items.
@@ -103,7 +103,7 @@ beside search to see those rows. The default table only shows individual items.
   Presets keep manual overrides only. Groups and multi-finish rules have no
   single live RAP. **Review** shows rules with missing RAP or a cap above RAP.
   RAP is advisory and never changes your maximum price.
-- Search up to 100 saved rules by name, class or UID. Select a column heading
+- Search saved rules by name, class or UID. Select a column heading
   to sort by name, price or enabled status. Use the switch to pause a rule.
 - Watchlist names usually hold the directory id, so matching accepts the id or
   the resolved display name. Partial rules are for manual alerts only.
@@ -359,8 +359,10 @@ An array replaces the item list and pauses automatic actions. Names are case-ins
 default, or substring matches with `"partial": true`. A UID takes priority over
 a name and is stored without hyphens.
 
-Each exported preset or item array must fit within 65,536 bytes. Each named
-item or pet tier can have separate rows for different finish sets. Order and
+Iceylands has no fixed rule count or preset JSON size limit. Large lists can
+take longer to display and must fit in the client's memory and storage.
+
+Each named item or pet tier can have separate rows for different finish sets. Order and
 repeated finishes do not matter. A legacy `"finish": "Golden"` matches the
 same selection as `"variants": ["Golden"]`. Omit both fields for any finish.
 A UID is unique across rows regardless of finish.

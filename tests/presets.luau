@@ -212,26 +212,46 @@ for _, invalid in ipairs({ {}, { [2] = "Golden" }, { "Golden", extra = "Normal" 
     assert(not Presets.Items({ cat(invalid) }))
 end
 assert(not Presets.Items({ { name = "Cat", maxGems = 1, rap = -1 } }))
-local many = Presets.Defaults()
-for i = 1, 100 do
-    many.Items[i] = { name = string.rep("x", 76) .. i, variants = table.create(60, "Golden"), maxGems = 10 }
+do
+    local many = Presets.Defaults()
+    for i = 1, 1000 do
+        many.Items[i] = { name = "Exclusive Egg " .. i, class = "Egg", maxGems = i, enabled = i % 2 == 0 }
+    end
+    many.Items[101] = { name = "Cat", class = "Pet", variants = table.create(60, "Golden"), maxGems = 10 }
+    local function verify(profile)
+        assert(#profile.Items == 1000)
+        assert(profile.Items[101].variants[1] == "Golden" and #profile.Items[101].variants == 1)
+        assert(not profile.Items[999].enabled)
+        assert(profile.Items[1000].name == "Exclusive Egg 1000" and profile.Items[1000].maxGems == 1000)
+    end
+    local disk = {}
+    local config = loadModule("src/core/Config.lua", disk)
+    local store = config.new()
+    local named = assert(config.ExportPreset("Large", many))
+    assert(#named > 65536)
+    local preview = assert(store:PreviewPreset(named, state))
+    verify(preview.state)
+    assert(store:Save(preview.name, preview.state))
+    verify(assert(config.new():Load(preview.name)))
+    for _, source in ipairs({ many.Items, many }) do
+        local text = assert(config.Export(source))
+        assert(#text > 65536)
+        verify(assert(config.Import(text, state)))
+    end
+    many.Items[1001] = many.Items[1000]
+    local invalid, problem = config.Import(serde.encode("json", many), state)
+    assert(not invalid and problem == "Duplicate item 1001")
+    assert(not store:Save("Large", many))
+    verify(assert(config.new():Load("Large")))
 end
-assert(#serde.encode("json", many) > 65536)
-assert(session:Save("Large", many))
-local encoded = assert(Config.Export(many))
-local compact = assert(Config.Import(encoded, state))
-assert(#compact.Items == 100 and #compact.Items[100].variants == 1)
 assert(#assert(Config.Import(Config.Export({}), state)).Items == 0)
-local boundary = encoded .. string.rep(" ", 65536 - #encoded)
-assert(Config.Import(boundary, state) and not Config.Import(boundary .. " ", state))
 local normalEncode = json.JSONEncode
-json.JSONEncode = function() return string.rep("x", 65537) end
-local tooBig, clipboard, reason = Config.Export(many)
-assert(not tooBig and not clipboard and reason == "JSON exceeds 64 KB")
-assert(not session:Save("Oversize", many) and not session.Profiles.Oversize)
-assert(not Config.Import(encoded, state))
+json.JSONEncode = function() error("Encoding failed") end
+local failed, clipboard, reason = Config.Export(state)
+assert(not failed and not clipboard and reason == "Could not encode JSON")
+assert(not session:Save("Failed", state) and not session.Profiles.Failed)
 json.JSONEncode = normalEncode
-print("Exact prices, canonical finish sets and JSON limits passed")
+print("Large watchlist transfers, validation and persistence passed")
 
 local base = string.rep("a", 32)
 assert(session:Save(base, state))
