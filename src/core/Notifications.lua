@@ -56,22 +56,19 @@ function Notifications:_reducedMotion()
     return ok and value or false
 end
 
-function Notifications:_playSound()
-    local state = self:_state()
-    if not (state and state.ToastSounds) then
-        return
-    end
-    pcall(function()
-        local sound = Instance.new("Sound")
-        sound.SoundId = "rbxasset://sounds/click.mp3"
-        sound.Volume = 0.35
-        sound.Parent = self.Holder
-        if sound.Ended then
-            sound.Ended:Once(function()
-                sound:Destroy()
-            end)
+-- The preview and real alerts share one sound owned by the toast holder.
+function Notifications:PlayAlertSound()
+    return pcall(function()
+        if not self.Sound then
+            local sound = Instance.new("Sound")
+            sound.Name = "AlertTone"
+            sound.SoundId = "rbxasset://sounds/volume_slider.ogg"
+            sound.Volume = 0.35
+            sound.Parent = self.Holder
+            self.Sound = sound
         end
-        sound:Play()
+        self.Sound.TimePosition = 0
+        self.Sound:Play()
     end)
 end
 
@@ -96,7 +93,7 @@ function Notifications:_show(key, panel, accent)
     slot.Name, slot.LayoutOrder = key or "Notice", key == "FoundOffers" and -1 or 0
     table.insert(visible, slot)
     panel.Parent = slot
-    self:_playSound()
+    if state and state.ToastSounds then self:PlayAlertSound() end
     if not self:_reducedMotion() then
         panel.Position = UDim2.fromOffset(0, 12)
         TweenService:Create(panel, TweenInfo.new(0.2), { Position = UDim2.fromOffset(0, 0) }):Play()

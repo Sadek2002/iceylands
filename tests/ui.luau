@@ -45,10 +45,25 @@ end
 roblox.implementMethod("Instance", "GetPropertyChangedSignal", signal)
 
 local input = roblox.Instance.new("Folder")
+local plays = 0
+roblox.implementMethod("Sound", "Play", function(sound)
+    assert(sound.SoundId == "rbxasset://sounds/volume_slider.ogg")
+    assert(math.abs(sound.Volume - 0.35) < 0.001 and sound.TimePosition == 0)
+    plays += 1
+end)
 local pending
 local pauseMotion = false
 local clock, pixels = 0, 0
+local snowLoops = {}
 local function tween(_, object, info, goal)
+    if object.Name == "SnowSheet" then
+        assert(info.repeats == -1 and info.duration >= 20 and goal.Position.Y.Scale == 1)
+        return {
+            Play = function() snowLoops[object] = "playing" end,
+            Pause = function() snowLoops[object] = "paused" end,
+            Cancel = function() snowLoops[object] = nil end,
+        }
+    end
     local completed = signal(roblox.Instance.new("Folder"), "completed")
     local function finish()
         for key, value in pairs(goal) do
@@ -76,7 +91,10 @@ end
 local services = {
     Lighting = roblox.Instance.new("Lighting"),
     Workspace = roblox.Instance.new("Workspace"),
-    GuiService = { ReducedMotionEnabled = false },
+    GuiService = {
+        ReducedMotionEnabled = false,
+        GetPropertyChangedSignal = function(_, property) return signal(input, property) end,
+    },
     RunService = { PreRender = {} },
     UserInputService = {
         WindowFocusReleased = signal(input, "blur"),
@@ -146,7 +164,7 @@ local environment = {
         object.Parent = parent
         return object
     end },
-    TweenInfo = { new = function(duration) return { duration = duration } end },
+    TweenInfo = { new = function(duration, _, _, repeats) return { duration = duration, repeats = repeats } end },
 }
 for _, key in ipairs({ "Vector2", "UDim", "UDim2", "Color3", "ColorSequence", "NumberSequence", "NumberSequenceKeypoint", "Enum", "typeof" }) do
     environment[key] = roblox[key]
@@ -303,6 +321,26 @@ local function edit(title)
     label(title).Parent:FindFirstChild("EditItem").Activated.fire()
 end
 
+local function checkSnow(view, playing)
+    local layer = assert(view.Frame:FindFirstChild("WindowSnow"))
+    assert(layer.Visible == playing and layer.ClipsDescendants and not layer.Active)
+    assert(layer.ZIndex < view.Content.ZIndex and layer.ZIndex < view.Rail.ZIndex)
+    assert(#layer:GetChildren() == 2)
+    for _, strip in ipairs(layer:GetChildren()) do
+        assert(snowLoops[strip] == (playing and "playing" or "paused"))
+        for _, pixel in ipairs(strip:GetChildren()) do
+            assert(pixel.Name == "SnowPixel" and pixel.BackgroundTransparency > 0.5 and not pixel.Active)
+        end
+    end
+end
+checkSnow(window, true)
+services.GuiService.ReducedMotionEnabled = true
+signal(input, "ReducedMotionEnabled").fire()
+checkSnow(window, false)
+services.GuiService.ReducedMotionEnabled = false
+signal(input, "ReducedMotionEnabled").fire()
+checkSnow(window, true)
+
 -- Verify the same controls at desktop, tablet, landscape and phone sizes.
 do
     local oldSize = gui.AbsoluteSize
@@ -327,6 +365,7 @@ do
             assert(window.Width == 1160 and window.Height == 790)
             assert(window.Origin == roblox.UDim2.fromOffset(240,100))
         end
+        checkSnow(window, true)
         local tableView = panel:FindFirstChild("WatchTable", true)
         assert(tableView.Size.Y.Offset + tableView.Position.Y.Offset == 0)
         local tile = panel:FindFirstChild("Prices_Huge", true)
@@ -370,9 +409,11 @@ do
     assert(quickHop:FindFirstChildOfClass("Frame").Position.X.Scale == 0)
     click("Settings")
     click("", label("Motion").Parent)
+    checkSnow(window, false)
     assert(not app.State.Motion and gui:GetAttribute("MotionOff") and notifications:_reducedMotion())
     click("", label("Motion").Parent)
     assert(app.State.Motion and not gui:GetAttribute("MotionOff"))
+    checkSnow(window, true)
     window:SetDirty(false)
     click("Watchlist")
 end
@@ -582,11 +623,21 @@ do
 end
 assert(#notifications.Visible == 0)
 click("Settings")
+do
+    local alerts = #notifications.History
+    assert(not app.State.ToastSounds and plays == 0)
+    click("Play sound")
+    assert(not app.State.ToastSounds and plays == 1 and #notifications.History == alerts)
+    local tone = assert(notifications.Holder:FindFirstChild("AlertTone"))
+    click("Play sound")
+    assert(plays == 2 and notifications.Sound == tone and #notifications.Visible == 0)
+end
 click("", label("Alert sounds").Parent)
 click("Sniping")
 assert(app.State.ToastSounds)
 app.State.ToastDuration = 12
 click("Scan now")
+assert(plays == 3 and notifications.Sound == notifications.Holder:FindFirstChild("AlertTone"))
 assert(delayed[#delayed].seconds == 12)
 delayed[#delayed].run()
 app.State.ToastDuration = 6
@@ -1073,6 +1124,7 @@ tap.Position += roblox.Vector2.new(3, 1)
 release(tap)
 assert(window.Frame.Visible and not icon.Visible and window.Frame.Position == resting)
 window:Toggle()
+checkSnow(window, false)
 assert(icon.Position == moved)
 gui.AbsoluteSize = roblox.Vector2.new(480, 320)
 gui:GetPropertyChangedSignal("AbsoluteSize").fire()
@@ -1080,6 +1132,7 @@ assert(icon.Position == roblox.UDim2.fromOffset(438, 42))
 release(press(mouse))
 assert(window.Frame.Visible and not icon.Visible)
 assert(window.Frame.Position.Y.Offset == 160)
+checkSnow(window, true)
 
 pauseMotion = true
 window:Toggle()
@@ -1427,9 +1480,13 @@ do
     root.AbsoluteSize = roblox.Vector2.new(390, 844)
     local testApp = App.Mount(root)
     assert(testApp.Window.Compact)
+    checkSnow(testApp.Window, true)
+    local sheets = testApp.Window.Frame:FindFirstChild("WindowSnow"):GetChildren()
     testApp.Window:SetLowDetail(true)
+    checkSnow(testApp.Window, false)
     assert(graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.QualityLevel1)
     root.Destroying.fire()
+    for _, strip in ipairs(sheets) do assert(not snowLoops[strip]) end
     assert(graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.Automatic)
     assert(not testApp.Window.Backdrop.Visible)
     root:Destroy()
