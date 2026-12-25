@@ -23,6 +23,8 @@ local Scanner = {}
 Scanner.__index = Scanner
 
 local BOOTH_TIMEOUT = 10
+local LOAD_TIMEOUT = 30
+local LOOKUP_TIMEOUT = 8
 local ATTEMPT_COOLDOWN = 8 -- seconds between purchase attempts
 local BUSY_RETRY = 2 -- seconds to wait when the server says a transaction is in progress
 local TERMINAL_CLASSES = { "Pet", "Egg" } -- classes the trading terminal indexes
@@ -196,12 +198,12 @@ local function capture(self, version)
     local previous = self.coverage
     -- One loaded but empty panel cannot vouch for the other claimed booths.
     -- Fully loaded empty booths and an empty plaza still follow normal timing.
-    coverage.unreadable = coverage.missingFolder == true
-        or (coverage.total > 0 and not coverage.complete and #offers == 0)
+    coverage.unreadable = coverage.total > 0 and not coverage.complete and #offers == 0
     if coverage.unreadable then
         clearWait(self)
-    elseif previous and previous.complete ~= coverage.complete then
-        -- Start a fresh wait when loading begins or the last booth becomes readable.
+    elseif previous and (previous.complete ~= coverage.complete
+        or (previous.total == 0) ~= (coverage.total == 0)) then
+        -- Newly visible booths need their own observation window.
         clearWait(self)
     elseif previous and not coverage.complete then
         -- Keep a single deadline even when the number of stalled booths changes.
@@ -221,7 +223,7 @@ local function capture(self, version)
     if self.onCoverage and (not previous or previous.ready ~= coverage.ready
         or previous.total ~= coverage.total or previous.offers ~= coverage.offers
         or previous.readable ~= coverage.readable or previous.reason ~= coverage.reason
-        or previous.unreadable ~= coverage.unreadable) then
+        or previous.unreadable ~= coverage.unreadable or previous.missingFolder ~= coverage.missingFolder) then
         self.onCoverage(coverage)
     end
     local matches, invalid, seen = {}, 0, self.seen
@@ -247,7 +249,9 @@ end
 -- The loading timeout overlaps the configured wait and cooldown.
 local function hopDeadline(self)
     local delay = self.state.HopDelay
-    if not self.coverage.complete then delay = math.max(delay, BOOTH_TIMEOUT) end
+    if not self.coverage.complete then
+        delay = math.max(delay, self.coverage.missingFolder and LOAD_TIMEOUT or BOOTH_TIMEOUT)
+    end
     local due = self.idleSince + delay
     if self.lastHop then
         due = math.max(due, self.lastHop + (self.state.HopCooldown or 10))
@@ -271,8 +275,29 @@ local function allowDeparture(self, version, automatic)
     return true
 end
 
+-- Only read-only discovery may time out. A late reply cannot initiate a
+-- teleport or release the lock on a purchase or a submitted transfer.
+local function lookup(self, version, read)
+    local deadline = os.clock() + LOOKUP_TIMEOUT
+    local done, ok, value, detail
+    local worker = task.spawn(function()
+        ok, value, detail = pcall(read)
+        done = true
+    end)
+    while not done and self:current(version) and os.clock() < deadline do
+        task.wait(0.1)
+    end
+    if not done then
+        pcall(task.cancel, worker)
+        if not self:current(version) then return nil, "Cancelled" end
+        return nil, "Server lookup timed out.", true
+    end
+    if not ok then return nil, tostring(value) end
+    return value, detail
+end
+
 local function regularHop(self, version, automatic)
-    local job, reason = Plaza.find(self.lastPlaza)
+    local job, reason = lookup(self, version, function() return Plaza.find(self.lastPlaza) end)
     if not self:current(version) then return false, "Cancelled" end
     if not job then return false, reason end
     local allowed, err = allowDeparture(self, version, automatic)
@@ -286,36 +311,41 @@ local function regularHop(self, version, automatic)
     return moved, err
 end
 
+local function findTarget(self, version, target)
+    for _, candidate in ipairs(self:stackCandidates(target)) do
+        if not self:current(version) then return nil, "Cancelled" end
+        local searched, result = Purchase.terminalSearch(candidate.className, candidate.stackKey, 1)
+        if not searched then return nil, result or "Search failed." end
+        if result then
+            if type(result) ~= "table" or type(result.place_id) ~= "number" or type(result.job_id) ~= "string" then
+                return nil, "terminal search returned an unexpected result"
+            end
+            return result, candidate
+        end
+    end
+end
+
+local function useTerminal(self, state, automatic)
+    -- A stalled loading screen may never initialize the trading terminal.
+    return state.Mode == "Single" and state.Single and state.Single.name
+        and not (automatic and self.coverage and self.coverage.total == 0)
+end
+
 function Scanner:hop(state, automatic)
     local version = self.generation
     if not self:current(version) then return false, "Stopped" end
     self.plazaRequest = nil
-    if state.Mode ~= "Single" then
-        return regularHop(self, version, automatic)
-    end
-    local target = state.Single
-    if target and target.name then
-        for _, candidate in ipairs(self:stackCandidates(target)) do
-            if not self:current(version) then return false, "Cancelled" end
-            local searched, result = Purchase.terminalSearch(candidate.className, candidate.stackKey, 1)
-            if not self:current(version) then return false, "Cancelled" end
-            if not searched then
-                return false, result
-            end
-            if result then
-                if type(result.place_id) == "number" and type(result.job_id) == "string" then
-                    local allowed, reason = allowDeparture(self, version, automatic)
-                    if not allowed then return false, reason end
-                    local joined, err = Purchase.joinInstance(
-                        result.place_id, result.job_id, result.booth, candidate.stackKey, candidate.className)
-                    if joined then
-                        return true
-                    end
-                    return false, err
-                end
-                return false, "terminal search returned an unexpected result"
-            end
-            -- Miss: try the next candidate stack key.
+    if useTerminal(self, state, automatic) then
+        local result, candidate, timedOut = lookup(self, version, function()
+            return findTarget(self, version, state.Single)
+        end)
+        if not self:current(version) then return false, "Cancelled" end
+        if result then
+            local allowed, reason = allowDeparture(self, version, automatic)
+            if not allowed then return false, reason end
+            return Purchase.joinInstance(result.place_id, result.job_id, result.booth, candidate.stackKey, candidate.className)
+        elseif candidate and not (automatic and timedOut) then
+            return false, candidate
         end
     end
     if not self:current(version) then return false, "Cancelled" end
@@ -336,7 +366,7 @@ local function hopNow(self, version, automatic)
         return false, self.session.warning
     end
     if not self:current(version) then return false, "Cancelled" end
-    if state.Mode == "Single" and state.Single and state.Single.name then
+    if useTerminal(self, state, automatic) then
         notify(self, "Looking for a plaza with your target.")
     end
     local moved, err = self:hop(state, automatic)

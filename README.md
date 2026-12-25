@@ -179,9 +179,18 @@ watchlist selection alone never supplies a missing category.
 If a booth stalls, Auto hop allows **10 seconds** for loading when there
 are readable offers. A loaded plaza with no claimed booths also uses that
 timeout. The timeout overlaps the hop delay and cooldown. A longer configured
-wait still applies. If the booth folder is missing or an incomplete scan
-reads zero offers, Auto hop keeps retrying every half second and waits for
-a usable scan. This includes the final check before departure.
+wait still applies. If the booth folder never appears, Auto hop allows
+**30 seconds** for the game to load. When no booths are claimed or the
+folder is still missing at the deadline, both modes look for a different
+public plaza without waiting for the trading terminal. If claimed booths
+appear during the lookup, the scanner stays and checks them first.
+An incomplete scan of claimed booths with zero readable offers still
+waits for a usable scan every half second.
+
+Destination lookups time out after **8 seconds**. If the terminal times
+out, Auto hop tries a public plaza. If the public list times out, the
+usual wait and cooldown apply before retrying. This timeout never
+repeats a submitted teleport or purchase.
 
 Partial scans still check all readable offers. After the timeout, an
 unreadable booth may contain a missed match. If all booths become ready

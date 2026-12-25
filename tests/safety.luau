@@ -27,7 +27,9 @@ local function load(path)
                 if coroutine.status(worker) == "suspended" then table.insert(workers, worker) end
                 assert(ok, delay)
                 waits[worker] = delay
+                return worker
             end,
+            cancel = coroutine.close,
             wait = coroutine.yield,
         },
         isfile = function(path) assert(not unavailable) return disk[path] ~= nil end,
@@ -533,6 +535,7 @@ for _, stop in ipairs({ true, false }) do
     else
         rows = { offer("late", 40) }
     end
+    assert(coroutine.resume(workers[#workers]))
     assert(coroutine.resume(thread) and coroutine.status(thread) == "dead")
     assert(hops == 0 and not scanner.plazaRequest and not scanner.busy)
     if not stop then assert(scanner:cycle().purchases == 1) end
@@ -651,6 +654,7 @@ for _, buying in ipairs({ false, true }) do
     for _ = 1, 4 do step() end
     assert(reads == before + 4 and charges == (buying and 1 or 0))
     rows = {}
+    if not buying then assert(coroutine.resume(workers[#workers - 1])) end
     assert(coroutine.resume(action) and coroutine.status(action) == "dead")
     assert(not scanner.busy and not scanner.idleSince and hops == 0)
     scanner:stop()
@@ -700,8 +704,12 @@ do
         ready = 0
         missingFolder, total = true, 0
         scanner:cycle()
-        clock += 35
-        assert(scanner:cycle().coverage.unreadable and not scanner.idleSince and hops == 0)
+        clock += 29.5
+        assert(scanner:cycle().coverage.hopIn == 1 and hops == 0)
+        clock += 0.5
+        scanner:cycle()
+        assert(hops == 1 and lookups == 1 and charges == 0)
+        startPartial(single, 0, 3)
         missingFolder, total, rows = false, 3, { offer("above-cap", 101) }
         scanner:cycle()
         assert(scanner.idleSince == clock and scanner.coverage.hopIn == 10)
@@ -770,6 +778,55 @@ do
     assert(hops == 0 and not scanner.idleSince and not scanner.coverage.hopIn)
 end
 print("Stalled booths time out on both routes with match, stop and cooldown guards intact")
+
+-- A loading screen can show a missing folder or an empty booth container.
+-- Neither requires a working trading terminal to leave the plaza.
+do
+    local missing, stalled, terminals, requests, arriving
+    Booths.readyListings = function()
+        return rows, { ready = 0, total = 0, complete = false, owners = {}, missingFolder = missing }
+    end
+    Purchase.terminalSearch = function()
+        terminals += 1
+        coroutine.yield()
+        return true, { place_id = 1, job_id = "late" }
+    end
+    Plaza.find = function()
+        requests += 1
+        if stalled then coroutine.yield() end
+        if arriving then Booths.readyListings = readRows end
+        return "other"
+    end
+    scanner = fresh()
+    scanner.state.HopEnabled, scanner.state.HopDelay = true, 7
+    scanner.state.Mode, scanner.state.Single = "Single", scanner.state.Items[1]
+    missing, stalled, terminals, requests, rows = true, true, 0, 0, {}
+    scanner:cycle()
+    clock += 30
+    local action = coroutine.create(function() scanner:cycle() end)
+    assert(coroutine.resume(action) and scanner.busy and scanner.coverage.hopIn == 0)
+    local request = workers[#workers]
+    clock += 8
+    assert(coroutine.resume(action) and not scanner.busy and scanner.state.HopEnabled)
+    assert(coroutine.status(request) == "dead" and hops == 0 and requests == 1 and terminals == 0)
+
+    -- Retry after the normal wait, but cancel if the plaza loads during lookup.
+    missing, stalled, arriving = false, false, true
+    scanner:cycle()
+    clock += 10
+    scanner:cycle()
+    assert(requests == 2 and terminals == 0 and hops == 0 and not scanner.idleSince)
+    scanner:cycle()
+    clock += 7
+    action = coroutine.create(function() scanner:cycle() end)
+    assert(coroutine.resume(action) and scanner.busy and terminals == 1)
+    clock += 8
+    assert(coroutine.resume(action) and not scanner.busy)
+    assert(hops == 1 and requests == 3 and charges == 0)
+    Purchase.terminalSearch = function() return true, nil end
+    Plaza.find = function() return "other" end
+end
+print("Loading recovery, timed-out lookups, fresh coverage and retry passed")
 
 -- The offer shows a unit price. Accounting and limits apply to all units together.
 do
