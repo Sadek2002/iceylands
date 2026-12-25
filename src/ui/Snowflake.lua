@@ -1,10 +1,15 @@
 local TweenService = game:GetService("TweenService")
+local GuiService = game:GetService("GuiService")
 local Runtime = _G.IceylandsLoader
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 
 local Snowflake = { Diameter = 64 }
 local diameter = Snowflake.Diameter
 local center = Vector2.new(0.5, 0.5)
+
+function Snowflake.motionEnabled(state)
+    return not GuiService.ReducedMotionEnabled and (not state or state.Motion ~= false)
+end
 
 function Snowflake.decorate(circle)
     circle.AnchorPoint = center

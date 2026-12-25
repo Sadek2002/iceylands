@@ -65,8 +65,8 @@ The opaque window shows scan progress and gem balance above the watchlist.
 On desktop, use the sidebar for quick controls and saving the active preset.
 On phones, use the bottom navigation and open **Sniping** for the same switches.
 Turn off **Motion** in Settings to skip transitions, window snowfall and the
-snow trail. Snow falls behind the controls inside the window. It pauses when
-minimized, in low detail mode and when Roblox reduced motion is enabled.
+snow trail. Both snow effects stay on in low detail mode and respect Roblox
+reduced motion. Snowfall behind the controls pauses while the window is minimized.
 
 The watchlist has shortcut cards for Huges, Titanics and Gargantuans. Switch to
 **Exclusives** for the 85%, 90% and 95% groups. Each card uses its own 48-frame

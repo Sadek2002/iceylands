@@ -329,8 +329,7 @@ end
 function Window:_refreshSnow()
     if self.Destroyed then return end
     local app = self.Services
-    self.Snow:setEnabled(not app.Minimized and not app.LowDetail and app.State.Motion ~= false
-        and not GuiService.ReducedMotionEnabled)
+    self.Snow:setEnabled(not app.Minimized and Snowflake.motionEnabled(app.State))
 end
 
 function Window:Refresh()

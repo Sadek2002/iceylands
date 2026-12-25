@@ -122,7 +122,7 @@ end
 function Preferences.Settings(page, app)
     local _, left, right = Frost.page(page, app.Window, "Settings")
     local display = Frost.panel(left, "Display", app.Window.Compact)
-    Components.Toggle(display, "Low detail mode", "Hide scenery and reduce motion.", app.LowDetail, function(value)
+    Components.Toggle(display, "Low detail mode", "Hide scenery and lower graphics.", app.LowDetail, function(value)
         app.Window:SetLowDetail(value)
         app.Window:SelectTab("Settings")
         return false
