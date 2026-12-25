@@ -461,6 +461,56 @@ do
     assert(displayed == nil)
 end
 
+-- A Single target saved without maxGems (serk2's state) matches any price,
+-- and the scanner never re-buys the local player's own listings.
+do
+    local Wallet = modules["src/core/Wallet.lua"]
+    local Booths = modules["src/core/Booths.lua"]
+    local Purchase = modules["src/core/Purchase.lua"]
+
+    -- ruleMatch must not crash on a nil cap and must still pick the Single target.
+    local state = { Mode = "Single", Single = { name = "Exclusive Egg 75", class = "Egg" }, AutoBuy = true }
+    local egg = { uid = "e1", id = "Exclusive Egg 75", className = "Egg", diamondCost = 123456, amount = 1 }
+    assert(Booths.ruleMatch(state, egg) == state.Single, "ruleMatch: Single target without maxGems matches any price")
+    -- In a list, a nil cap loses to a lower explicit cap instead of erroring.
+    local list = {
+        Mode = "List", AutoBuy = true,
+        Items = {
+            { name = "Titanic Dragon", class = "Pet" },
+            { name = "Titanic Dragon", class = "Pet", maxGems = 100 },
+        },
+    }
+    local pet = { uid = "p1", id = "Titanic Dragon", className = "Pet", diamondCost = 50, amount = 1 }
+    assert(Booths.ruleMatch(list, pet) == list.Items[2], "ruleMatch: nil cap loses to the lower explicit cap")
+
+    local scanner = Scanner.new({ Push = function() end })
+    local purchases = {}
+    Wallet.read = function() return 10_000_000 end
+    Booths.readyListings = function()
+        return {
+            { uid = "own1", id = "Titanic Dragon", amount = 1, diamondCost = 2_000_000, className = "Pet", sellerUserId = 1 },
+            { uid = "ext1", id = "Titanic Dragon", amount = 1, diamondCost = 9_000_000, className = "Pet", sellerUserId = 2 },
+        }, { ready = 1, total = 1, complete = true, owners = { stall = 1 } }
+    end
+    Purchase.purchase = function(offer) purchases[#purchases + 1] = offer.uid return true end
+    Plaza.join = function() return true end
+    Purchase.terminalSearch = function() return nil end
+    Purchase.joinInstance = function() return true end
+
+    -- The previous block's session record persists on the shared test disk;
+    -- start this scanner with a clean spending history.
+    assert(scanner.session:reset())
+    scanner:setState({
+        Mode = "Single", Single = { name = "Titanic Dragon", class = "Pet" },
+        MaxTriesPerListing = 6, Reserve = 0, SessionCap = 0,
+        AutoBuy = true, HopEnabled = false,
+    })
+    scanner:cycle()
+    assert(#purchases == 1 and purchases[1] == "ext1",
+        "cycle: a capless target buys any price and skips the local player's own listing")
+    scanner:stop()
+end
+
 -- Preset validation for the new fields: tiers, finishes, variant lists.
 do
     local Presets = loadModule("src/core/Presets.lua")

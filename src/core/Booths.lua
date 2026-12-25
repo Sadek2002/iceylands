@@ -319,6 +319,12 @@ function Booths.itemMatch(target, offer)
     return true
 end
 
+-- A missing cap means no limit. Compare caps, not raw fields, so a Single
+-- target saved without maxGems never crashes the scan.
+local function capOf(rule)
+    return rule and rule.maxGems or math.huge
+end
+
 -- Never raise an overlapping price cap just because a list was reordered.
 function Booths.ruleMatch(state, offer)
     if type(state) ~= "table" then return nil end
@@ -331,7 +337,7 @@ function Booths.ruleMatch(state, offer)
         if state.IncludeWatchlist == false then return best end
     end
     for _, rule in ipairs(state.Items or {}) do
-        if Targets.usable(rule, state.AutoBuy) and (not best or rule.maxGems < best.maxGems)
+        if Targets.usable(rule, state.AutoBuy) and (not best or capOf(rule) < capOf(best))
             and Booths.itemMatch(rule, offer) then
             best = rule
         end

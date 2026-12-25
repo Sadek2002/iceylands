@@ -153,7 +153,8 @@ local function matchingCost(state, offer)
     local cost = Wallet.cost(offer.diamondCost, offer.amount)
     if not cost or not offer.uid then return nil, true end
     -- The cap is per item. Reserve and settle the full stack cost.
-    if offer.diamondCost <= target.maxGems then return cost end
+    -- A missing cap means no limit, so any price matches.
+    if type(target.maxGems) ~= "number" or offer.diamondCost <= target.maxGems then return cost end
     return nil
 end
 
@@ -213,12 +214,19 @@ local function capture(self, version)
         self.onCoverage(coverage)
     end
     local matches, invalid = {}, 0
+    local me = game:GetService("Players").LocalPlayer
     for _, offer in ipairs(offers) do
-        local cost, malformed = matchingCost(self.state, offer)
-        if cost then
-            table.insert(matches, { offer = offer, cost = cost })
-        elseif malformed then
-            invalid += 1
+        -- Never re-buy the local player's own listings; the plaza shows them
+        -- alongside everyone else's booths.
+        if me and offer.sellerUserId == me.UserId then
+            -- skip
+        else
+            local cost, malformed = matchingCost(self.state, offer)
+            if cost then
+                table.insert(matches, { offer = offer, cost = cost })
+            elseif malformed then
+                invalid += 1
+            end
         end
     end
     if not self:current(version) then return nil end
