@@ -7,6 +7,7 @@ local Frost = Runtime.LoadModule("src/ui/Frost.lua")
 local MatchFeedback = Runtime.LoadModule("src/ui/MatchFeedback.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local colors = Theme.Colors
+local Snowflake = Runtime.LoadModule("src/ui/Snowflake.lua")
 local FloatingWindow = Runtime.LoadModule("src/ui/FloatingWindow.lua")
 local TweenService = game:GetService("TweenService")
 local GuiService = game:GetService("GuiService")
@@ -106,6 +107,10 @@ function Window.new(root, services)
         self:SelectTab("Settings")
         AlertSettings.history(self.Content, services)
     end)
+    self.Snow = Snowflake.background(frame)
+    self.MotionConnection = GuiService:GetPropertyChangedSignal("ReducedMotionEnabled"):Connect(function()
+        self:_refreshSnow()
+    end)
     self.Toggle = FloatingWindow.attach(root, frame, header, services)
     root.Destroying:Once(function() self:Destroy() end)
     frame.Destroying:Once(function() self:Destroy() end)
@@ -171,6 +176,8 @@ function Window:Destroy()
     self.HideSecrets = nil
     if self.Destroyed then return end
     self.Destroyed = true
+    self.MotionConnection:Disconnect()
+    self.Snow:destroy()
     local scanner = self.Services.Scanner
     if scanner then
         if scanner.onMatches then scanner.onMatches(nil) end
@@ -317,7 +324,15 @@ function Window:_refreshHopStatus()
     self.Restore.Position = UDim2.new(0.5, 0, 0, nextY)
 end
 
+function Window:_refreshSnow()
+    if self.Destroyed then return end
+    local app = self.Services
+    self.Snow:setEnabled(not app.Minimized and not app.LowDetail and app.State.Motion ~= false
+        and not GuiService.ReducedMotionEnabled)
+end
+
 function Window:Refresh()
+    self:_refreshSnow()
     if self.Services.Minimized and self.HideSecrets then self.HideSecrets() end
     self.SyncQuick()
     self.Root:SetAttribute("MotionOff", self.Services.State.Motion == false)

@@ -128,7 +128,7 @@ function Preferences.Settings(page, app)
         return false
     end, app)
     Frost.line(display, 0)
-    Components.Toggle(display, "Motion", "Transitions and snow trail.", app.State.Motion ~= false, function(value)
+    Components.Toggle(display, "Motion", "Transitions, snowfall and snow trail.", app.State.Motion ~= false, function(value)
         app.State.Motion = value
         app.Window:SetDirty(true)
         app.Window:Refresh()
@@ -136,10 +136,18 @@ function Preferences.Settings(page, app)
     Frost.line(display, 0)
     windowControls(display, app)
     local list = Frost.panel(right, "Notifications", app.Window.Compact)
-    Components.Toggle(list, "Alert sounds", "Play a tone for notifications.", app.State.ToastSounds, function(value)
+    Components.Toggle(list, "Alert sounds", "Play a tone when an alert appears.", app.State.ToastSounds, function(value)
         app.State.ToastSounds = value
         app.Window:SetDirty(true)
     end, app)
+    local sample = Layout.Row(list, 42)
+    local tone = Layout.Text(sample, "Roblox tone", 13, colors.Muted, true)
+    tone.Size = UDim2.new(1, -138, 1, 0)
+    local play = Layout.Action(sample, "Play sound", 130, 0, function()
+        tone.Text = app.Toasts:PlayAlertSound() and "Roblox tone" or "Unavailable"
+    end)
+    Frost.action(play, "Bell", 12)
+    Frost.line(list, 0)
     local range = Presets.Limits.ToastDuration
     Components.Slider(list, "Alert duration", "Seconds on screen", range[1], range[2], app.State.ToastDuration, function(value)
         app.State.ToastDuration = value

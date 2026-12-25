@@ -64,7 +64,9 @@ are per frame. They do not measure total CPU utilization or power consumption.
 The opaque window shows scan progress and gem balance above the watchlist.
 On desktop, use the sidebar for quick controls and saving the active preset.
 On phones, use the bottom navigation and open **Sniping** for the same switches.
-Turn off **Motion** in Settings to skip transitions and the snow trail.
+Turn off **Motion** in Settings to skip transitions, window snowfall and the
+snow trail. Snow falls behind the controls inside the window. It pauses when
+minimized, in low detail mode and when Roblox reduced motion is enabled.
 
 The watchlist has shortcut cards for Huges, Titanics and Gargantuans. Switch to
 **Exclusives** for the 85%, 90% and 95% groups. Each card uses its own 48-frame
@@ -276,6 +278,9 @@ If another window changed the file, reload before continuing.
 
 Bottom-right notifications stay visible when the window is minimized. Tap the bell or open
 **Settings → View alerts** for up to 40 recent updates in this plaza.
+Use **Settings → Notifications → Play sound** to hear the built-in Roblox
+tone even when **Alert sounds** is off. The preview leaves the toggle and
+alert history unchanged and sends no webhook.
 
 **Settings → Discord webhooks → Configure** offers three independent routes.
 All start off. Paste a Discord webhook URL and enable the event. You can also
