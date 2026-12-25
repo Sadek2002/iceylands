@@ -421,6 +421,21 @@ do
     assert(quickBuy:FindFirstChildOfClass("Frame").Position.X.Scale == 0)
     assert(quickHop:FindFirstChildOfClass("Frame").Position.X.Scale == 0)
     click("Settings")
+    local function autoExecute()
+        click("", label("Auto-execute").Parent)
+    end
+    label("Unavailable in this client.")
+    autoExecute()
+    assert(not app.AutoExecute, "an unsupported client must stay off")
+    app.QueueRelaunch = function() error("toggling must never schedule a launch") end
+    window:SelectTab("Settings")
+    label("Only runs when you switch servers. Won't run when you reopen Roblox.")
+    autoExecute()
+    assert(app.AutoExecute and app.State.AutoExecute == nil)
+    window:SelectTab("Settings")
+    autoExecute()
+    assert(not app.AutoExecute)
+    app.QueueRelaunch = nil
     click("", label("Motion").Parent)
     checkSnow(window, false)
     assert(not app.State.Motion and gui:GetAttribute("MotionOff") and notifications:_reducedMotion())

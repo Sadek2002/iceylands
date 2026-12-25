@@ -235,6 +235,11 @@ unavailable or has no alternative, Auto hop keeps checking and tries again
 after the usual delay and cooldown. A named Single Item still searches the
 terminal first and uses the regular route on a miss.
 
+**Settings → Server changes → Auto-execute** is off by default. Leave it off
+if another launcher already runs Iceylands. It only applies to server switches
+in the current session. Reopening Roblox starts with it off, and importing or
+switching presets cannot enable it.
+
 A verified transfer between supported servers keeps Auto buy and Auto hop
 as you set them, including when you use the in-game server menu. You can
 switch without saving the preset first. The transfer carries the active

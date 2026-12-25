@@ -185,6 +185,7 @@ function Main.Start()
 
     local services = {
         Player = player,
+        QueueRelaunch = Runtime.QueueRelaunch,
         Config = config,
         Catalog = Runtime.LoadModule("src/core/LiveCatalog.lua"),
         Wallet = Runtime.LoadModule("src/core/Wallet.lua"),
