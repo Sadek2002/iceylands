@@ -1242,7 +1242,8 @@ do
     local mocks = {
         ["src/core/Guard.lua"] = { IsAllowed = function() return true end },
         ["src/core/LiveCatalog.lua"] = { start = noop, stop = noop, observe = noop, entry = noop },
-        ["src/core/Scanner.lua"] = { new = function()
+        ["src/core/Scanner.lua"] = { new = function(_, userId)
+            assert(userId == startup.Players.LocalPlayer.UserId)
             return { session = {}, setState = noop, start = function() starts += 1 end, stop = noop }
         end },
         ["src/core/TravelState.lua"] = {

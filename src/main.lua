@@ -199,7 +199,7 @@ function Main.Start()
 
     services.Catalog.start()
     root.Destroying:Once(services.Catalog.stop)
-    local scanner = Scanner.new(toasts)
+    local scanner = Scanner.new(toasts, player.UserId)
     services.Scanner = scanner
     local dirty, resumeWarning = TravelState.restore(services)
     scanner:setState(services.State)

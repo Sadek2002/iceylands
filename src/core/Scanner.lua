@@ -29,10 +29,11 @@ local ATTEMPT_COOLDOWN = 8 -- seconds between purchase attempts
 local BUSY_RETRY = 2 -- seconds to wait when the server says a transaction is in progress
 local TERMINAL_CLASSES = { "Pet", "Egg" } -- classes the trading terminal indexes
 
-function Scanner.new(notifier)
+function Scanner.new(notifier, userId)
     local session = SpendSession.new()
     return setmetatable({
         notifier = notifier,
+        userId = userId,
         session = session,
         sessionSpend = session.spent,
         generation = 0,
@@ -229,6 +230,8 @@ local function capture(self, version)
     local matches, invalid, seen = {}, 0, self.seen
     table.clear(seen)
     for _, offer in ipairs(offers) do
+        -- Keep booth coverage intact, but exclude our own listings from all matches.
+        if self.userId and tonumber(offer.sellerUserId) == self.userId then continue end
         local cost, malformed = matchingCost(self.state, offer)
         if cost then
             -- Rows can overlap during a refresh. Match each seller/listing pair once.

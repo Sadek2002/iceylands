@@ -79,7 +79,7 @@ local function fresh()
     failWrite, unavailable = false, false
     rows, balance, charges, hops = { offer("a", 40) }, 100, 0, 0
     outcome, suspend = true, false
-    local scanner = Scanner.new()
+    local scanner = Scanner.new(nil, user)
     scanner:setState(settings())
     return scanner
 end
@@ -528,6 +528,46 @@ assert(not scanner:cycle().present, "a detached Single target cannot supply its 
 s.Single = nil
 assert(not scanner:cycle().present, "a watchlist cannot replace the required Single target")
 print("Combined target and watchlist, cancellation, overlap and partial restrictions passed")
+
+-- A saved selection only identifies a watchlist row. Never spend from
+-- that identity alone or turn a broken price into an unlimited one.
+do
+    local probe = fresh()
+    local selected, valid = { name = "Cat" }, { name = "Cat", maxGems = 30 }
+    local state = probe.state
+    state.Mode, state.Single, state.Items = "Single", selected, { selected, valid }
+    local function rejectsCap(cap)
+        selected.maxGems = cap
+        assert(not Booths.ruleMatch(state, rows[1]))
+        assert(not probe:cycle().present and charges == 0)
+    end
+    for _, cap in ipairs({ "100", 0, -1, 40.5, math.huge, 0/0, 2^53, false }) do
+        rejectsCap(cap)
+    end
+    rejectsCap(nil)
+    state.Mode, state.Single = "List", nil
+    for _, items in ipairs({ { selected, valid }, { valid, selected } }) do
+        state.Items = items
+        assert(Booths.ruleMatch(state, rows[1]) == valid)
+        assert(not probe:cycle().present and charges == 0)
+    end
+end
+
+-- Personal listings remain in coverage, but never in actionable matches.
+for _, autoBuy in ipairs({ false, true }) do
+    local probe = fresh()
+    probe.state.AutoBuy = autoBuy
+    rows = { offer("own", 5), offer("other", 10), offer("other", 10) }
+    rows[1].sellerUserId, rows[2].sellerUserId, rows[3].sellerUserId = user, tostring(user), user + 1
+    local shown
+    probe.onMatches = function(matches) shown = matches end
+    local scan = probe:cycle()
+    assert(scan.scanned == 3 and #shown == 1 and shown[1].offer == rows[3])
+    assert(charges == (if autoBuy then 1 else 0))
+    assert(probe.sessionSpend == (if autoBuy then 10 else 0))
+    rows[3] = nil
+    assert(not probe:cycle().present and #shown == 0)
+end
 
 -- An aborted transfer returns to ordinary checks and respects the retry cooldown.
 scanner = fresh()

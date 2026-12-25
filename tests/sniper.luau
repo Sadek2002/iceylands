@@ -291,7 +291,7 @@ do
     assert(Booths.itemMatch({ tier = "Titanic" }, titanicPet) == true, "match: tier rule hits a titanic pet")
     assert(Booths.itemMatch({ tier = "Titanic" }, offer("u2", "Huge Dragon", "Pet", 50)) == false, "match: tier rule rejects other tiers")
     assert(Booths.itemMatch({ tier = "Titanic" }, offer("u3", "Titanic Present", "Egg", 50)) == false, "match: tier rule rejects non-pets")
-    local allTitanics = { Items = { { tier = "Titanic", class = "Pet" } }, AutoBuy = true }
+    local allTitanics = { Items = { { tier = "Titanic", class = "Pet", maxGems = 50 } }, AutoBuy = true }
     assert(Booths.ruleMatch(allTitanics, titanicPet) == allTitanics.Items[1])
     for _, class in ipairs({ "Lootbox", "Gift", "Misc", "Egg" }) do
         local gift = Booths.normalizeItem({ class = class, data = { id = "Titanic Gift" } })

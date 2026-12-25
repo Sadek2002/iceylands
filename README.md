@@ -149,6 +149,10 @@ target is still required. Item List mode also uses the lowest matching cap.
 An older Single Item session already in transit keeps target-only checks
 until you turn on **Include watchlist**.
 
+Your own listings count toward booth coverage but never appear as matches.
+Every active rule needs a positive whole-number maximum. A missing price
+never authorizes unlimited spending.
+
 Presets save the selected rule's identity. Older presets link to the matching
 watchlist rule and ignore the old separate price. If there is no exact match,
 choose a new target before resuming Single Item mode.

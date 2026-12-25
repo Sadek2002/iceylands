@@ -1,9 +1,12 @@
 -- Inspect only committed, validated rules for the active mode.
+local Runtime = _G.IceylandsLoader
+local Wallet = Runtime.LoadModule("src/core/Wallet.lua")
 local Targets = {}
 
 function Targets.usable(rule, autoBuy)
-    return rule and rule.enabled ~= false and (rule.name or rule.uid or rule.tier)
+    return type(rule) == "table" and rule.enabled ~= false and (rule.name or rule.uid or rule.tier)
         and not (autoBuy and rule.partial)
+        and Wallet.valid(rule.maxGems) and rule.maxGems > 0
 end
 
 function Targets.blockReason(state)
