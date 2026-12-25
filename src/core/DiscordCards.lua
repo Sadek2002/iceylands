@@ -2,7 +2,8 @@ local Cards = {}
 
 local ASSETS = "https://raw.githubusercontent.com/Sadek2002/iceylands/main/assets/"
 local BLUE = 0x71DAFF
-local labels = { Purchases = "Purchase confirmed", ["Item found"] = "Item found", Warnings = "Warning" }
+local labels = { Purchases = "Purchase confirmed", ["Item found"] = "Item found", Warnings = "Warning",
+    ["Hourly summary"] = "Hourly summary" }
 
 local function grouped(value)
     local text = ("%.0f"):format(value):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
@@ -68,8 +69,51 @@ local function listing(item, url, purchase)
     return card
 end
 
+local function signed(value)
+    return (value > 0 and "+" or value < 0 and "-" or "") .. amount(math.abs(value))
+end
+
+local function window(at)
+    return ("<t:%d:t> – <t:%d:t>"):format(at, at + 3600)
+end
+
+local function hourly(row)
+    local delta = row.rap - row.priced
+    local card = {
+        title = "Hourly performance",
+        description = window(row.hour),
+        color = BLUE,
+        fields = {},
+    }
+    local function field(label, value, wide)
+        table.insert(card.fields, { name = label, value = value, inline = not wide })
+    end
+    if row.priced > 0 then
+        card.color = delta > 0 and 0x57E7B8 or delta < 0 and 0xFF97A1 or BLUE
+        card.description ..= ("\n**%s gems**  `%+.2f%%`  ·  Est. P&L at RAP"):format(signed(delta), delta / row.priced * 100)
+    else
+        card.description ..= row.purchases == 0 and "\nNo purchases this hour." or "\nRAP unavailable  ·  P&L unavailable"
+    end
+    field("Purchases", ("%s  ·  %s items"):format(grouped(row.purchases), grouped(row.units)))
+    field("Total paid", amount(row.spent))
+    field("RAP value", row.priced > 0 and amount(row.rap) or "—")
+    if row.rank then field("Account rank", ("**#%d** of %d by est. profit"):format(row.rank, row.count)) end
+    if row.item and row.best then
+        local cut = utf8.offset(row.item, 121)
+        field("Best purchase", (cut and row.item:sub(1, cut - 1) .. "…" or row.item) .. "  ·  " .. signed(row.best))
+    end
+    if row.peakHour then
+        field("Best time of day  ·  last 7 days", window(row.peakHour) .. "  ·  " .. signed(row.peak) .. " gems combined", true)
+    end
+    if row.missing > 0 then
+        field("Missing RAP", ("%d of %d purchases excluded from P&L."):format(row.missing, row.purchases), true)
+    end
+    return card
+end
+
 function Cards.render(event, urls)
     local embeds = {}
+    if event.report then embeds[1] = hourly(event.report) end
     for i, item in ipairs(event.items or {}) do
         table.insert(embeds, listing(item, urls and urls[i], event.key == "Purchases"))
     end
@@ -78,7 +122,8 @@ function Cards.render(event, urls)
     end
     local label = #embeds > 1 and "Matching listings" or labels[event.key]
     embeds[1].author = {
-        name = (event.test and "[TEST] " or "") .. "Iceylands   •   " .. label,
+        name = (event.test and "[TEST] " or "") .. "Iceylands   •   " .. label
+            .. (event.buyer and "   •   @" .. event.buyer or ""),
         icon_url = ASSETS .. "frost-snowflake-v1.png",
     }
     local balance = event.balance and grouped(event.balance) or "Unavailable"

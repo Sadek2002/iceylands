@@ -140,7 +140,7 @@ local latestThread
 local graphicsSettings = { SavedQualityLevel = roblox.Enum.SavedQualitySetting.Automatic }
 local environment = {
     UserSettings = function() return { GameSettings = graphicsSettings } end,
-    os = { clock = function() return clock end, date = os.date },
+    os = { clock = function() return clock end, date = os.date, time = os.time },
     task = { delay = function(seconds, callback)
         table.insert(delayed, { seconds = seconds, run = callback })
     end,
@@ -1263,7 +1263,7 @@ do
     local main = luau.load(fs.readFile("src/main.lua"), { environment = env })()
     for index, enabled in ipairs({ false, true, true }) do
         resumed, showedIntro, active = enabled, false, nil
-        local player = { UserId = 42 }
+        local player = { UserId = 42, Name = "Example_Buyer" }
         startup.Players.LocalPlayer = player
         if index == 2 then
             startup.Players.LocalPlayer = nil
@@ -1324,6 +1324,8 @@ do
             local root = active.Window.Root
             click("Settings", root)
             click("Configure", root)
+            find("TextLabel", "Account  •  @Example_Buyer", root)
+            click("", find("TextLabel", "Show Roblox username", root).Parent)
             click("", find("TextLabel", "Item found", root).Parent)
             local input = find("TextBox", nil, find("TextLabel", "Item found URL", root).Parent)
             typeText(input, hook)
@@ -1350,6 +1352,9 @@ do
             assert(not active.Webhooks.Routes.Purchases)
             click("", find("TextLabel", "Purchases", root).Parent)
             assert(active.Webhooks.Routes.Purchases == hook and not purchases.TextEditable)
+            click("Use Purchases URL", root)
+            assert(active.Webhooks.Routes["Hourly summary"] == hook)
+            click("", find("TextLabel", "Hourly summary", root).Parent)
             active.Catalog.entry = function()
                 return { icon = "rbxassetid://77", goldenIcon = "https://tr.rbxcdn.com/gold/Png" }
             end
@@ -1363,6 +1368,7 @@ do
             assert(active.Toasts.Visible[#active.Toasts.Visible]:FindFirstChild("CatalogImage", true).Image
                 == "https://tr.rbxcdn.com/gold/Png")
             local receipt = serde.decode("json", sent[1].Body).embeds[1]
+            assert(receipt.author.name:find("@Example_Buyer", 1, true))
             assert(receipt.thumbnail.url == "https://tr.rbxcdn.com/gold/Png")
             assert(receipt.title == "Golden Cat  × 1" and receipt.fields[2].value == "**80**")
             assert(receipt.description:find("-20 gems", 1, true) and receipt.description:find("-20.00%", 1, true))
