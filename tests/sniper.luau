@@ -4,6 +4,7 @@
 -- Run: lune run tests/sniper.luau
 
 local fs = require("@lune/fs")
+local task = require("@lune/task")
 local roblox = require("@lune/roblox")
 local luau = require("@lune/luau")
 local constants = require("../src/shared/Constants")

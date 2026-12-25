@@ -287,14 +287,15 @@ function Window:ShowCoverage(coverage)
     elseif coverage and coverage.complete then
         text = ("%d/%d booths  •  %d offers"):format(coverage.ready, coverage.total, coverage.offers)
     elseif coverage then
-        text = "No booths"
+        text = coverage.missingFolder and "Loading" or "No booths"
         if coverage.total > 0 then
             text = ("%d/%d read  •  %d offers"):format(coverage.readable or coverage.ready, coverage.total, coverage.offers)
             detail = coverage.reason or "Partial scan"
         end
-        if coverage.hopIn then
-            local countdown = coverage.hopIn == 0 and "Checking" or ("%ds"):format(coverage.hopIn)
-            text ..= "  •  " .. countdown
+        if coverage.hopIn == 0 then
+            text = coverage.total > 0 and "Finding server" or text .. "  •  Finding server"
+        elseif coverage.hopIn then
+            text ..= ("  •  %ds"):format(coverage.hopIn)
         end
     end
     local color = coverage and coverage.unreadable and colors.Warning

@@ -99,7 +99,7 @@ function Chrome.mount(window, frame, name, onAlerts)
     local progress = Layout.Text(scan, "", 13, colors.Muted, true)
     progress.Position, progress.Size = UDim2.fromOffset(108, 0), UDim2.new(1, -108, 1, 0)
     window.DrawScan = function(coverage, message)
-        local loading = not coverage or coverage.unreadable
+        local loading = not coverage or coverage.unreadable or coverage.missingFolder
         local matches = window.Matches and #window.Matches or 0
         local idle = not app.Scanner or Targets.blockReason(app.State) ~= nil
         status.Text = idle and "Idle" or matches > 0 and ("%d found"):format(matches)

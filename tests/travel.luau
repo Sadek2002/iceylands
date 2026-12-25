@@ -1,6 +1,7 @@
 -- Simulated server changes with fresh module instances and shared local storage.
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
+local task = require("@lune/task")
 local roblox = require("@lune/roblox")
 local serde = require("@lune/serde")
 local constants = require("../src/shared/Constants")
@@ -61,7 +62,7 @@ local function open(job, place, user, memoryOnly)
         if cache[path] then return cache[path] end
         local env = {
             _G = { IceylandsLoader = { LoadModule = load } },
-            game = game, Enum = roblox.Enum, typeof = roblox.typeof,
+            game = game, Enum = roblox.Enum, typeof = roblox.typeof, task = task,
             os = { time = function() return now end, clock = os.clock },
         }
         if not memoryOnly then
