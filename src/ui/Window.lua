@@ -82,7 +82,7 @@ function Window.new(root, services)
     Layout.FloatingSurface(status, 0.24)
     self.ScanStatus = status
     if services.Scanner then
-        self.MatchBanner, self.UpdateBanner = MatchFeedback.banner(root, function()
+        self.MatchBanner, self.UpdateBanner, services.Scanner.onMatchStatus = MatchFeedback.banner(root, function()
             if self.MatchBanner.Visible and self.Matches then services.Toasts:Found(self.Matches) end
         end)
         local feedback = MatchFeedback.new(services.Toasts)
@@ -182,7 +182,7 @@ function Window:Destroy()
     local scanner = self.Services.Scanner
     if scanner then
         if scanner.onMatches then scanner.onMatches(nil) end
-        scanner.onCoverage, scanner.onMatches = nil, nil
+        scanner.onCoverage, scanner.onMatches, scanner.onMatchStatus = nil, nil, nil
     end
     local ok, reason = self.Graphics:Stop()
     if not ok then
@@ -270,7 +270,7 @@ function Window:ShowMatches(matches)
     self.Matches = matches
     local count = self.Matches and #self.Matches or 0
     local summary = count > 0 and ("Hop paused  •  %d %s"):format(count, count == 1 and "match" or "matches") or nil
-    if summary then self.UpdateBanner(summary, self.Matches[1].offer) end
+    if summary then self.UpdateBanner(summary, self.Matches[1].offer, self.Services.State.AutoBuy) end
     if self.MatchSummary ~= summary and not self.Destroyed then
         self.MatchSummary = summary
         self:_refreshHopStatus()
