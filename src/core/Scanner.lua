@@ -352,8 +352,8 @@ function Scanner:hop(state, automatic)
     return regularHop(self, version, automatic)
 end
 
-local function notify(self, message, tone, event, offer)
-    if self.notifier and not self.stopped then self.notifier:Push(message, tone, event, offer) end
+local function notify(self, message, tone, event, offer, historyTitle)
+    if self.notifier and not self.stopped then self.notifier:Push(message, tone, event, offer, historyTitle) end
 end
 
 local function hopNow(self, version, automatic)
@@ -455,7 +455,6 @@ local function charge(self, version, match, balance, result)
         result.available = balance - cost
         result.recheck = true
     else
-        self.cooldownReason = confirmed == false and (reason or "Purchase declined") or nil
         self.nextAttempt = os.clock() + (retry and BUSY_RETRY or ATTEMPT_COOLDOWN)
     end
     if not saved then
@@ -464,7 +463,10 @@ local function charge(self, version, match, balance, result)
         if confirmed then
             notify(self, "Bought " .. offerSummary(offer, cost), "success", "Purchases", offer)
         else
-            notify(self, reason or "Purchase declined", nil, "Purchase declined", offer)
+            local limit = self.attempts[key] >= (self.state.MaxTriesPerListing or 6)
+            local title = limit and "Attempt limit reached" or "Purchase declined"
+            local historyTitle = ("%s  •  %s x%d"):format(title, offer.name or offer.id or "item", offer.amount)
+            notify(self, reason or "Purchase declined", nil, "Purchase declined", offer, historyTitle)
         end
     end
 end
@@ -547,11 +549,6 @@ local function run(self, version)
         else
             self.budgetWarning = nil
         end
-        if result.present and state.HopEnabled and state.AutoBuy and self.onMatchStatus then
-            local cooldown = math.max(0, math.ceil(self.nextAttempt - os.clock()))
-            local ok, err = pcall(self.onMatchStatus, result, cooldown, cooldown > 0 and self.cooldownReason or nil)
-            if not ok then warn("Could not display match status", err) end
-        end
         result.budgetOffer, result.budgetReason = nil, nil
         checkIdle(self, version, result)
     end
@@ -618,7 +615,6 @@ function Scanner:setState(state)
     showMatches(self, nil)
     clearWait(self)
     self.lastWarning = nil
-    self.cooldownReason = nil
 end
 
 return Scanner

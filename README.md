@@ -215,12 +215,13 @@ your rules. A separate **Bought** notice confirms a purchase.
 When a match pauses Auto hop, the minimized view keeps a summary under the
 booth count. It counts matching listings, so one stack of four eggs is one
 match. The preview shows the cheapest listing, quantity and unit price.
-The line below shows whether Auto buy is active. It summarizes the scan
-across all matches, including cooldowns, budget checks and attempt limits.
-During a cooldown it shows the latest decline reason. Open **Settings →
-View alerts** for the full messages in this plaza.
 Tap **View all** to reopen the latest matches after the alert expires.
 The summary clears when the last match disappears.
+
+Open **Settings → View alerts** in the same plaza to see purchase declines.
+The history shows the item, stack size and reason. The final decline is
+marked **Attempt limit reached**. Further scans of that listing do not
+repeat the alert.
 
 Manual leaves matching listings for you. Auto buy uses the existing purchase,
 budget and retry checks. Both modes stay while a listing meets the active
