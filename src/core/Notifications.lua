@@ -134,9 +134,9 @@ function Notifications:PresetResult(ok, message, name, count)
     self:_show(nil, ToastView.card(message, detail, "success"))
 end
 
-function Notifications:Push(message, tone, event, offer)
+function Notifications:Push(message, tone, event, offer, historyTitle)
     local app = self.Services
-    self:_record(event or "Iceylands", message)
+    self:_record(historyTitle or event or "Iceylands", message)
     local icon = offer and ToastView.offerIcon(app, offer)
     if app and app.Webhooks and event then
         if event == "Purchases" then

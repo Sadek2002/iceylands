@@ -1413,35 +1413,7 @@ do
             find("TextLabel", "Hop paused  •  10 matches", banner)
             find("TextLabel", "Glitter Egg x4", banner)
             find("TextLabel", "156M each", banner)
-            local detail = assert(banner:FindFirstChild("MatchStatus"))
-            assert(detail.Text == "Manual  •  Auto buy off")
-            active.State.AutoBuy = true
-            update(matches)
-            assert(detail.Text == "Auto buy  •  Checking offers")
-            local report = active.Scanner.onMatchStatus
-            local scan = { eligible = 1, purchases = 0, exhausted = 0, budgetDenied = 0 }
-            report(scan, 6)
-            assert(detail.Text == "Auto buy  •  Cooldown 6s")
-            report(scan, 5, "Listing expired")
-            assert(detail.Text == "Auto buy  •  Cooldown 5s\nListing expired")
-            scan.eligible, scan.exhausted = 0, 1
-            report(scan, 5)
-            assert(detail.Text == "Auto buy  •  Attempt limit reached")
-            scan.exhausted, scan.budgetDenied, scan.budgetReason = 0, 1, "Not enough gems."
-            report(scan, 0)
-            assert(detail.Text == "Auto buy  •  Not enough gems.")
-            scan.budgetDenied = 0
-            report(scan, 0)
-            assert(detail.Text == "Auto buy  •  Waiting for booth update")
-            scan.eligible, scan.purchases = 1, 1
-            report(scan, 0)
-            assert(detail.Text == "Auto buy  •  1 confirmed")
-            scan.blocked = "Balance unavailable. Spending paused."
-            report(scan, 0)
-            assert(detail.Text == "Auto buy paused  •  Check Budget")
-            active.State.AutoBuy = false
-            update(matches)
-            assert(detail.Text == "Manual  •  Auto buy off")
+            assert(not banner:FindFirstChild("MatchStatus") and banner.Size.Y.Offset == 54)
             local status = active.Window.ScanStatus
             assert(status.Text == "1/3 read  •  10 offers")
             assert(banner.Position.Y.Offset >= status.Position.Y.Offset + status.Size.Y.Offset)
@@ -1520,7 +1492,7 @@ do
             assert(not banner.Visible and not stop.Visible)
         end
         active.Destroy()
-        assert(not active.Scanner.onCoverage and not active.Scanner.onMatches and not active.Scanner.onMatchStatus)
+        assert(not active.Scanner.onCoverage and not active.Scanner.onMatches)
         assert(#stall:GetChildren() == 0)
         stall:Destroy()
         other:Destroy()
@@ -1640,6 +1612,14 @@ do
     find("TextLabel", "Bought 4 × Glitter Egg", notices[1])
     find("TextLabel", "156M each  /  624M total", notices[1])
     assert(notices[1]:FindFirstChild("ListingIcon", true).Text == "G")
+    delayed[#delayed].run()
+    studio.Toasts:Push("Listing expired", nil, "Purchase declined", {
+        id = "Candycane", className = "Fruit", amount = 6, diamondCost = 11000,
+    }, "Attempt limit reached  •  Candycane x6")
+    local recorded = studio.Toasts.History[1]
+    assert(recorded.title == "Attempt limit reached  •  Candycane x6" and recorded.message == "Listing expired")
+    assert(#notices == 1)
+    find("TextLabel", "Purchase declined", notices[1])
     delayed[#delayed].run()
 end
 click("Settings")

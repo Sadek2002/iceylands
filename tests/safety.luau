@@ -142,33 +142,18 @@ scanner = fresh()
 balance = nil
 assert(scanner:cycle().blocked and charges == 0)
 outcome, balance = false, 100
+local declines = {}
+scanner.notifier = { Push = function(_, _, _, event, _, historyTitle)
+    if event == "Purchase declined" then table.insert(declines, historyTitle) end
+end }
 assert(scanner:cycle().purchases == 0 and scanner.sessionSpend == 0)
 assert(scanner:cycle().purchases == 0 and charges == 1)
 clock += 9
 scanner:cycle()
 assert(scanner:cycle().exhausted == 1 and charges == 2)
--- The minimized banner receives the completed scan, including temporary
--- budget details, without changing the number of attempts.
-do
-    local probe = fresh()
-    probe.state.HopEnabled = true
-    local reason, remaining, exhausted, decline
-    probe.onMatchStatus = function(scan, cooldown, failure)
-        reason, remaining, exhausted, decline = scan.budgetReason, cooldown, scan.exhausted, failure
-    end
-    balance = 5
-    assert(probe:cycle().budgetDenied == 1 and reason == "Not enough gems." and charges == 0)
-    balance, outcome = 100, false
-    probe:cycle()
-    assert(reason == nil and remaining == 8 and charges == 1)
-    clock += 3
-    probe:cycle()
-    assert(remaining == 5 and charges == 1 and decline == "Purchase declined")
-    clock += 6
-    probe:cycle()
-    probe:cycle()
-    assert(exhausted == 1 and charges == 2)
-end
+assert(#declines == 2 and declines[1] == "Purchase declined  •  Cat x1")
+assert(declines[2] == "Attempt limit reached  •  Cat x1")
+assert(scanner:cycle().exhausted == 1 and #declines == 2, "repeat scans must not spam history")
 -- A busy transaction (the buyer's own manual purchase) must not consume a
 -- listing attempt; the scanner waits briefly and retries the same offer.
 scanner = fresh()
