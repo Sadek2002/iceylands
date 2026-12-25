@@ -238,14 +238,28 @@ do
         assert(#text > 65536)
         verify(assert(config.Import(text, state)))
     end
-    many.Items[1001] = many.Items[1000]
+    local boundary = named .. string.rep(" ", 1024 * 1024 - #named)
+    assert(store:PreviewPreset(boundary, state))
+    local oversized, sizeError = store:PreviewPreset(boundary .. " ", state)
+    assert(not oversized and sizeError == "Preset JSON exceeds 1 MiB")
+    many.Items[1001] = { name = "Another egg", class = "Egg", maxGems = 1 }
     local invalid, problem = config.Import(serde.encode("json", many), state)
-    assert(not invalid and problem == "Duplicate item 1001")
+    assert(not invalid and problem == "Watchlist limit is 1000 rules. Remove 1 to continue.")
+    assert(not config.ExportPreset("Large", many))
+    assert(not store:Save("Large", many))
+    many.Items[1001] = nil
+    many.Items[1000] = many.Items[999]
+    local duplicate, err = Presets.Items(many.Items)
+    assert(not duplicate and err == "Duplicate item 1000")
     assert(not store:Save("Large", many))
     verify(assert(config.new():Load("Large")))
 end
 assert(#assert(Config.Import(Config.Export({}), state)).Items == 0)
 local normalEncode = json.JSONEncode
+json.JSONEncode = function() return string.rep("x", 1024 * 1024 + 1) end
+local tooBig, copiedTooBig, sizeError = Config.Export(state)
+assert(not tooBig and not copiedTooBig and sizeError == "Preset JSON exceeds 1 MiB")
+assert(not session:Save("Oversize", state) and not session.Profiles.Oversize)
 json.JSONEncode = function() error("Encoding failed") end
 local failed, clipboard, reason = Config.Export(state)
 assert(not failed and not clipboard and reason == "Could not encode JSON")

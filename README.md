@@ -103,7 +103,7 @@ beside search to see those rows. The default table only shows individual items.
   Presets keep manual overrides only. Groups and multi-finish rules have no
   single live RAP. **Review** shows rules with missing RAP or a cap above RAP.
   RAP is advisory and never changes your maximum price.
-- Search saved rules by name, class or UID. Select a column heading
+- Search up to 1,000 saved rules by name, class or UID. Select a column heading
   to sort by name, price or enabled status. Use the switch to pause a rule.
 - Watchlist names usually hold the directory id, so matching accepts the id or
   the resolved display name. Partial rules are for manual alerts only.
@@ -359,8 +359,9 @@ An array replaces the item list and pauses automatic actions. Names are case-ins
 default, or substring matches with `"partial": true`. A UID takes priority over
 a name and is stored without hyphens.
 
-Iceylands has no fixed rule count or preset JSON size limit. Large lists can
-take longer to display and must fit in the client's memory and storage.
+Each preset supports up to 1,000 watchlist rules, including disabled rules
+and separately priced finishes. Each preset or item array can use up to
+1 MiB of JSON for import and export.
 
 Each named item or pet tier can have separate rows for different finish sets. Order and
 repeated finishes do not matter. A legacy `"finish": "Golden"` matches the

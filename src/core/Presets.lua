@@ -2,6 +2,7 @@ local Runtime = _G.IceylandsLoader
 local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 
 local Presets = {}
+local MAX_RULES = 1000
 
 Presets.Plazas = {
     Normal = tostring(Constants.PlaceIds.Normal),
@@ -214,6 +215,9 @@ end
 function Presets.Items(rows)
     if type(rows) ~= "table" then
         return nil, "Expected an item array"
+    end
+    if #rows > MAX_RULES then
+        return nil, ("Watchlist limit is %d rules. Remove %d to continue."):format(MAX_RULES, #rows - MAX_RULES)
     end
     local result, seen = {}, {}
     for key in pairs(rows) do
