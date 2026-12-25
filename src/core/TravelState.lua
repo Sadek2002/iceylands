@@ -31,17 +31,18 @@ local function save(services, destination, plazaTarget)
     local data = {
         source = game.JobId, destination = destination, user = services.Player.UserId, time = os.time(),
         plazaTarget = plazaTarget,
-        active = services.Config.Active, state = state, dirty = services.Window.Dirty == true,
+        active = services.Config.Active, state = Presets.forStorage(state), dirty = services.Window.Dirty == true,
+        autoExecute = services.AutoExecute == true,
         lowDetail = services.LowDetail == true, spent = session.spent, ceiling = session.ceiling,
         files = session.files, revision = session.revision,
     }
     Teleport:SetTeleportSetting(KEY, Http:JSONEncode(data))
+    return data.autoExecute
 end
 
-local function take(services, savedHop)
+local function take(services)
     local text = Teleport:GetTeleportSetting(KEY)
     if text == nil or text == "" then
-        if savedHop then return false, "Auto hop paused. No server transfer found. Turn it on to resume." end
         return false
     end
     clear()
@@ -85,6 +86,7 @@ local function take(services, savedHop)
         config.Profiles[active] = Presets.Validate(state)
     end
     config.Active = active
+    services.AutoExecute = data.autoExecute == true and services.QueueRelaunch ~= nil
     if returned then
         -- Let the normal scanner recheck matches, honor the cooldown and allow cancellation.
         services.Scanner.lastHop = os.clock()
@@ -95,9 +97,9 @@ local function take(services, savedHop)
 end
 
 function TravelState.restore(services)
-    local savedHop = services.State.HopEnabled
+    services.AutoExecute = false
     services.State.AutoBuy, services.State.HopEnabled = false, false
-    local ok, dirty, warning = pcall(take, services, savedHop)
+    local ok, dirty, warning = pcall(take, services)
     if not ok then return false, PAUSED end
     return dirty, warning
 end
@@ -106,6 +108,7 @@ function TravelState.bind(services)
     local player = services.Player
     local scanner = services.Scanner
     local pendingDestination, plazaTarget
+    local queued = false
     local function suspend(value)
         if services.Window.SuspendGraphics then services.Window:SuspendGraphics(value) end
     end
@@ -150,9 +153,17 @@ function TravelState.bind(services)
                 pendingDestination = destination
             end
             scanner:setInTransit(true)
-            if not pcall(save, services, destination, plazaTarget) then
+            local saved, optedIn = pcall(save, services, destination, plazaTarget)
+            if not saved then
                 pcall(clear)
                 services.Toasts:Push(PAUSED)
+            elseif optedIn and phase == Enum.TeleportState.InProgress and not queued and services.QueueRelaunch then
+                -- Repeated phase notifications must not schedule duplicate launches.
+                queued = true
+                local ok, result = pcall(services.QueueRelaunch)
+                if not ok or result == false then
+                    services.Toasts:Push("Auto-execute failed. Open Iceylands manually after switching.")
+                end
             end
         end
     end)

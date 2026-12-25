@@ -45,10 +45,25 @@ end
 roblox.implementMethod("Instance", "GetPropertyChangedSignal", signal)
 
 local input = roblox.Instance.new("Folder")
+local plays = 0
+roblox.implementMethod("Sound", "Play", function(sound)
+    assert(sound.SoundId == "rbxasset://sounds/volume_slider.ogg")
+    assert(math.abs(sound.Volume - 0.35) < 0.001 and sound.TimePosition == 0)
+    plays += 1
+end)
 local pending
 local pauseMotion = false
 local clock, pixels = 0, 0
+local snowLoops = {}
 local function tween(_, object, info, goal)
+    if object.Name == "SnowSheet" then
+        assert(info.repeats == -1 and info.duration >= 20 and goal.Position.Y.Scale == 1)
+        return {
+            Play = function() snowLoops[object] = "playing" end,
+            Pause = function() snowLoops[object] = "paused" end,
+            Cancel = function() snowLoops[object] = nil end,
+        }
+    end
     local completed = signal(roblox.Instance.new("Folder"), "completed")
     local function finish()
         for key, value in pairs(goal) do
@@ -76,7 +91,10 @@ end
 local services = {
     Lighting = roblox.Instance.new("Lighting"),
     Workspace = roblox.Instance.new("Workspace"),
-    GuiService = { ReducedMotionEnabled = false },
+    GuiService = {
+        ReducedMotionEnabled = false,
+        GetPropertyChangedSignal = function(_, property) return signal(input, property) end,
+    },
     RunService = { PreRender = {} },
     UserInputService = {
         WindowFocusReleased = signal(input, "blur"),
@@ -122,7 +140,7 @@ local latestThread
 local graphicsSettings = { SavedQualityLevel = roblox.Enum.SavedQualitySetting.Automatic }
 local environment = {
     UserSettings = function() return { GameSettings = graphicsSettings } end,
-    os = { clock = function() return clock end },
+    os = { clock = function() return clock end, date = os.date, time = os.time },
     task = { delay = function(seconds, callback)
         table.insert(delayed, { seconds = seconds, run = callback })
     end,
@@ -146,9 +164,9 @@ local environment = {
         object.Parent = parent
         return object
     end },
-    TweenInfo = { new = function(duration) return { duration = duration } end },
+    TweenInfo = { new = function(duration, _, _, repeats) return { duration = duration, repeats = repeats } end },
 }
-for _, key in ipairs({ "Vector2", "UDim", "UDim2", "Color3", "ColorSequence", "Enum", "typeof" }) do
+for _, key in ipairs({ "Vector2", "UDim", "UDim2", "Color3", "ColorSequence", "NumberSequence", "NumberSequenceKeypoint", "Enum", "typeof" }) do
     environment[key] = roblox[key]
 end
 local success, failure = pcall(environment.task.spawn, function() error("spawn failure", 0) end)
@@ -161,6 +179,49 @@ local function loadModule(path)
     return cache[path]
 end
 environment._G.IceylandsLoader = { LoadModule = loadModule }
+
+-- Model the game's cached price lookup without connecting to a live client.
+local rapPrices = {}
+do
+    local lib = services.ReplicatedStorage.Library
+    local function pet(id)
+        return {
+            id = id,
+            SetType = function(self, value) self.kind = value end,
+            SetShiny = function(self, value) self.shiny = value end,
+        }
+    end
+    lib.Items.PetItem = pet
+    lib.Items.EggItem = function(id) return { id = id, kind = "Egg" } end
+    lib.Balancing = { Constants = { PetTypes = { Normal = 0, Golden = 1, Rainbow = 2 } } }
+    lib.Client = { RAPCmds = { Get = function(item)
+        local key = item.id .. "/" .. item.kind .. (item.shiny and "/shiny" or "")
+        return rapPrices[key]
+    end } }
+    local env = table.clone(environment)
+    env.require = function(module) return module end
+    local path = "src/core/Rap.lua"
+    local Rap = luau.load(fs.readFile(path), { environment = env, debugName = path })()
+    cache[path] = Rap
+    for i, finish in ipairs(loadModule("src/core/Presets.lua").Finishes) do
+        local key = "Cat/" .. ((i - 1) % 3) .. (i > 3 and "/shiny" or "")
+        rapPrices[key] = i * 100
+        assert(Rap.reader({ class = "Pet", name = "Cat", finish = finish })() == i * 100)
+    end
+    assert(Rap.reader({ class = "Pet", name = "Cat", variants = { "Shiny Golden" } })() == 500)
+    assert(not Rap.reader({ class = "Pet", name = "Cat", variants = { "Normal", "Shiny" } }))
+    assert(not Rap.reader({ class = "Pet", name = "Cat" }))
+    assert(not Rap.reader({ class = "Pet", tier = "Huge", finish = "Normal" }))
+    assert(not Rap.reader({ class = "Pet", name = "Cat", finish = "Normal", partial = true }))
+    local read = Rap.reader({ class = "Egg", name = "Cat" })
+    for _, bad in ipairs({ 0, -1, 0/0, math.huge, "1000" }) do
+        rapPrices["Cat/Egg"] = bad
+        assert(read() == nil)
+    end
+    rapPrices["Cat/Egg"] = 999
+    assert(read() == 999)
+    table.clear(rapPrices)
+end
 
 local loading = loadModule("src/ui/LoadingScreen.lua")
 local screen = roblox.Instance.new("Folder")
@@ -250,7 +311,7 @@ local function fill(title, value)
 end
 
 local function pick(query, title)
-    click("+ Add item")
+    gui:FindFirstChild("NewWatchItem", true).Activated.fire()
     typeText(assert(gui:FindFirstChild("CatalogSearch", true)), query)
     assert(delayed[#delayed].seconds == 0.12)
     delayed[#delayed].run()
@@ -258,6 +319,131 @@ local function pick(query, title)
 end
 local function edit(title)
     label(title).Parent:FindFirstChild("EditItem").Activated.fire()
+end
+
+local function checkSnow(view, playing)
+    local layer = assert(view.Frame:FindFirstChild("WindowSnow"))
+    assert(layer.Visible == playing and layer.ClipsDescendants and not layer.Active)
+    assert(layer.ZIndex < view.Content.ZIndex and layer.ZIndex < view.Rail.ZIndex)
+    assert(#layer:GetChildren() == 2)
+    for _, strip in ipairs(layer:GetChildren()) do
+        assert(snowLoops[strip] == (playing and "playing" or "paused"))
+        for _, pixel in ipairs(strip:GetChildren()) do
+            assert(pixel.Name == "SnowPixel" and pixel.BackgroundTransparency > 0.5 and not pixel.Active)
+        end
+    end
+end
+checkSnow(window, true)
+services.GuiService.ReducedMotionEnabled = true
+signal(input, "ReducedMotionEnabled").fire()
+checkSnow(window, false)
+services.GuiService.ReducedMotionEnabled = false
+signal(input, "ReducedMotionEnabled").fire()
+checkSnow(window, true)
+
+-- Verify the same controls at desktop, tablet, landscape and phone sizes.
+do
+    local oldSize = gui.AbsoluteSize
+    for _, size in ipairs({ {1440,900}, {900,650}, {868,580}, {844,390}, {390,844}, {320,568} }) do
+        gui.AbsoluteSize = roblox.Vector2.new(size[1],size[2])
+        gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+        local panel = window.Frame
+        assert(panel.BackgroundTransparency == 0 and window.Rail.BackgroundTransparency == 0)
+        local header = panel:FindFirstChild("WindowHeader")
+        assert(header.BackgroundTransparency == 0)
+        -- In the short layout the top of the header fill crosses the scan text.
+        for _, child in ipairs(header:GetChildren()) do
+            if child:IsA("Frame") and child.Size.X.Scale == 1 and child.BackgroundTransparency == 0 then
+                assert(child.BorderSizePixel == 0, "header fills must not draw borders through the status row")
+            end
+        end
+        local cap = window.Rail:FindFirstChild("RailCap")
+        assert(cap.BorderSizePixel == 0, "the rail cap must not draw a line through the tab icons")
+        assert(window.Tabs.Items.Button.Text == "Watchlist")
+        assert(window.Tabs.Items.Icon:IsA("ImageLabel"))
+        if size[1] == 1440 then
+            assert(window.Width == 1160 and window.Height == 790)
+            assert(window.Origin == roblox.UDim2.fromOffset(240,100))
+        end
+        checkSnow(window, true)
+        local tableView = panel:FindFirstChild("WatchTable", true)
+        assert(tableView.Size.Y.Offset + tableView.Position.Y.Offset == 0)
+        local tile = panel:FindFirstChild("Prices_Huge", true)
+        assert(tile:FindFirstChild("Peaks").ImageRectSize == roblox.Vector2.new(512, 144))
+        if window.InnerWidth < 780 then
+            local cost, switch = tile:FindFirstChild("TierPrice"), tile:FindFirstChild("TierSwitch")
+            assert(cost.Position.Y.Offset + cost.Size.Y.Offset <= tile.Size.Y.Offset + switch.Position.Y.Offset - 11)
+        end
+        local status = tableView:FindFirstChild("StatusFilter", true)
+        assert(status.Text == "Enabled")
+        status.Activated.fire()
+        assert(app.ItemFilter == "Enabled" and status.Text == "Enabled")
+        status.Activated.fire()
+        assert(app.ItemFilter == "Disabled" and status.Text == "Disabled")
+        status.Activated.fire()
+        assert(app.ItemFilter == "Enabled")
+        click("All items", tableView)
+        assert(app.ItemFilter == "All")
+        local group = panel:FindFirstChild("SortMenu", true)
+        panel:FindFirstChild("SortItems", true).Activated.fire()
+        assert(group.Visible)
+        click("Default", group)
+        assert(not group.Visible)
+
+        tile.Activated.fire()
+        local sheet = assert(panel:FindFirstChild("EditorSheet", true))
+        local outside = panel:FindFirstChild("DismissDrawer", true)
+        if window.Width > sheet.Size.X.Offset then
+            assert(outside.Position.X.Offset + outside.Size.X.Offset == sheet.Position.X.Offset,
+                "dismiss area must end at the left edge of the editor")
+            outside.Activated.fire()
+        else
+            assert(not outside, "a full-width editor has no outside click area")
+            click("Cancel", sheet)
+        end
+        assert(not app.TierDraft and not sheet.Parent)
+    end
+    gui.AbsoluteSize = oldSize
+    gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+    click("Sniping")
+    local quickHop = window.Frame:FindFirstChild("QuickHopEnabled", true)
+    local quickBuy = window.Frame:FindFirstChild("QuickAutoBuy", true)
+    quickHop.Activated.fire()
+    quickBuy.Activated.fire()
+    assert(app.State.AutoBuy and app.State.HopEnabled)
+    for _, title in ipairs({ "Auto hop", "Auto buy" }) do
+        local row = find("TextLabel", title, window.Content).Parent
+        local button = find("TextButton", "", row)
+        assert(button:FindFirstChildOfClass("Frame").Position.X.Scale == 1)
+        button.Activated.fire()
+    end
+    assert(not app.State.AutoBuy and not app.State.HopEnabled)
+    assert(quickBuy:FindFirstChildOfClass("Frame").Position.X.Scale == 0)
+    assert(quickHop:FindFirstChildOfClass("Frame").Position.X.Scale == 0)
+    click("Settings")
+    local function autoExecute()
+        click("", label("Auto-execute").Parent)
+    end
+    label("Unavailable in this client.")
+    autoExecute()
+    assert(not app.AutoExecute, "an unsupported client must stay off")
+    app.QueueRelaunch = function() error("toggling must never schedule a launch") end
+    window:SelectTab("Settings")
+    label("Only runs when you switch servers. Won't run when you reopen Roblox.")
+    autoExecute()
+    assert(app.AutoExecute and app.State.AutoExecute == nil)
+    window:SelectTab("Settings")
+    autoExecute()
+    assert(not app.AutoExecute)
+    app.QueueRelaunch = nil
+    click("", label("Motion").Parent)
+    checkSnow(window, false)
+    assert(not app.State.Motion and gui:GetAttribute("MotionOff") and notifications:_reducedMotion())
+    click("", label("Motion").Parent)
+    assert(app.State.Motion and not gui:GetAttribute("MotionOff"))
+    checkSnow(window, true)
+    window:SetDirty(false)
+    click("Watchlist")
 end
 
 -- Keep rows across display refreshes, skip minimized work and abandon stale reads.
@@ -282,16 +468,73 @@ do
     app.Scanner = nil
     suspend = true
     assert(coroutine.resume(thread))
-    click("Items")
+    click("Watchlist")
     assert(coroutine.resume(thread))
     assert(coroutine.resume(thread) and coroutine.status(thread) == "dead")
     cache["src/core/Booths.lua"] = previous
 end
-label("RAP")
+find("TextButton", "RAP")
 label("No RAP")
 do
-    click("+ Add item")
+    local thread = latestThread
+    local row = label("No RAP").Parent
+    click("Review")
+    assert(row.Visible)
+    rapPrices["Exclusive Egg 75/Egg"] = 165e6
+    assert(coroutine.resume(thread))
+    assert(not row.Visible and find("TextLabel", "165M", row))
+    rapPrices["Exclusive Egg 75/Egg"] = 155e6
+    assert(coroutine.resume(thread))
+    assert(row.Visible and find("TextLabel", "155M", row))
+    click("All items")
+    rapPrices["Robot/0"] = 20000001
+    rapPrices["Robot/1"] = 18e6
+    pick("robot", "Robot")
+    local box = find("TextBox", nil, find("TextLabel", "RAP", gui:FindFirstChild("Inspector", true)).Parent)
+    assert(box.Text == "" and box.PlaceholderText:find("20000001"))
+    fill("Max per item", "20M")
+    local shield = assert(gui:FindFirstChild("DrawerShield", true))
+    shield.Activated.fire()
+    assert(app.ItemDraft and find("TextBox", "20M", gui:FindFirstChild("EditorSheet", true)))
+    click("Gold")
+    assert(box.PlaceholderText:find("18M") and not app.ItemDraft.rap)
+    click("Add item", gui:FindFirstChild("EditorSheet", true))
+    label("Price above RAP")
+    click("Cancel")
+    fill("RAP", "24M")
+    click("Add item", gui:FindFirstChild("EditorSheet", true))
+    assert(app.State.Items[2].rap == 24e6)
+    edit("Robot")
+    find("TextBox", "24000000")
+    fill("RAP", "")
+    click("Normal")
+    click("Save changes")
+    assert(not app.ItemDraft and not app.State.Items[2].rap)
+    local imported = assert(config.Import(assert(config.Export(app.State)), app.State))
+    assert(imported.Items[2].maxGems == 20e6 and imported.Items[2].rap == nil)
+    gui.AbsoluteSize = roblox.Vector2.new(390, 844)
+    gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+    assert(window.Compact)
+    assert(not label("20000001").Visible)
+    rapPrices["Robot/0"] = 22e6
+    assert(coroutine.resume(latestThread))
+    assert(not label("22M").Visible)
+    gui.AbsoluteSize = roblox.Vector2.new(1280, 720)
+    gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+    table.remove(app.State.Items, 2)
+    table.clear(rapPrices)
+    window:SelectTab("Items")
+end
+do
+    gui:FindFirstChild("NewWatchItem", true).Activated.fire()
     local box = gui:FindFirstChild("CatalogSearch", true)
+    local sheet = gui:FindFirstChild("EditorSheet", true)
+    assert(sheet.BackgroundTransparency == 0 and sheet.Size.X.Offset == 458)
+    click("Egg", sheet)
+    assert(not sheet:FindFirstChild("TierGrid", true).Visible)
+    assert(find("TextLabel", "Luminous Test Egg", sheet).Parent.Visible)
+    click("All", sheet)
+    assert(sheet:FindFirstChild("TierGrid", true).Visible)
     typeText(box, "robot")
     local old = delayed[#delayed]
     typeText(box, "test")
@@ -307,14 +550,14 @@ do
     delayed[#delayed].run()
     assert(not app.ItemDraft)
 end
-assert(window.Limit.Text == "None")
+assert(window.Frame.BackgroundTransparency == 0 and window.Frame:FindFirstChild("GemBalance", true).Text == "200M")
 pick("robot", "Robot")
 fill("Max per item", "21M")
 click("Sniping")
-click("Items")
+click("Watchlist")
 assert(not window.Save.Visible)
 find("TextBox", "21M")
-click("Add item")
+click("Add item", gui:FindFirstChild("EditorSheet", true))
 assert(#app.State.Items == 1)
 click("Save anyway")
 assert(#app.State.Items == 2 and app.State.Items[2].maxGems == 21000000)
@@ -379,7 +622,7 @@ click("Close")
 pick("gourd", "Gourd Piggy")
 fill("Max per item", "10k")
 fill("RAP", "15k")
-click("Add item")
+click("Add item", gui:FindFirstChild("EditorSheet", true))
 edit("Gourd Piggy")
 click("Remove")
 assert(#app.State.Items == 3)
@@ -402,18 +645,34 @@ assert(#notifications.Visible == 1)
 delayed[#delayed].run()
 assert(#notifications.Visible == 0)
 click("Scan now")
-click("×", notifications.Visible[1])
+do
+    local notice = notifications.Visible[1]
+    local panel = notice:FindFirstChild("ToastCard")
+    assert(panel.BackgroundTransparency == 0 and not panel:FindFirstChildWhichIsA("GuiButton", true))
+    assert(panel:FindFirstChild("Countdown", true) and panel:FindFirstChild("BellIcon", true))
+    delayed[#delayed].run()
+end
 assert(#notifications.Visible == 0)
 click("Settings")
+do
+    local alerts = #notifications.History
+    assert(not app.State.ToastSounds and plays == 0)
+    click("Play sound")
+    assert(not app.State.ToastSounds and plays == 1 and #notifications.History == alerts)
+    local tone = assert(notifications.Holder:FindFirstChild("AlertTone"))
+    click("Play sound")
+    assert(plays == 2 and notifications.Sound == tone and #notifications.Visible == 0)
+end
 click("", label("Alert sounds").Parent)
 click("Sniping")
 assert(app.State.ToastSounds)
 app.State.ToastDuration = 12
 click("Scan now")
+assert(plays == 3 and notifications.Sound == notifications.Holder:FindFirstChild("AlertTone"))
 assert(delayed[#delayed].seconds == 12)
 delayed[#delayed].run()
 app.State.ToastDuration = 6
--- Copy a specific saved finish, then edit its independent price.
+-- Select an existing rule by finish without creating a second price.
 table.insert(app.State.Items, { name = "Robot", finish = "Rainbow", class = "Pet", maxGems = 7e6 })
 assert(not label("Include watchlist").Parent.Visible)
 click("Single Item")
@@ -424,143 +683,123 @@ local savedSelection = assert(config.Import(assert(config.Export(app.State)), ap
 assert(savedSelection.IncludeWatchlist == false)
 click("", label("Include watchlist").Parent)
 assert(app.State.IncludeWatchlist and not app.State.Single)
-click("Copy from Items")
-click("Choose", label("7M  Pet / Rainbow").Parent)
-assert(not app.State.Single)
-fill("Max per item", "8M")
-click("Set target")
-assert(app.State.Single.finish == "Rainbow" and app.State.Single.maxGems == 8e6)
-assert(app.State.Items[3].maxGems == 7e6)
-table.remove(app.State.Items)
-click("Clear")
--- Single Item must distinguish identical IDs and labels across categories.
+do
+    click("Select item")
+    label("Pet  /  Rainbow").Parent.Activated.fire()
+    assert(app.State.Single == app.State.Items[3])
+    assert(app.State.Single.finish == "Rainbow" and app.State.Single.maxGems == 7e6)
+    label("Max 7M gems")
+    assert(not pcall(label, "Max per item") and not pcall(find, "TextButton", "Set target"))
+    local updated = table.clone(app.State.Items[3])
+    updated.maxGems = 8e6
+    app.State.Items[3] = updated
+    window:RulesChanged()
+    assert(app.State.Single == updated)
+    window:SelectTab("Sniping")
+    label("Max 8M gems")
+    table.remove(app.State.Items)
+    window:RulesChanged()
+    assert(not app.State.Single)
+    window:SelectTab("Sniping")
+end
+-- Names can collide. Only exact, enabled watchlist rules may be chosen.
 do
     app.PickerQuery = "Robot"
-    local function matchingResult(action, class)
-        click(action)
-        local dialog = assert(gui:FindFirstChild("SingleItemPicker", true))
-        local box = assert(dialog:FindFirstChild("CatalogSearch", true))
-        assert(box.Text == "" and find("TextLabel", "Pet tiers", dialog).Parent.Visible)
-        typeText(box, "Matching Name")
-        assert(delayed[#delayed].seconds == 0.12)
-        delayed[#delayed].run()
-        local row = find("TextLabel", class, dialog).Parent
-        find("TextLabel", "Matching Name", row)
-        find("TextLabel", "Shared Identifier", row)
-        return row, box
+    local saved = app.State.Items
+    app.State.Items = {
+        { name = "Shared Identifier", class = "Pet", finish = "Shiny Golden", maxGems = 20300000 },
+        { name = "Shared Identifier", class = "Egg", maxGems = 50e6 },
+        { name = "Disabled egg", class = "Egg", enabled = false, maxGems = 10 },
+        { name = "Partial egg", class = "Egg", partial = true, maxGems = 10 },
+    }
+    for i = 1, 15 do
+        table.insert(app.State.Items, { name = "Extra egg " .. i, class = "Egg", maxGems = 5 })
     end
-    local pet = matchingResult("Select item", "Pet")
+    click("Select item")
+    local dialog = assert(gui:FindFirstChild("SingleItemPicker", true))
+    assert(not pcall(label, "Disabled egg") and not pcall(label, "Partial egg"))
+    click("Next", dialog)
+    find("TextLabel", "Extra egg 15", dialog)
+    click("Previous", dialog)
+    local box = dialog:FindFirstChild("WatchlistSearch", true)
+    typeText(box, "Matching Name")
+    local pet = find("TextLabel", "Pet  /  Shiny Golden  /  Shared Identifier", dialog).Parent
+    find("TextLabel", "Matching Name", pet)
     pet.Activated.fire()
-    label("Pet  /  Shared Identifier")
-    click("Gold")
-    click("", label("Shiny").Parent)
-    fill("Max per item", "20.3M")
-    click("Set target")
     local target = app.State.Single
-    assert(target.name == "Shared Identifier" and target.class == "Pet")
-    assert(target.finish == "Shiny Golden" and target.maxGems == 20.3e6)
-    local stale, box = matchingResult("Change", "Egg")
-    typeText(box, "Robot")
-    stale.Activated.fire()
+    assert(target == app.State.Items[1] and target.maxGems == 20.3e6)
+    click("Change")
     click("Cancel")
-    assert(app.State.Single == target and app.SingleDraft.class == "Pet")
-    local egg = matchingResult("Change", "Egg")
-    egg.Activated.fire()
-    label("Egg  /  Shared Identifier")
-    assert(not app.SingleDraft.finish and not pcall(label, "Shiny"))
-    assert(find("TextBox", nil, label("Max per item").Parent).Text == "")
-    click("Set target")
     assert(app.State.Single == target)
-    fill("Max per item", "50M")
-    click("Set target")
-    assert(app.State.Single.class == "Egg" and app.State.Single.name == "Shared Identifier")
-    assert(app.State.Single.maxGems == 50e6 and not app.State.Single.finish)
-    label("Target: Matching Name / Egg • max 50M")
-    assert(app.PickerQuery == "Robot" and #app.State.Items == 2)
+    click("Change")
+    dialog = gui:FindFirstChild("SingleItemPicker", true)
+    typeText(dialog:FindFirstChild("WatchlistSearch", true), "Shared Identifier")
+    local egg = find("TextLabel", "Egg  /  Shared Identifier", dialog).Parent
+    find("TextLabel", "Matching Name", egg)
+    egg.Activated.fire()
+    assert(app.State.Single == app.State.Items[2] and app.State.Single.maxGems == 50e6)
+    assert(app.PickerQuery == "Robot")
     app.PickerQuery = nil
-    label("Item hop • terminal search first, then a different server if no result")
-    click("", label("Auto hop").Parent)
+    click("", find("TextLabel", "Auto hop", window.Content).Parent)
     assert(app.State.HopEnabled)
-    click("Clear")
-    assert(not app.State.HopEnabled and not label("Hop delay (s)").Parent.Parent.Visible)
-    assert(not app.State.Single and not app.SingleDraft)
+    app.State.Items[2].enabled = false
+    window:RulesChanged()
+    assert(not app.State.Single and not app.State.HopEnabled)
+    app.State.Items = {}
+    window:SelectTab("Sniping")
+    assert(find("TextButton", "Open watchlist").Visible and not find("TextButton", "Select item").Visible)
+    app.State.Items = saved
+    window:SelectTab("Sniping")
 end
--- Unapplied picks cannot start Auto hop. A saved tier is a complete target.
+-- A saved tier rule is a complete target, including its specific finish.
 do
     local function toggle()
-        local button = find("TextButton", "", label("Auto hop").Parent)
+        local button = find("TextButton", "", find("TextLabel", "Auto hop", window.Content).Parent)
         button.Activated.fire()
         local knob = button:FindFirstChildOfClass("Frame")
         assert(knob.Position.X.Scale == (app.State.HopEnabled and 1 or 0))
     end
-    local function pickTier(action, text)
-        click(action)
-        local dialog = assert(gui:FindFirstChild("SingleItemPicker", true))
-        for _, name in ipairs({ "All Huges", "All Titanics", "All Gargantuan",
-            "All 85% Exclusives", "All 90% Exclusives", "All 95% Exclusives" }) do
-            find("TextLabel", name, dialog)
-        end
-        typeText(dialog:FindFirstChild("CatalogSearch", true), text)
-        delayed[#delayed].run()
-        find("TextLabel", text, dialog).Parent.Activated.fire()
+    local expectedIcons = {
+        ["All Huges"] = "17846631169",
+        ["All Titanics"] = "15200206892",
+        ["All Gargantuan"] = "107212846292795",
+        ["All 85% Exclusives"] = "17846631605",
+        ["All 90% Exclusives"] = "17846631442",
+        ["All 95% Exclusives"] = "17846631307",
+    }
+    local function checkIcon(parent, name)
+        local tile = find("TextLabel", name, parent).Parent
+        local image = assert(tile:FindFirstChild("CatalogImage", true), name)
+        assert(image.Image == "rbxassetid://" .. expectedIcons[name], name)
     end
     toggle()
     assert(not app.State.HopEnabled)
-    find("TextLabel", "Set a Single Item target first.", label("Auto hop").Parent)
-    pickTier("Select item", "All Huges")
-    click("Rainbow")
-    click("", label("Shiny").Parent)
-    fill("Max per item", "12M")
-    toggle()
-    assert(not app.State.HopEnabled and not app.State.Single)
-    click("Set target")
-    local target = app.State.Single
-    assert(target.tier == "Huge" and target.class == "Pet" and not target.name)
-    assert(target.finish == "Shiny Rainbow" and target.maxGems == 12e6)
-    label("Plaza hop • checks a different server for the selected tier")
-    -- Any replaces the whole finish, including Shiny, without changing the saved target yet.
-    click("Any")
-    assert(not app.SingleDraft.finish and not app.SingleDraft.variants)
-    assert(not label("Shiny").Parent.Visible and label("All six finishes, including Shiny").Visible)
-    assert(app.State.Single.finish == "Shiny Rainbow")
-    local any = find("TextButton", "Any")
-    for _, name in ipairs({ "Normal", "Gold", "Rainbow" }) do
-        assert(find("TextButton", name).BackgroundColor3 ~= any.BackgroundColor3)
+    find("TextLabel", "Choose an enabled watchlist rule first.", find("TextLabel", "Auto hop", window.Content).Parent)
+    local saved = app.State.Items
+    app.State.Items = {}
+    for _, tier in ipairs({ "Huge", "Titanic", "Gargantuan", "Exclusive 85", "Exclusive 90", "Exclusive 95" }) do
+        table.insert(app.State.Items, { tier = tier, class = "Pet", finish = tier == "Huge" and "Shiny Rainbow" or nil, maxGems = 5e6 })
     end
-    click("Gold")
-    assert(app.SingleDraft.finish == "Golden" and label("Shiny").Parent.Visible)
-    assert(find("TextButton", "Gold").BackgroundColor3 ~= any.BackgroundColor3)
-    click("Any")
-    click("Set target")
-    assert(app.State.Single.tier == "Huge" and not app.State.Single.finish and not app.State.Single.variants)
-    label("Target: All Huges / Pet / Any • max 12M")
-    target = app.State.Single
-    app.SingleDraft = nil
-    window:SelectTab("Sniping")
-    assert(not label("Shiny").Parent.Visible)
-    assert(find("TextButton", "Any").TextColor3 == loadModule("src/shared/Theme.lua").Colors.Accent)
+    click("Select item")
+    local dialog = assert(gui:FindFirstChild("SingleItemPicker", true))
+    for name in pairs(expectedIcons) do checkIcon(dialog, name) end
+    typeText(dialog:FindFirstChild("WatchlistSearch", true), "Shiny Rainbow")
+    assert(not pcall(label, "All Titanics"))
+    label("All Huges").Parent.Activated.fire()
+    checkIcon(window.Content, "All Huges")
+    assert(app.State.Single == app.State.Items[1] and app.State.Single.finish == "Shiny Rainbow")
     toggle()
     assert(app.State.HopEnabled)
-    pickTier("Change", "All Gargantuan")
-    assert(app.SingleDraft.tier == "Gargantuan" and app.SingleDraft.finish == "Normal")
-    assert(app.State.Single == target and find("TextBox", nil, label("Max per item").Parent).Text == "")
-    click("Any")
-    assert(not app.SingleDraft.finish and not app.SingleDraft.variants)
-    fill("Max per item", "2B")
-    click("Set target")
-    assert(app.State.Single.tier == "Gargantuan" and app.State.HopEnabled)
-    pickTier("Change", "All 95% Exclusives")
-    assert(app.SingleDraft.tier == "Exclusive 95")
-    click("Any")
-    fill("Max per item", "5M")
-    click("Set target")
-    assert(app.State.Single.tier == "Exclusive 95" and not app.State.Single.finish)
+    click("Change")
+    label("All 95% Exclusives").Parent.Activated.fire()
+    assert(app.State.Single == app.State.Items[6] and not app.State.Single.finish and app.State.HopEnabled)
     click("Item List")
     label("Plaza hop • checks a different server in this plaza (Item List mode)")
     assert(app.State.HopEnabled)
     click("Single Item")
     click("Clear")
-    assert(not app.State.HopEnabled)
+    assert(not app.State.HopEnabled and not app.State.Single)
+    app.State.Items = saved
     click("Item List")
     toggle()
     assert(app.State.HopEnabled)
@@ -570,11 +809,10 @@ do
     assert(not app.State.HopEnabled)
 end
 -- Buy mode toggle switches between automatic purchases and found-only toasts.
-click("Manual")
 assert(app.State.AutoBuy == false)
-click("Auto buy")
+click("", find("TextLabel", "Auto buy", window.Content).Parent)
 assert(app.State.AutoBuy)
-click("", label("Auto hop").Parent)
+click("", find("TextLabel", "Auto hop", window.Content).Parent)
 assert(app.State.HopEnabled and label("Hop delay (s)").Parent.Parent.Visible)
 assert(window.Frame.Visible and not app.Minimized, "Enabling Auto hop must leave the editor open")
 assert(not pcall(label, "Idle time (s)"))
@@ -585,11 +823,11 @@ for _, value in ipairs({ "7,5", "7", "0", "7.1", "invalid" }) do
     local expected = if value == "7,5" then 7.5 else 7
     assert(app.State.HopDelay == expected and delayBox.Text == tostring(expected))
 end
-click("", label("Auto hop").Parent)
-assert(not app.State.HopEnabled and not label("Hop delay (s)").Parent.Parent.Visible)
+click("", find("TextLabel", "Auto hop", window.Content).Parent)
+assert(not app.State.HopEnabled and label("Hop delay (s)").Parent.Parent.Visible)
 window.Save.Activated.fire()
 assert(config.Profiles.Default.AutoBuy and not config.Profiles.Default.HopEnabled)
-click("Items")
+click("Watchlist")
 local egg = label("Exclusive Egg 75").Parent
 local function switch(row)
     for _, button in ipairs(row:GetChildren()) do
@@ -602,69 +840,97 @@ local function switch(row)
 end
 switch(egg)
 assert(app.State.Items[1].enabled == false)
-typeText(find("TextBox"), "egg")
-click("Disabled")
-assert(egg.Visible)
-click("Enabled")
-assert(not egg.Visible and label("No matching items.").Parent.Visible)
-click("Disabled")
-click("Max price")
-assert(egg.LayoutOrder == 2)
-click("All")
-typeText(find("TextBox"), "")
-click("Item")
-assert(egg.LayoutOrder == 1)
-switch(egg)
-assert(app.State.Items[1].enabled)
+do
+    local robot = find("TextLabel", "Robot", gui:FindFirstChild("WatchRows", true)).Parent
+    local header = gui:FindFirstChild("StatusColumn", true)
+    local status = gui:FindFirstChild("StatusFilter", true)
+    local menu = gui:FindFirstChild("SortMenu", true)
+    local search = find("TextBox")
+    typeText(search, "")
+    click("Max / item")
+    assert(egg.LayoutOrder == 2 and header.Text == "Active")
+    header.Activated.fire()
+    assert(header.Text == "Disabled" and status.Text == "Disabled")
+    assert(egg.Visible and not robot.Visible and find("TextLabel", "1", status))
+    typeText(search, "egg")
+    header.Activated.fire()
+    assert(header.Text == "Active" and status.Text == "Enabled")
+    assert(not egg.Visible and label("No matching items.").Parent.Visible)
+    assert(search.Text == "egg" and app.ItemSort == "Price" and egg.LayoutOrder == 2)
+    assert(not app.State.Items[1].enabled and app.State.Items[2].enabled)
+    gui:FindFirstChild("SortItems", true).Activated.fire()
+    click("Disabled", menu)
+    assert(egg.Visible and status.Text == "Disabled" and not menu.Visible)
+    status.Activated.fire()
+    assert(not egg.Visible and header.Text == "Active")
+    status.Activated.fire()
+    assert(egg.Visible and header.Text == "Disabled")
+    switch(egg)
+    assert(app.State.Items[1].enabled and not egg.Visible and find("TextLabel", "0", status))
+    click("All items")
+    assert(egg.Visible and not robot.Visible and header.Text == "Active" and status.Text == "Enabled")
+    assert(find("TextLabel", "2", status))
+    typeText(search, "")
+    assert(robot.Visible)
+    click("Item")
+    assert(egg.LayoutOrder == 1)
+end
 click("Presets")
 app.Scanner = loadModule("src/core/Scanner.lua").new()
 app.Scanner:setState(app.State)
 config.Profiles.Default.Reserve = 100000000
-click("Load")
+click("...")
+click("Reload")
+click("Discard edits")
 assert(app.Scanner.state == app.State and not app.State.AutoBuy and app.State.Reserve == 100000000)
-click("Import preset")
+click("Import")
 fill("JSON", [[{"Name":"Default","Items":[],"Settings":{"AutoBuy":true,"HopEnabled":true,"Reserve":50000000}}]])
-click("Preview")
+click("Review")
 label("Default (2)  /  0 items  /  Session limit: None")
 assert(config.Active == "Default")
 click("Import")
-assert(config.Active == "Default (2)" and config.Profiles.Default.Reserve == 100000000)
+assert(config.Active == "Default" and config.Profiles.Default.Reserve == 100000000)
+assert(app.State.Reserve == 100000000 and config.Profiles["Default (2)"].Reserve == 50000000)
+click("Load")
+assert(config.Active == "Default (2)")
 assert(app.Scanner.state == app.State and not app.State.AutoBuy and not app.State.HopEnabled)
 assert(app.Scanner.state.Reserve == 50000000)
-click("Export preset")
+click("Export")
 local exported = find("TextBox").Text
 local preview = assert(config:PreviewPreset(exported, app.State))
 assert(preview.name == "Default (2) (2)" and preview.state.Reserve == 50e6)
 click("Cancel")
+app.Scanner.lastWarning = "Balance unavailable. Spending paused."
 click("Budget")
+label("Balance unavailable. Spending paused.")
 click("New session")
 click("Confirm reset")
-assert(app.Scanner.sessionSpend == 0)
+assert(app.Scanner.sessionSpend == 0 and not app.Scanner.lastWarning)
 click("Sniping")
-click("", label("Auto hop").Parent)
-assert(not app.State.HopEnabled and not label("Hop delay (s)").Parent.Parent.Visible)
+click("", find("TextLabel", "Auto hop", window.Content).Parent)
+assert(not app.State.HopEnabled and label("Hop delay (s)").Parent.Parent.Visible)
 assert(not window.Dirty, "Rejected toggle must not dirty the loaded preset")
 -- A partial-only list becomes unusable when switching to Auto buy.
 app.State.Items = { { name = "Egg", partial = true, maxGems = 10 } }
 window:SelectTab("Sniping")
-click("", label("Auto hop").Parent)
+click("", find("TextLabel", "Auto hop", window.Content).Parent)
 assert(app.State.HopEnabled)
-click("Auto buy")
+click("", find("TextLabel", "Auto buy", window.Content).Parent)
 assert(not app.State.HopEnabled)
-click("", label("Auto hop").Parent)
+click("", find("TextLabel", "Auto hop", window.Content).Parent)
 assert(not app.State.HopEnabled)
-click("Manual")
+click("", find("TextLabel", "Auto buy", window.Content).Parent)
 assert(not app.State.HopEnabled)
-click("", label("Auto hop").Parent)
+click("", find("TextLabel", "Auto hop", window.Content).Parent)
 assert(app.State.HopEnabled)
-click("Items")
+click("Watchlist")
 edit("Egg")
 click("Remove")
 click("Remove item")
 assert(#app.State.Items == 0 and not app.State.HopEnabled)
 for _, timer in ipairs(delayed) do timer.run() end
 
-click("Items")
+click("Watchlist")
 local generation = app.Scanner.generation
 pick("titan", "All Titanics")
 fill("RAP", "6M")
@@ -686,30 +952,32 @@ assert(not finishSelected("Any") and finishSelected("Shiny Golden"))
 assert(table.concat(app.ItemDraft.variants) == "Shiny Golden")
 click("Any")
 fill("Max per item", "5M")
-click("Add item")
+click("Add item", gui:FindFirstChild("EditorSheet", true))
 click("Save anyway")
 assert(app.Scanner.generation > generation)
 assert(app.State.Items[1].tier == "Titanic" and app.State.Items[1].name == nil)
-label("Pet  /  Any")
+gui:FindFirstChild("SortItems", true).Activated.fire()
+click("Show tier rules")
+label("Any")
 local savedTier = assert(config.Import(assert(config.Export(app.State)), app.State)).Items[1]
 assert(savedTier.tier == "Titanic" and not savedTier.finish and not savedTier.variants)
-edit("All Titanics")
+find("TextLabel", "All Titanics", gui:FindFirstChild("WatchRows", true)).Parent:FindFirstChild("EditItem").Activated.fire()
 assert(not label("Shiny").Parent.Visible)
 click("Gold")
 assert(app.ItemDraft.finish == "Golden")
 click("Close")
 assert(not app.State.Items[1].finish)
--- Copy a tier independently. An empty list cannot borrow the Single target.
+-- Selecting a tier links the actual row.
 click("Sniping")
 click("Single Item")
-click("Copy from Items")
-label("5M  Pet / Any")
-click("Choose", label("All Titanics").Parent)
-click("Set target")
+click("Select item")
+label("Max 5M gems")
+label("All Titanics").Parent.Activated.fire()
+assert(app.State.Single == app.State.Items[1])
 assert(app.State.Single.tier == "Titanic" and app.State.Single.maxGems == 5e6)
 assert(not app.State.Single.finish and not app.State.Single.variants)
 click("Item List")
-click("", label("Auto hop").Parent)
+click("", find("TextLabel", "Auto hop", window.Content).Parent)
 assert(app.State.HopEnabled)
 do
     local stop = find("TextButton", "Stop auto hop")
@@ -732,13 +1000,25 @@ do
     assert(window.Restore.Visible and stop.Visible and window.Backdrop.Visible)
     local status = window.ScanStatus
     assert(status.Visible and status.Position.Y.Offset >= stop.Position.Y.Offset + stop.Size.Y.Offset)
+    app.Scanner.session.warning = "Legacy spending history. Check your balance and start a new session."
+    window:ShowCoverage(nil)
+    assert(status.Text == "Paused  •  Check Budget")
+    assert(window.ScanLabel.Text == app.Scanner.session.warning)
+    find("TextLabel", "Paused", window.Frame:FindFirstChild("WindowHeader"))
+    app.Scanner.session.warning = nil
+    window:ShowCoverage(nil)
+    assert(status.Text == "Waiting for booths...")
     assert(window.Restore.Position.Y.Offset >= status.Position.Y.Offset + status.Size.Y.Offset)
     window:ShowCoverage({ ready = 0, readable = 3, total = 3, complete = false, offers = 19, hopIn = 10, reason = "Row loading" })
     assert(status.Text == "3/3 read  •  19 offers  •  10s" and window.ScanLabel.Text:find("Row loading", 1, true))
     window:ShowCoverage({ ready = 0, total = 3, unreadable = true, reason = "Panel missing", offers = 0 })
     assert(status.Text == "0/3 read  •  Panel missing" and window.ScanLabel.Text:find("0 offers, retrying", 1, true))
     window:ShowCoverage({ ready = 0, total = 0, complete = false, offers = 0, hopIn = 0 })
-    assert(status.Text == "No booths  •  Checking")
+    assert(status.Text == "No booths  •  Finding server")
+    window:ShowCoverage({ ready = 0, total = 0, missingFolder = true, hopIn = 22 })
+    assert(status.Text == "Loading  •  22s")
+    window:ShowCoverage({ ready = 14, total = 15, offers = 230, hopIn = 0 })
+    assert(status.Text == "Finding server")
     window:ShowCoverage({ ready = 4, total = 4, complete = true, offers = 21 })
     assert(status.Text == "4/4 booths  •  21 offers" and status.Text == window.ScanLabel.Text)
     stop.Activated.fire()
@@ -751,28 +1031,28 @@ do
     assert(window.Restore.Visible and app.LowDetail)
     window:SetLowDetail(false, true)
     window:Toggle()
-    assert(not label("Hop delay (s)").Parent.Parent.Visible)
-    click("", label("Auto hop").Parent)
+    assert(label("Hop delay (s)").Parent.Parent.Visible and not app.State.HopEnabled)
+    click("", find("TextLabel", "Auto hop", window.Content).Parent)
     assert(app.State.HopEnabled and not stop.Visible and not app.Minimized)
 end
 app.Scanner.pendingHop = 123
-click("Items")
-switch(label("All Titanics").Parent)
+click("Watchlist")
+switch(find("TextLabel", "All Titanics", gui:FindFirstChild("WatchRows", true)).Parent)
 assert(not app.State.HopEnabled and not app.Scanner.pendingHop)
 assert(not find("TextButton", "Stop auto hop").Visible)
 click("Sniping")
-click("", label("Auto hop").Parent)
+click("", find("TextLabel", "Auto hop", window.Content).Parent)
 assert(not app.State.HopEnabled)
-click("Items")
-switch(label("All Titanics").Parent)
+click("Watchlist")
+switch(find("TextLabel", "All Titanics", gui:FindFirstChild("WatchRows", true)).Parent)
 assert(not app.State.HopEnabled)
 for _, timer in ipairs(delayed) do timer.run() end
-edit("All Titanics")
+find("TextLabel", "All Titanics", gui:FindFirstChild("WatchRows", true)).Parent:FindFirstChild("EditItem").Activated.fire()
 click("Normal")
 click("Save changes")
 click("Save anyway")
-assert(app.State.Items[1].finish == "Normal" and not app.State.Single.finish)
-edit("All Titanics")
+assert(app.State.Items[1].finish == "Normal" and not app.State.Single)
+find("TextLabel", "All Titanics", gui:FindFirstChild("WatchRows", true)).Parent:FindFirstChild("EditItem").Activated.fire()
 click("Add another finish")
 assert(not app.ItemIndex and app.ItemDraft.finish == "Golden" and not app.ItemDraft.maxGems)
 click("Normal")
@@ -781,12 +1061,12 @@ click("Gold")
 click("", label("Shiny").Parent)
 fill("Max per item", "20M")
 fill("RAP", "30M")
-click("Add item")
+click("Add item", gui:FindFirstChild("EditorSheet", true))
 assert(app.State.Items[2].finish == "Shiny Golden" and app.State.Items[1].finish == "Normal")
 pick("test", "Luminous Test Egg")
 assert(app.ItemDraft.name == "Test Egg Alpha" and app.ItemDraft.class == "Egg" and not app.ItemDraft.finish)
 fill("Max per item", "160M")
-click("Add item")
+click("Add item", gui:FindFirstChild("EditorSheet", true))
 click("Save anyway")
 local alphaRow = label("Luminous Test Egg").Parent
 find("TextLabel", "160M", alphaRow)
@@ -809,8 +1089,9 @@ local function pointer(kind, x, y)
 end
 local function press(kind)
     local x, y = icon.Position.X.Offset, icon.Position.Y.Offset
-    icon.AbsoluteSize = roblox.Vector2.new(64, 64)
-    icon.AbsolutePosition = roblox.Vector2.new(x - 32, y - 32)
+    local diameter = icon.Size.X.Offset * icon:FindFirstChildOfClass("UIScale").Scale
+    icon.AbsoluteSize = roblox.Vector2.new(diameter, diameter)
+    icon.AbsolutePosition = roblox.Vector2.new(x, y) - icon.AbsoluteSize / 2
     local contact = pointer(kind, x, y)
     icon.InputBegan.fire(contact)
     return contact
@@ -824,7 +1105,7 @@ header.InputBegan.fire(pointer(mouse, 500, 140))
 controls.InputChanged.fire(pointer(movement, 600, 160))
 release(pointer(mouse, 600, 160))
 local resting = window.Frame.Position
-assert(resting == roblox.UDim2.fromOffset(740, 380))
+assert(resting == roblox.UDim2.fromOffset(690, 378))
 
 click("—")
 assert(icon.Visible and not window.Frame.Visible)
@@ -856,6 +1137,7 @@ tap.Position += roblox.Vector2.new(3, 1)
 release(tap)
 assert(window.Frame.Visible and not icon.Visible and window.Frame.Position == resting)
 window:Toggle()
+checkSnow(window, false)
 assert(icon.Position == moved)
 gui.AbsoluteSize = roblox.Vector2.new(480, 320)
 gui:GetPropertyChangedSignal("AbsoluteSize").fire()
@@ -863,6 +1145,7 @@ assert(icon.Position == roblox.UDim2.fromOffset(438, 42))
 release(press(mouse))
 assert(window.Frame.Visible and not icon.Visible)
 assert(window.Frame.Position.Y.Offset == 160)
+checkSnow(window, true)
 
 pauseMotion = true
 window:Toggle()
@@ -879,6 +1162,66 @@ press(mouse)
 controls.InputChanged.fire(pointer(movement, 250, 160))
 release(pointer(mouse, 250, 160))
 assert(icon.Visible and pixels == 4)
+do
+    local scale = icon:FindFirstChildOfClass("UIScale")
+    local function resize(width, height, expected)
+        gui.AbsoluteSize = roblox.Vector2.new(width, height)
+        gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+        assert(math.abs(icon.Size.X.Offset * scale.Scale - expected) < 0.01)
+    end
+    resize(1920, 1080, 64)
+    resize(3440, 1080, 64)
+    resize(2560, 1440, 96)
+    resize(3840, 2160, 144)
+    assert(icon.Visible and window.Frame.Size == roblox.UDim2.fromOffset(1160, 790))
+    local contact = press(touch)
+    contact.Position = roblox.Vector2.new(5000, -100)
+    controls.InputChanged.fire(contact)
+    release(contact)
+    assert(icon.Position == roblox.UDim2.fromOffset(3758, 82))
+    assert(pixels == 4, "large launchers still respect reduced motion")
+    -- The outer part of the enlarged circle must accept taps too.
+    icon.AbsolutePosition = roblox.Vector2.new(3758, 82) - icon.AbsoluteSize / 2
+    local edge = pointer(mouse, 3818, 82)
+    icon.InputBegan.fire(edge)
+    release(edge)
+    assert(window.Frame.Visible and not icon.Visible)
+    services.GuiService.ReducedMotionEnabled = false
+    pauseMotion = false
+    window:Toggle()
+    assert(icon.Visible and scale.Scale == 2.25)
+    icon.MouseEnter.fire()
+    assert(math.abs(scale.Scale - 2.25 * 1.05) < 0.001)
+    icon.MouseLeave.fire()
+    resize(7680, 4320, 144)
+    resize(390, 844, 64)
+end
+do
+    window:SetLowDetail(true, true)
+    assert(window.Backdrop.Visible and icon.Visible)
+    checkSnow(window, false)
+    local function dragTo(x)
+        local contact = press(touch)
+        contact.Position = roblox.Vector2.new(x, 400)
+        controls.InputChanged.fire(contact)
+        release(contact)
+    end
+    local before = pixels
+    dragTo(90)
+    assert(pixels == before + 2, "low detail must keep the launcher trail")
+    app.State.Motion = false
+    window:Refresh()
+    dragTo(250)
+    assert(pixels == before + 2, "Motion off must stop the launcher trail")
+    window:Toggle()
+    checkSnow(window, false)
+    app.State.Motion = true
+    window:Refresh()
+    checkSnow(window, true)
+    window:SetLowDetail(false, true)
+    checkSnow(window, true)
+    window:Toggle()
+end
 print("Dragging, snow cleanup, bounds, tap, focus loss, reversal and reduced motion passed")
 
 -- Exercise startup with a simulated transfer, without any live services.
@@ -899,7 +1242,8 @@ do
     local mocks = {
         ["src/core/Guard.lua"] = { IsAllowed = function() return true end },
         ["src/core/LiveCatalog.lua"] = { start = noop, stop = noop, observe = noop, entry = noop },
-        ["src/core/Scanner.lua"] = { new = function()
+        ["src/core/Scanner.lua"] = { new = function(_, userId)
+            assert(userId == startup.Players.LocalPlayer.UserId)
             return { session = {}, setState = noop, start = function() starts += 1 end, stop = noop }
         end },
         ["src/core/TravelState.lua"] = {
@@ -909,6 +1253,7 @@ do
                 session.State.HopEnabled = resumed
                 session.State.Mode = "Single"
                 session.State.Single = { name = "Test", class = "Pet", maxGems = 1 }
+                session.State.Items = { session.State.Single }
                 return false
             end,
             bind = function() return noop end,
@@ -919,7 +1264,7 @@ do
     local main = luau.load(fs.readFile("src/main.lua"), { environment = env })()
     for index, enabled in ipairs({ false, true, true }) do
         resumed, showedIntro, active = enabled, false, nil
-        local player = { UserId = 42 }
+        local player = { UserId = 42, Name = "Example_Buyer" }
         startup.Players.LocalPlayer = player
         if index == 2 then
             startup.Players.LocalPlayer = nil
@@ -967,16 +1312,98 @@ do
         local stall = roblox.Instance.new("Model")
         local other = roblox.Instance.new("Model")
         stall.Parent, other.Parent = services.Workspace, services.Workspace
+        local sent = {}
+        active.Webhooks.Send = function(data)
+            if data.Method == "GET" then
+                return { StatusCode = 200, Body = [[{"data":[{"targetId":75,"state":"Completed","imageUrl":"https://tr.rbxcdn.com/egg/Png"}]}]] }
+            end
+            table.insert(sent, data)
+            return { StatusCode = 200, Body = [[{"id":"456"}]] }
+        end
+        local hook = "https://discord.com/api/webhooks/123/fake-token"
+        if index == 1 then
+            local root = active.Window.Root
+            click("Settings", root)
+            click("Configure", root)
+            find("TextLabel", "Account  •  @Example_Buyer", root)
+            click("", find("TextLabel", "Show Roblox username", root).Parent)
+            click("", find("TextLabel", "Item found", root).Parent)
+            local input = find("TextBox", nil, find("TextLabel", "Item found URL", root).Parent)
+            typeText(input, hook)
+            input.FocusLost.fire()
+            assert(input.Text == "")
+            assert(active.Webhooks.Routes["Item found"] == hook)
+            assert(#sent == 0, "enabling a route should not send a test")
+            local show = root:FindFirstChild("Reveal_Item found", true)
+            show.Activated.fire()
+            assert(delayed[#delayed].seconds == 15)
+            delayed[#delayed].run()
+            assert(input.Text == "" and show.Text == "Show")
+            show.Activated.fire()
+            assert(input.Text == hook and show.Text == "Hide")
+            show.Activated.fire()
+            assert(input.Text == "" and show.Text == "Show")
+            show.Activated.fire()
+            active.Window:Toggle()
+            assert(input.Text == "" and show.Text == "Show")
+            active.Window:Toggle()
+            local purchases = find("TextBox", nil, find("TextLabel", "Purchases URL", root).Parent)
+            typeText(purchases, hook)
+            purchases.FocusLost.fire()
+            assert(not active.Webhooks.Routes.Purchases)
+            click("", find("TextLabel", "Purchases", root).Parent)
+            assert(active.Webhooks.Routes.Purchases == hook and not purchases.TextEditable)
+            click("Use Purchases URL", root)
+            assert(active.Webhooks.Routes["Hourly summary"] == hook)
+            click("", find("TextLabel", "Hourly summary", root).Parent)
+            active.Catalog.entry = function()
+                return { icon = "rbxassetid://77", goldenIcon = "https://tr.rbxcdn.com/gold/Png" }
+            end
+            rapPrices["Cat/1"] = 80
+            local read, ceiling = active.Wallet.read, active.Scanner.session.ceiling
+            active.Wallet.read = function() return 900 end
+            active.Scanner.session.ceiling = 800
+            active.Toasts:Push("Bought Golden Cat", "success", "Purchases", {
+                id = "Cat", className = "Pet", finish = "Golden", amount = 1, diamondCost = 100,
+            })
+            assert(active.Toasts.Visible[#active.Toasts.Visible]:FindFirstChild("CatalogImage", true).Image
+                == "https://tr.rbxcdn.com/gold/Png")
+            local receipt = serde.decode("json", sent[1].Body).embeds[1]
+            assert(receipt.author.name:find("@Example_Buyer", 1, true))
+            assert(receipt.thumbnail.url == "https://tr.rbxcdn.com/gold/Png")
+            assert(receipt.title == "Golden Cat  × 1" and receipt.fields[2].value == "**80**")
+            assert(receipt.description:find("-20 gems", 1, true) and receipt.description:find("-20.00%", 1, true))
+            assert(receipt.footer.text == "Current gems   800  ·  estimated")
+            active.Wallet.read, active.Scanner.session.ceiling = read, ceiling
+            rapPrices["Cat/1"] = nil
+            assert(coroutine.resume(latestThread))
+            table.clear(sent)
+            click("", find("TextLabel", "Purchases", root).Parent)
+            assert(not active.Webhooks.Routes.Purchases and purchases.TextEditable)
+            root:FindFirstChild("Test_Item found", true).Activated.fire()
+            assert(#sent == 1 and sent[1].Body:find("[TEST]", 1, true))
+            assert(active.Webhooks.Status["Item found"] == "Delivered")
+            assert(coroutine.resume(latestThread))
+            table.clear(sent)
+            click("Done", root)
+            assert(not active.Config.ExportPreset("Test", active.State):find("fake-token", 1, true))
+            click("Watchlist", root)
+        end
+        active.Catalog.entry = function(id, class)
+            if id == "Exclusive Egg 75" and class == "Egg" then return { icon = "rbxassetid://75" } end
+        end
         local update = active.Scanner.onMatches
         local matches = {}
         for i = 1, 10 do
-            matches[i] = { cost = 624e6, offer = {
+            matches[i] = { cost = 624e6, offer = { id = "Exclusive Egg 75",
                 booth = i == 10 and other or stall, uid = tostring(i), sellerUserId = 21,
                 className = "Egg", name = "Glitter Egg", amount = 4, diamondCost = 156e6,
             } }
         end
         matches[10].offer.name = "Last Egg"
+        rapPrices["Exclusive Egg 75/Egg"] = 170e6
         update(matches)
+        rapPrices["Exclusive Egg 75/Egg"] = nil
         local banner = assert(active.Window.Root:FindFirstChild("HopMatches"))
         assert(not banner.Visible, "hide the banner while expanded or Auto hop is off")
         if active.State.HopEnabled then
@@ -987,6 +1414,7 @@ do
             find("TextLabel", "Hop paused  •  10 matches", banner)
             find("TextLabel", "Glitter Egg x4", banner)
             find("TextLabel", "156M each", banner)
+            assert(not banner:FindFirstChild("MatchStatus") and banner.Size.Y.Offset == 54)
             local status = active.Window.ScanStatus
             assert(status.Text == "1/3 read  •  10 offers")
             assert(banner.Position.Y.Offset >= status.Position.Y.Offset + status.Size.Y.Offset)
@@ -998,6 +1426,19 @@ do
         local holder = active.Toasts.Holder
         local card = assert(holder:FindFirstChild("FoundOffers"))
         find("TextLabel", "10 offers found", card)
+        assert(card:FindFirstChild("ListingIcon", true))
+        assert(card:FindFirstChild("CatalogImage", true).Image == "rbxassetid://75")
+        if index == 1 then
+            assert(#sent == 1 and sent[1].Url == hook .. "?wait=true")
+            assert(not sent[1].Body:find("fake-token", 1, true))
+            local embeds = serde.decode("json", sent[1].Body).embeds
+            assert(#embeds == 5 and embeds[1].thumbnail.url == "https://tr.rbxcdn.com/egg/Png")
+            assert(embeds[5].description:find("5 more listings"))
+            assert(embeds[1].fields[1].value == "**624M**\n156M each")
+            assert(embeds[1].description:find("+56M gems", 1, true) and embeds[1].description:find("+8.97%", 1, true))
+        else
+            assert(#sent == 0)
+        end
         find("TextLabel", "Glitter Egg x4", card)
         find("TextLabel", "Egg  •  156M each  /  624M total", card)
         local list = find("ScrollingFrame", nil, card)
@@ -1020,19 +1461,30 @@ do
             find("TextLabel", "Hop paused  •  1 match", banner)
             update({ matches[10] })
             find("TextLabel", "Last Egg x4", banner)
-            click("×", holder:FindFirstChild("FoundOffers"))
+            delayed[#delayed].run()
+            assert(not holder:FindFirstChild("FoundOffers"))
+            local recorded = #active.Toasts.History
+            local prior = active.Webhooks.Emit
+            active.Webhooks.Emit = function() error("Reopening a toast must not send a webhook") end
             banner.Activated.fire()
+            active.Webhooks.Emit = prior
+            assert(#active.Toasts.History == recorded)
             local reopened = assert(holder:FindFirstChild("FoundOffers"))
-            find("TextLabel", "1 offer found", reopened)
-            find("TextLabel", "Last Egg x4", reopened)
+            find("TextLabel", "Last Egg", reopened)
+            find("TextLabel", "4 available  •  156M each", reopened)
         end
         update({})
         assert(not banner.Visible and not active.Window.Matches)
         assert(not stall:FindFirstChild("IceylandsMatch"))
         update({ matches[1] })
         local single = assert(holder:FindFirstChild("FoundOffers"))
-        find("TextLabel", "1 offer found", single)
-        click("×", single)
+        if index == 1 then
+            assert(#sent == 1 and #active.Webhooks.Queue == 0, "repeated offers must not requeue Discord alerts")
+        end
+        find("TextLabel", "Glitter Egg", single)
+        assert(single:FindFirstChild("CatalogImage", true).Image == "rbxassetid://75")
+        assert(not single:FindFirstChildWhichIsA("GuiButton", true))
+        delayed[#delayed].run()
         update({ matches[1] })
         assert(not holder:FindFirstChild("FoundOffers"), "dismissal lasts for this listing")
         if active.State.HopEnabled then
@@ -1076,9 +1528,13 @@ do
     root.AbsoluteSize = roblox.Vector2.new(390, 844)
     local testApp = App.Mount(root)
     assert(testApp.Window.Compact)
+    checkSnow(testApp.Window, true)
+    local sheets = testApp.Window.Frame:FindFirstChild("WindowSnow"):GetChildren()
     testApp.Window:SetLowDetail(true)
+    checkSnow(testApp.Window, true)
     assert(graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.QualityLevel1)
     root.Destroying.fire()
+    for _, strip in ipairs(sheets) do assert(not snowLoops[strip]) end
     assert(graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.Automatic)
     assert(not testApp.Window.Backdrop.Visible)
     root:Destroy()
@@ -1093,12 +1549,12 @@ local function named(name)
 end
 assert(studio.Window.Split and #studio.State.Items == 0)
 label("Your watchlist is empty.")
-click("+ Add item")
+gui:FindFirstChild("NewWatchItem", true).Activated.fire()
 named("Inspector")
 editField("Item name", "Gargantuan")
 editField("Max per item", "100M")
 editField("RAP", "90M")
-click("Add item")
+click("Add item", gui:FindFirstChild("EditorSheet", true))
 label("Price above RAP")
 click("Cancel")
 assert(#studio.State.Items == 0)
@@ -1109,7 +1565,7 @@ editField("Class", "Egg")
 assert(not studio.ItemDraft.finish)
 editField("Class", "Pet")
 assert(studio.ItemDraft.finish == "Shiny Rainbow")
-click("Add item")
+click("Add item", gui:FindFirstChild("EditorSheet", true))
 label("No RAP available")
 click("Save anyway")
 assert(studio.State.Items[1].maxGems == 100e6)
@@ -1125,33 +1581,74 @@ click("Gold")
 editField("RAP", "105M")
 click("Save changes")
 assert(studio.State.Items[1].rap == 105e6 and studio.State.Items[1].finish == "Shiny Golden")
+do
+    local badge = find("TextLabel", "Shiny Gold", named("WatchRows"))
+    assert(badge.Parent:FindFirstChild("VariantBase"):FindFirstChild("ShinySheen"))
+end
 click("Budget")
-click("Set limit")
-typeText(find("TextBox", "", studio.Window.Content), "500M")
-editField("Stop at", "100M")
-click("Apply")
+editField("Maximum session spending", "500M")
+editField("Minimum gem reserve", "100M")
+click("Apply limits")
 assert(studio.State.SessionCap == 500e6 and studio.State.Reserve == 100e6)
 click("Save preset")
 assert(studio.Config.Profiles.Default.Items[1].rap == 105e6)
+do
+    local notices = studio.Toasts.Visible
+    local save = notices[#notices]
+    find("TextLabel", "Default  •  1 watchlist rule", save)
+    assert(save:FindFirstChild("CheckIcon", true))
+    local first = delayed[#delayed]
+    studio.Toasts:Push("Pending", nil, "Hop pending")
+    local stale = delayed[#delayed]
+    studio.Toasts:Push("Replacement", nil, "Hop pending")
+    stale.run()
+    first.run()
+    assert(#notices == 1 and notices[1].Name == "HopWarning")
+    find("TextLabel", "Replacement", notices[1])
+    assert(notices[1]:FindFirstChild("HopIcon", true))
+    studio.Toasts:ClearHop()
+    studio.Toasts:Push("Receipt", "success", "Purchases", {
+        id = "Glitter Egg", className = "Egg", amount = 4, diamondCost = 156e6,
+    })
+    find("TextLabel", "Bought 4 × Glitter Egg", notices[1])
+    find("TextLabel", "156M each  /  624M total", notices[1])
+    assert(notices[1]:FindFirstChild("ListingIcon", true).Text == "G")
+    delayed[#delayed].run()
+    studio.Toasts:Push("Listing expired", nil, "Purchase declined", {
+        id = "Candycane", className = "Fruit", amount = 6, diamondCost = 11000,
+    }, "Attempt limit reached  •  Candycane x6")
+    local recorded = studio.Toasts.History[1]
+    assert(recorded.title == "Attempt limit reached  •  Candycane x6" and recorded.message == "Listing expired")
+    assert(#notices == 1)
+    find("TextLabel", "Purchase declined", notices[1])
+    delayed[#delayed].run()
+end
 click("Settings")
 click("", label("Low detail mode").Parent)
 assert(studio.LowDetail and studio.Window.Backdrop.Visible and gui:GetAttribute("LowDetailActive"))
 assert(studio.Toasts:_reducedMotion() and graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.QualityLevel1)
+studio.Toasts:Push("Low detail")
+do
+    local low = studio.Toasts.Visible[#studio.Toasts.Visible]
+    assert(not low:FindFirstChild("Countdown", true))
+    delayed[#delayed].run()
+    assert(not low.Parent)
+end
 studio.Window:Toggle()
 assert(studio.Window.Restore.Visible and studio.Window.Backdrop.Visible)
 click("Restore graphics")
 assert(not studio.LowDetail and not studio.Window.Backdrop.Visible and not gui:GetAttribute("LowDetailActive"))
 assert(graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.Automatic)
 studio.Window:Toggle()
-click("Low detail: Off")
+click("", label("Low detail mode").Parent)
 studio.Window:SuspendGraphics(true)
 assert(not studio.Window.Backdrop.Visible and studio.State.LowDetail and gui:GetAttribute("LowDetailActive") == nil)
 assert(graphicsSettings.SavedQualityLevel == roblox.Enum.SavedQualitySetting.Automatic)
 studio.Window:SuspendGraphics(false)
 assert(studio.Window.Backdrop.Visible)
 
-click("Items")
-click("+ Add item")
+click("Watchlist")
+gui:FindFirstChild("NewWatchItem", true).Activated.fire()
 fill("Item name", "Second")
 gui.AbsoluteSize = roblox.Vector2.new(390, 844)
 gui:GetPropertyChangedSignal("AbsoluteSize").fire()
@@ -1160,9 +1657,11 @@ assert(not gui:FindFirstChild("Inspector", true))
 find("TextBox", "Second")
 click("Close")
 click("Presets")
-click("Load")
+click("...")
+click("Reload")
+click("Discard edits")
 assert(not studio.LowDetail and not studio.Window.Backdrop.Visible)
-click("Items")
+click("Watchlist")
 assert(#studio.State.Items == 1 and studio.State.Items[1].rap == 105e6)
 print("Glacier empty state, editor, confirmations, search, budget, motion, resizing and reload passed")
 
@@ -1214,7 +1713,106 @@ label("No RAP available")
 toggleRow("Other")
 click("Save anyway")
 assert(studio.State.Items[2].enabled and not studio.State.Items[2].rap)
-studio.Toasts:Push("Preview")
+do
+    click("Presets")
+    click("Save as")
+    fill("Preset name", "Original")
+    click("Create and switch")
+    assert(studio.Config.Active == "Original" and #studio.State.Items == 2)
+    click("New preset")
+    fill("Preset name", "Blank")
+    click("Create and switch")
+    assert(studio.Config.Active == "Blank" and #studio.State.Items == 0 and not studio.State.Single)
+    assert(studio.State.Reserve == 0 and studio.State.SessionCap == 0)
+    click("Watchlist")
+    assert(not named("Prices_Huge"):FindFirstChild("CatalogImage", true), "Keep group artwork independent")
+    named("Prices_Huge").Activated.fire()
+    click("Per variant")
+    local finishes = loadModule("src/core/Presets.lua").Finishes
+    local function badge(name)
+        return find("TextLabel", name, named("Inspector"))
+    end
+    local function base(name)
+        return assert(badge(name).Parent:FindFirstChild("VariantBase"))
+    end
+    assert(base("Shiny Golden").BackgroundColor3 == badge("Golden").BackgroundColor3)
+    assert(badge("Shiny Golden").TextColor3 == badge("Golden").TextColor3)
+    local rainbow = base("Rainbow"):FindFirstChildOfClass("UIGradient")
+    local layered = base("Shiny Rainbow"):FindFirstChildOfClass("UIGradient")
+    assert(layered.Rotation == rainbow.Rotation and layered.Color == rainbow.Color)
+    assert(not base("Rainbow"):FindFirstChild("ShinySheen"))
+    assert(base("Shiny"):FindFirstChildOfClass("UIGradient").Rotation == 65)
+    for _, name in ipairs({ "Shiny Golden", "Shiny Rainbow" }) do
+        local sheen = base(name):FindFirstChild("ShinySheen")
+        local points = sheen:FindFirstChildOfClass("UIGradient").Transparency.Keypoints
+        assert(points[3].Value > 0 and points[3].Value < points[1].Value)
+        assert(base(name):FindFirstChildOfClass("UIStroke") and badge(name).ZIndex > base(name).ZIndex)
+    end
+    for i, name in ipairs(finishes) do editField(name, i .. "M") end
+    click("Apply prices")
+    assert(#studio.State.Items == 6)
+    for i, rule in ipairs(studio.State.Items) do
+        assert(rule.finish == finishes[i] and rule.maxGems == i * 1e6 and rule.enabled)
+    end
+    named("Prices_Huge").Activated.fire()
+    click("", find("TextLabel", "Shiny Rainbow", named("Inspector")).Parent)
+    click("Apply prices")
+    assert(not studio.State.Items[6].enabled and studio.State.Items[6].maxGems == 6e6)
+    named("TierSwitch").Activated.fire()
+    assert(studio.State.Items[1].groupPaused and not studio.State.Items[1].enabled)
+    assert(not studio.State.Items[6].groupPaused)
+    local roundTrip = studio.Config:PreviewPreset(studio.Config.ExportPreset("Paused", studio.State), studio.State)
+    assert(roundTrip.state.Items[1].groupPaused)
+    named("TierSwitch").Activated.fire()
+    assert(studio.State.Items[1].enabled and not studio.State.Items[6].enabled)
+    click("Exclusives")
+    named("Prices_Exclusive 95").Activated.fire()
+    editField("Any finish", "99M")
+    click("Apply prices")
+    assert(#studio.State.Items == 7 and studio.State.Items[7].tier == "Exclusive 95")
+    assert(not studio.State.Items[7].finish and not studio.State.Items[7].variants)
+    click("Presets")
+    click("Overwrite with current setup", label("Original").Parent)
+    click("Cancel")
+    assert(#studio.Config.Profiles.Original.Items == 2)
+    click("Overwrite with current setup", label("Original").Parent)
+    click("Overwrite")
+    assert(studio.Config.Active == "Blank" and studio.Window.Dirty)
+    assert(#studio.Config.Profiles.Original.Items == 7 and #studio.Config.Profiles.Blank.Items == 0)
+    click("Save")
+    click("Duplicate", label("Original").Parent)
+    assert(studio.Config.Profiles["Original copy"].Items[6].maxGems == 6e6)
+    studio.State.Reserve = 300000
+    studio.State.Single = { name = "Egg", class = "Egg", maxGems = 1 }
+    click("New preset")
+    fill("Preset name", "Preferences")
+    click("Settings", studio.Window.Content)
+    click("Create and switch")
+    assert(studio.State.Reserve == 300000 and not studio.State.Single and #studio.State.Items == 0)
+    for i = 1, 100 do
+        studio.State.Items[i] = { name = "Egg " .. i, class = "Egg", maxGems = i, enabled = true }
+    end
+    click("Watchlist")
+    click("Pet tiers")
+    named("Prices_Huge").Activated.fire()
+    click("Per variant")
+    for i, name in ipairs(finishes) do editField(name, i .. "M") end
+    click("Apply prices")
+    assert(#studio.State.Items == 106 and studio.State.Items[100].name == "Egg 100")
+    local status = named("StatusFilter")
+    assert(find("TextLabel", "100", status).Size.X.Offset >= 30)
+    status.Activated.fire()
+    status.Activated.fire()
+    assert(status.Text == "Disabled" and find("TextLabel", "0", status))
+    assert(studio.State.Items[106].finish == "Shiny Rainbow")
+    print("Tier prices, settings-only copies, blank presets, saved duplicates and overwrite passed")
+end
+studio.Toasts:Push("New alert")
+assert(studio.Window.AlertDot.Visible)
+named("Alerts").Activated.fire()
+assert(not studio.Window.AlertDot.Visible)
+find("TextLabel", "New alert", studio.Window.Content)
+click("Back to settings")
 assert(#studio.Toasts.Visible > 0)
 studio.Window:SetLowDetail(true)
 studio.Destroy()

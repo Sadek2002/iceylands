@@ -14,6 +14,7 @@ local TravelState = Runtime.LoadModule("src/core/TravelState.lua")
 local Workspace = Runtime.LoadModule("src/ui/Workspace.lua")
 local Sniping = Runtime.LoadModule("src/tabs/Sniping.lua")
 
+local Webhooks = Runtime.LoadModule("src/core/Webhooks.lua")
 local Main = {}
 
 local function getParent()
@@ -179,23 +180,26 @@ function Main.Start()
     root.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     root.Parent = parent
 
-    local config = Config.new()
+    local config = Config.new(player.UserId)
     local toasts = Notifications.new(root)
 
     local services = {
         Player = player,
+        QueueRelaunch = Runtime.QueueRelaunch,
         Config = config,
         Catalog = Runtime.LoadModule("src/core/LiveCatalog.lua"),
         Wallet = Runtime.LoadModule("src/core/Wallet.lua"),
         SnipingTab = Sniping.Mount,
         Toasts = toasts,
+        Webhooks = Webhooks.new(player.UserId, nil, player.Name),
         State = config:Load(config.Active),
     }
+    root.Destroying:Once(function() services.Webhooks:Stop() end)
     toasts:Configure(services)
 
     services.Catalog.start()
     root.Destroying:Once(services.Catalog.stop)
-    local scanner = Scanner.new(toasts)
+    local scanner = Scanner.new(toasts, player.UserId)
     services.Scanner = scanner
     local dirty, resumeWarning = TravelState.restore(services)
     scanner:setState(services.State)

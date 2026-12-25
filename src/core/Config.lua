@@ -20,24 +20,23 @@ local function validate(data)
     return state
 end
 
-local MAX_BYTES = 65536
+-- A full watchlist can exceed the old 64 KiB transfer limit.
+local MAX_BYTES = 1024 * 1024
+local SIZE_ERROR = "Preset JSON exceeds 1 MiB"
 local function encode(value)
     local ok, text = pcall(HttpService.JSONEncode, HttpService, value)
     if not ok then return nil, "Could not encode JSON" end
-    if #text > MAX_BYTES then return nil, "JSON exceeds 64 KB" end
+    if #text > MAX_BYTES then return nil, SIZE_ERROR end
     return text
 end
 
 function Config.snapshot(data)
     local state, err = validate(data)
     if not state then return nil, err end
-    local text, reason = encode(state)
+    local text, reason = encode(Presets.forStorage(state))
     if not text then return nil, reason end
     return state, text
 end
-
-local path = Constants.ConfigFile
-local backup = path .. ".bak"
 
 local function decodeStore(text)
     local data = HttpService:JSONDecode(text)
@@ -64,7 +63,10 @@ end
 
 -- Only bytes validated on load or verified after our own write are trusted.
 local function persist(self, profiles, active)
-    local text = HttpService:JSONEncode({ active = active, profiles = profiles })
+    local path = self.Path
+    local stored = {}
+    for name, profile in pairs(profiles) do stored[name] = Presets.forStorage(profile) end
+    local text = HttpService:JSONEncode({ active = active, profiles = stored })
     if not isfolder(Constants.Folder) then makefolder(Constants.Folder) end
     local previous = self.Revision
     local function unchanged()
@@ -74,7 +76,7 @@ local function persist(self, profiles, active)
     end
     if not unchanged() then return false end
     if previous then
-        writeChecked(backup, previous)
+        writeChecked(path .. ".bak", previous)
         if not unchanged() then return false end
     end
     local ok, err = pcall(writeChecked, path, text)
@@ -118,26 +120,30 @@ function Config.preview()
     return newStore(Presets.Defaults())
 end
 
-function Config.new()
+local function loadStore(self, path)
+    local ok, data, revision = pcall(readStore, path)
+    if ok and data then return data, revision end
+    local recovered, prior = pcall(readStore, path .. ".bak")
+    if recovered and prior then
+        self.Files = false
+        self.Warning = "Recovered preset backup. Session only."
+        return prior
+    elseif not ok or not recovered then
+        self.Files = false
+        self.Warning = "Unreadable presets. Session only."
+    end
+end
+
+function Config.new(userId)
     local self = newStore(Presets.Defaults())
+    if not userId then return self end
+    self.Path = ("%s/ui-presets-%.0f.json"):format(Constants.Folder, userId)
     self.Files = typeof(isfile) == "function" and typeof(readfile) == "function"
         and typeof(writefile) == "function" and typeof(isfolder) == "function"
         and typeof(makefolder) == "function"
     if self.Files then
-        local ok, data, revision = pcall(readStore, path)
+        local data, revision = loadStore(self, self.Path)
         self.Revision = revision
-        if not ok or not data then
-            local recovered, prior = pcall(readStore, backup)
-            if recovered and prior then
-                data = prior
-                self.Files = false
-                self.Warning = "Recovered preset backup. Session only."
-            elseif not ok or not recovered then
-                self.Files = false
-                self.Warning = "Unreadable presets. Session only."
-                data = nil
-            end
-        end
         if data then
             self.Active = data.active
             self.Profiles = data.profiles
@@ -159,7 +165,19 @@ function Config:Load(name)
     return Presets.Validate(self.Profiles[name])
 end
 
-function Config:Save(name, state)
+function Config:Select(name)
+    local profile = self.Profiles[name]
+    if not profile then return nil, "Preset not found" end
+    local state, err = validate(profile)
+    if not state then return nil, err end
+    if name ~= self.Active then
+        local ok, reason = commit(self, self.Profiles, name)
+        if not ok then return nil, reason end
+    end
+    return state
+end
+
+function Config:Save(name, state, keepActive)
     name = Presets.Name(name)
     if not name then
         return false, "Invalid preset name"
@@ -168,7 +186,26 @@ function Config:Save(name, state)
     if not saved then return false, err end
     local profiles = table.clone(self.Profiles)
     profiles[name] = saved
-    return commit(self, profiles, name, self.Files and "Preset saved" or "Saved for this session")
+    return commit(self, profiles, keepActive and self.Active or name, self.Files and "Preset saved" or "Saved for this session")
+end
+
+function Config:Create(name, source, mode)
+    name = Presets.Name(name)
+    if not name then return nil, "Use a name of 1 to 32 bytes." end
+    if self.Profiles[name] then return nil, "Name taken. Use Overwrite to replace a saved preset." end
+    local state = Presets.Defaults()
+    if mode == "Settings" or mode == "Full setup" then
+        local copy, err = validate(source)
+        if not copy then return nil, err end
+        state = copy
+        if mode == "Settings" then state.Items, state.Single = {}, nil end
+    elseif mode ~= "Empty" then
+        return nil, "Select a starting point."
+    end
+    state.AutoBuy, state.HopEnabled = false, false
+    local ok, message = self:Save(name, state)
+    if not ok then return nil, message end
+    return state
 end
 
 function Config:Rename(old, new)
@@ -224,9 +261,7 @@ end
 
 local function decodeTransfer(text)
     if type(text) ~= "string" then return nil, "Invalid JSON" end
-    if #text > MAX_BYTES then
-        return nil, "JSON exceeds 64 KB"
-    end
+    if #text > MAX_BYTES then return nil, SIZE_ERROR end
     local ok, data = pcall(HttpService.JSONDecode, HttpService, text)
     if not ok or type(data) ~= "table" then
         return nil, "Invalid JSON"
@@ -260,7 +295,7 @@ function Config.ExportPreset(name, state)
     if not settings then return nil, err end
     local items = settings.Items
     settings.Items = nil
-    return encode({ Name = clean, Items = items, Settings = settings })
+    return encode({ Name = clean, Items = items, Settings = Presets.forStorage(settings) })
 end
 
 function Config:PreviewPreset(text, current)

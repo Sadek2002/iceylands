@@ -4,115 +4,97 @@ local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local Theme = Runtime.LoadModule("src/shared/Theme.lua")
 local Editor = Runtime.LoadModule("src/ui/ItemEditor.lua")
 local Picker = Runtime.LoadModule("src/ui/ItemPicker.lua")
-local Rap = Runtime.LoadModule("src/core/Rap.lua")
 local TweenService = game:GetService("TweenService")
 local GuiService = game:GetService("GuiService")
 local colors = Theme.Colors
+local Frost = Runtime.LoadModule("src/ui/Frost.lua")
+local WatchTable = Runtime.LoadModule("src/ui/WatchTable.lua")
+local TierPrices = Runtime.LoadModule("src/ui/TierPrices.lua")
+local Rap = Runtime.LoadModule("src/core/Rap.lua")
 local Watchlist = {}
 
-local function cell(parent, text, x, width, tint, bold)
-    local label = Layout.Text(parent, text, 13, tint, bold)
-    label.Position = UDim2.new(x < 0 and 1 or 0, x, 0, 0)
-    label.Size = UDim2.new(width < 0 and 1 or 0, width, 1, 0)
-    return label
+local function drawer(page, app)
+    local window = app.Window
+    local width = math.min(window.Width, 458)
+    local outsideWidth = window.Width - width
+    -- Absorb clicks through gaps in the editor without dismissing the draft.
+    local cover = Layout.Round(Instance.new("TextButton"), 11)
+    cover.Name, cover.Text, cover.Selectable = "DrawerShield", "", false
+    cover.Position = UDim2.fromOffset(-window.Origin.X.Offset, -window.Origin.Y.Offset)
+    cover.Size = UDim2.fromOffset(window.Width, window.Height)
+    cover.BackgroundColor3, cover.BackgroundTransparency = colors.Black, 0.26
+    cover.ZIndex, cover.AutoButtonColor = 4, false
+    cover.Parent = page
+    if outsideWidth > 0 then
+        local outside = Layout.Action(page, "", outsideWidth, 0, function()
+            app.TierDraft, app.ItemDraft, app.ItemIndex, app.ItemSource, app.Picking = nil, nil, nil, nil, nil
+            app.MultiFinish, app.PickerQuery = nil, nil
+            window:SelectTab("Items")
+        end)
+        outside.Name = "DismissDrawer"
+        outside.AnchorPoint, outside.Position = Vector2.zero, cover.Position
+        outside.Size = UDim2.fromOffset(outsideWidth, window.Height)
+        outside.BackgroundTransparency, outside.AutoButtonColor, outside.ZIndex = 1, false, 5
+    end
+    local panel = Layout.Round(Layout.Row(page, 0), 18)
+    panel.Name = "EditorSheet"
+    panel.Size = UDim2.fromOffset(width, window.Height)
+    panel.Position = UDim2.fromOffset(outsideWidth - window.Origin.X.Offset, -window.Origin.Y.Offset)
+    panel.BackgroundTransparency, panel.BackgroundColor3 = 0, Color3.fromRGB(20, 38, 60)
+    panel.Active, panel.ZIndex = true, 5
+    Frost.border(panel)
+    Frost.line(panel, 72)
+    local inner = Layout.Row(panel, 0)
+    inner.Name = window.Split and "Inspector" or "Editor"
+    local pad = window.Compact and 14 or 22
+    inner.Size, inner.Position = UDim2.new(1, -pad*2, 1, -34), UDim2.fromOffset(pad, 16)
+    if app.TierDraft then TierPrices.editor(inner, app) else Editor.Mount(inner, app) end
+    if not window.Compact and app.State.Motion ~= false and not app.LowDetail and not GuiService.ReducedMotionEnabled then
+        local goal = panel.Position
+        panel.Position += UDim2.fromOffset(28, 0)
+        TweenService:Create(panel, TweenInfo.new(0.18, Enum.EasingStyle.Quart), { Position = goal }):Play()
+    end
 end
 
 function Watchlist.Mount(page, app)
     local window = app.Window
-    local compact = window.Compact
+    local compact = window.InnerWidth < 730
     local items = app.State.Items
-    local split = window.Split and app.ItemDraft ~= nil
-    if app.ItemDraft then
-        if not split then
-            Editor.Mount(page, app)
-            return
-        end
-        local panel = Layout.Row(page, 0)
-        panel.Name = "Inspector"
-        panel.Size = UDim2.new(0, 303, 1, 0)
-        panel.Position = UDim2.new(1, -303, 0, 0)
-        local divider = Layout.Row(page, 0)
-        divider.Size = UDim2.new(0, 1, 1, 0)
-        divider.Position = UDim2.new(1, -320, 0, 0)
-        divider.BackgroundColor3 = colors.PanelLight
-        divider.BackgroundTransparency = 0
-        Editor.Mount(panel, app)
-    end
-    local main = Layout.Row(page, 0)
-    main.Size = UDim2.new(1, split and -337 or 0, 1, 0)
-    local heading = Layout.Row(main, 38)
-    local title = Layout.Text(heading, "Watchlist", 21, colors.Text, true)
-    title.Size = UDim2.new(0, 115, 1, 0)
-    local count = Layout.Text(heading, "", 13, colors.AccentSoft, true)
-    count.Position = UDim2.fromOffset(116, 6)
-    count.Size = UDim2.fromOffset(34, 26)
-    count.BackgroundColor3 = colors.PanelLight
-    count.BackgroundTransparency = 0.3
-    count.TextXAlignment = Enum.TextXAlignment.Center
-    Layout.Round(count, 7)
-    Layout.Action(heading, "+ Add item", 112, 6, function() Editor.Open(app) end, "primary")
-    local search = Instance.new("TextBox")
-    search.Name = "Search"
-    search.BackgroundColor3 = colors.Panel
-    search.Size = UDim2.new(1, compact and 0 or -300, 0, 38)
-    search.Position = UDim2.fromOffset(0, 52)
-    search.Font = Theme.Font
-    search.TextSize = 13
-    search.TextXAlignment = Enum.TextXAlignment.Left
-    search.PlaceholderText = "Search items..."
-    search.PlaceholderColor3 = colors.Muted
-    search.TextColor3 = colors.Text
-    search.Text = app.ItemQuery or ""
-    search.ClearTextOnFocus = false
-    search.ClipsDescendants = true
-    search.Parent = main
-    Layout.Round(search)
-    Instance.new("UIPadding", search).PaddingLeft = UDim.new(0, 10)
-    local columns = Layout.Row(main, 26)
-    local top = compact and 143 or 104
-    columns.Position = UDim2.fromOffset(0, top)
-    columns.Size = UDim2.new(1, -9, 0, 26)
-    local priceX = compact and -154 or -265
-    local list = Layout.List(main, top + 32)
+    local heading = Layout.Row(page, 42)
+    Frost.heading(heading, "Watchlist", window.Compact)
+    local add = Layout.Action(heading, "Add item", window.Compact and 116 or 131, 0, function() Editor.Open(app) end, "primary")
+    add.Name = "NewWatchItem"
+    Frost.action(add, "Plus", window.Compact and 12 or 16)
+    local inset = TierPrices.cards(page, app)
+    local main = Layout.Round(Layout.Row(page, 0), 16)
+    main.Name = "WatchTable"
+    main.BackgroundColor3, main.BackgroundTransparency = Color3.fromRGB(19, 36, 57), 0
+    Frost.border(main)
+    main.Size, main.Position = UDim2.new(1, 0, 1, -inset), UDim2.fromOffset(0, inset)
     local rows = {}
-    local headers = {}
     local function sortRows()
-        local key = app.ItemSort or "Name"
-        for name, button in pairs(headers) do
-            button.TextColor3 = key == name and colors.AccentSoft or colors.Muted
-        end
+        local key = app.ItemSort or "Default"
         table.sort(rows, function(a, b)
-            if key == "Price" and a.item.maxGems ~= b.item.maxGems then
-                return a.item.maxGems < b.item.maxGems
-            end
-            if key == "Status" and (a.item.enabled == false) ~= (b.item.enabled == false) then
-                return a.item.enabled ~= false
-            end
+            if key == "Default" then return a.index < b.index end
+            if key == "Variant" and a.meta ~= b.meta then return a.meta < b.meta end
+            if key == "RAP" and a.value ~= b.value then return (a.value or 0) < (b.value or 0) end
+            if key == "Highest" and a.item.maxGems ~= b.item.maxGems then return a.item.maxGems > b.item.maxGems end
+            if key == "Price" and a.item.maxGems ~= b.item.maxGems then return a.item.maxGems < b.item.maxGems end
             if a.text ~= b.text then return a.text < b.text end
             return a.index < b.index
         end)
         for i, record in ipairs(rows) do record.row.LayoutOrder = i end
     end
-    local function headingButton(text, key, x, width)
-        local button = Layout.Action(columns, text, width, 0, function()
-            app.ItemSort = key
-            sortRows()
-            list.CanvasPosition = Vector2.zero
-        end)
-        button.AnchorPoint = Vector2.zero
-        button.Position = UDim2.new(x < 0 and 1 or 0, x, 0, 0)
-        button.Size = UDim2.fromOffset(width, 26)
-        button.BackgroundTransparency = 1
-        button.TextSize = 12
-        button.TextXAlignment = Enum.TextXAlignment.Left
-        headers[key] = button
+    local list, search, counters, filter
+    local function sort(key)
+        app.ItemSort = key
+        sortRows()
+        list.CanvasPosition = Vector2.zero
     end
-    headingButton("Item", "Name", 10, 78)
-    headingButton("Max price", "Price", priceX, 85)
-    if not compact then cell(columns, "RAP", -157, 70, colors.Muted) end
-    headingButton("Enabled", "Status", -63, 63)
+    list, search, counters = WatchTable.mount(main, app, compact, function() filter(true) end, sort)
+    list.Name = "WatchRows"
     local empty = Layout.Row(main, 64)
-    empty.Position = UDim2.new(0, 0, 0.5, math.floor(top / 2) - 16)
+    empty.Position = UDim2.new(0, 0, 0.5, 16)
     local symbol = Layout.Text(empty, utf8.char(0x2744), 28, colors.AccentSoft)
     symbol.TextXAlignment = Enum.TextXAlignment.Center
     symbol.Size = UDim2.new(1, 0, 0, 32)
@@ -120,99 +102,91 @@ function Watchlist.Mount(page, app)
     message.TextXAlignment = Enum.TextXAlignment.Center
     message.Position = UDim2.fromOffset(0, 36)
     message.Size = UDim2.new(1, 0, 0, 26)
-    local function filter(animate)
+    filter = function(animate, keepScroll)
+        local all, enabled, review = 0, 0, 0
         local visible = 0
         local term = search.Text:lower()
         app.ItemQuery = search.Text
         for _, record in ipairs(rows) do
-            local show = record.text:find(term, 1, true) ~= nil
+            local broad = record.item.tier and not record.item.name and not record.item.uid
+            local included = not broad or app.ShowTierRules == true
+            if included then
+                all += 1
+                if record.item.enabled ~= false then enabled += 1 end
+                if record.warn then review += 1 end
+            end
+            local show = included and record.text:find(term, 1, true) ~= nil
                 and (app.ItemFilter ~= "Enabled" or record.item.enabled ~= false)
                 and (app.ItemFilter ~= "Disabled" or record.item.enabled == false)
                 and (app.ItemFilter ~= "Review" or record.warn)
             record.row.Visible = show
             if show then
                 visible += 1
-                if animate and visible <= 10 and not app.LowDetail and not GuiService.ReducedMotionEnabled then
+                if animate and app.State.Motion ~= false and visible <= 10 and not app.LowDetail and not GuiService.ReducedMotionEnabled then
                     record.name.TextTransparency = 0.65
                     TweenService:Create(record.name, TweenInfo.new(0.18), { TextTransparency = 0 }):Play()
                 end
             end
         end
-        count.Text = tostring(visible)
+        counters(all, enabled, review)
         empty.Visible = visible == 0
-        message.Text = #items == 0 and "Your watchlist is empty." or "No matching items."
-        list.CanvasPosition = Vector2.zero
+        message.Text = all == 0 and "Your watchlist is empty." or "No matching items."
+        if not keepScroll then list.CanvasPosition = Vector2.zero end
     end
-    local filters = Components.Segments(main, { "All", "Enabled", "Disabled", "Review" }, app.ItemFilter or "All", function(value)
-        app.ItemFilter = value
-        filter(true)
-    end)
-    filters.Position = compact and UDim2.fromOffset(0, 98) or UDim2.new(1, -290, 0, 52)
-    filters.Size = compact and UDim2.new(1, 0, 0, 38) or UDim2.fromOffset(290, 38)
-    local liveRap = {}
+    local liveRows = {}
     for i, item in ipairs(items) do
-        local row = Layout.Row(list, 64)
-        local selected = i == app.ItemIndex
-        row.BackgroundTransparency = selected and 0.14 or 0.63
-        row.BackgroundColor3 = selected and colors.PanelLight or colors.Panel
-        Layout.Round(row, 6)
+        local row = Layout.Row(list, compact and 64 or 69)
         local titleText, icon = Picker.describe(app, item)
         local finish = Picker.finishLabel(item)
-        local meta = item.class or item.tier or "Item"
-        if finish then meta ..= "  /  " .. finish:gsub("Golden", "Gold") end
-        if item.partial then meta ..= "  /  Partial (manual only)" end
-        local tile = Picker.tile(row, titleText, icon, item.tier, 36)
-        local label = cell(row, titleText, 52, priceX - 60, colors.Text, true)
-        label.Position = UDim2.fromOffset(52, 9)
-        label.Size = UDim2.new(1, priceX - 60, 0, 23)
-        local details = cell(row, meta, 52, priceX - 60, colors.Muted)
-        details.Position = UDim2.fromOffset(52, 32)
-        details.Size = label.Size
-        local currentRap = item.rap or Rap.For(item)
-        local warn = not currentRap or item.maxGems > currentRap
-        local price = cell(row, Layout.Amount(item.maxGems), priceX, compact and 88 or 104, colors.AccentSoft, true)
-        local rap = cell(row, Layout.Amount(currentRap), compact and priceX or -157, 90, warn and colors.Warning or colors.Muted)
-        if compact then
-            price.Position = UDim2.new(1, priceX, 0, 9)
-            price.Size = UDim2.fromOffset(88, 23)
-            rap.Position = UDim2.new(1, priceX, 0, 32)
-            rap.Size = price.Size
-            rap.TextSize = 11
-            if currentRap then rap.Text = "RAP " .. rap.Text end
-        end
+        local meta = (item.class or item.tier or "Item") .. " " .. (finish or "Standard")
+        local tile = Picker.tile(row, titleText, icon, item.tier, compact and 38 or 46)
+        tile.Position = UDim2.new(0, compact and 10 or 22, 0.5, compact and -19 or -23)
+        local label, showRap = WatchTable.row(row, item, titleText, finish, compact)
+        local warn = showRap(item.rap)
         local edit = Layout.Action(row, "", 1, 80, function() Editor.Open(app, i) end)
         edit.Name = "EditItem"
         edit.BackgroundTransparency = 1
-        edit.Size = UDim2.new(1, -80, 1, 0)
-        Components.Switch(row, item.enabled ~= false, function(value)
-            item.enabled = value
+        edit.Size = UDim2.new(1, compact and -50 or -95, 1, 0)
+        local switch = Components.Switch(row, item.enabled ~= false, function(value)
+            item.enabled, item.groupPaused = value, nil
+            if item.tier then
+                for _, other in ipairs(app.State.Items) do
+                    if other.tier == item.tier then other.groupPaused = nil end
+                end
+            end
             if app.ItemIndex == i and app.ItemDraft then app.ItemDraft.enabled = value end
             window:RulesChanged()
-            if app.ItemSort == "Status" then sortRows() end
-            if app.ItemFilter == "Enabled" or app.ItemFilter == "Disabled" then filter(false) end
+            if item.tier and not app.ItemDraft then window:SelectTab("Items") return false end
+            filter(false, true)
         end, app)
-        table.insert(rows, { index = i, row = row, item = item, name = label, warn = warn, tile = tile, icon = icon, meta = meta,
+        switch.Position = UDim2.new(1, compact and -10 or -59, 0.5, 0)
+        table.insert(rows, { value = item.rap, index = i, row = row, item = item, name = label, warn = warn, tile = tile, icon = icon, meta = meta,
             text = (titleText .. " " .. meta .. " " .. (item.name or "") .. " " .. (item.uid or "")):lower() })
-        if not item.rap then
-            table.insert(liveRap, { item = item, label = rap, record = rows[#rows] })
+        local read = not item.rap and Rap.reader(item)
+        if read then
+            table.insert(liveRows, { read = read, show = showRap, record = rows[#rows] })
         end
     end
     sortRows()
-    if #liveRap > 0 and not Rap.Ready() then
-        -- The game's RAP cache answers asynchronously; refresh labels when it does.
-        task.delay(3, function()
-            if not list.Parent then return end
-            local changed = false
-            for _, entry in ipairs(liveRap) do
-                local rap = Rap.For(entry.item)
-                if rap then
-                    entry.label.Text = Layout.Amount(rap)
-                    entry.record.warn = entry.item.maxGems > rap
-                    entry.label.TextColor3 = entry.record.warn and colors.Warning or colors.Muted
-                    changed = true
+    if #liveRows > 0 then
+        window:Poll(list, function(current)
+            local refilter = false
+            for _, entry in ipairs(liveRows) do
+                local value = entry.read()
+                if not current() then return end
+                if value ~= entry.value then
+                    entry.value = value
+                    local record = entry.record
+                    local warn = entry.show(value)
+                    if warn ~= record.warn then refilter = true end
+                    record.warn, record.value = warn, value
+                    if app.ItemSort == "RAP" then refilter = true end
                 end
             end
-            if changed then filter(false) end
+            if refilter then
+                if app.ItemSort == "RAP" then sortRows() end
+                filter(false, true)
+            end
         end)
     end
     if app.Catalog then
@@ -223,7 +197,8 @@ function Watchlist.Mount(page, app)
                 local name, icon = Picker.describe(app, item)
                 if name ~= record.name.Text or icon ~= record.icon then
                     record.tile:Destroy()
-                    record.tile = Picker.tile(record.row, name, icon, item.tier, 36)
+                    record.tile = Picker.tile(record.row, name, icon, item.tier, compact and 38 or 46)
+                    record.tile.Position = UDim2.new(0, compact and 10 or 22, 0.5, compact and -19 or -23)
                     record.icon, record.name.Text = icon, name
                     record.text = (name .. " " .. record.meta .. " " .. (item.name or "") .. " " .. (item.uid or "")):lower()
                 end
@@ -234,6 +209,7 @@ function Watchlist.Mount(page, app)
     end
     search:GetPropertyChangedSignal("Text"):Connect(function() filter(true) end)
     filter(false)
+    if app.ItemDraft or app.TierDraft then drawer(page, app) end
 end
 
 return Watchlist

@@ -1,11 +1,10 @@
 local TweenService = game:GetService("TweenService")
 local GuiService = game:GetService("GuiService")
 local Runtime = _G.IceylandsLoader
-local Theme = Runtime.LoadModule("src/shared/Theme.lua")
+local ToastView = Runtime.LoadModule("src/ui/ToastView.lua")
 local Prices = Runtime.LoadModule("src/shared/Prices.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local Presets = Runtime.LoadModule("src/core/Presets.lua")
-local colors = Theme.Colors
 local Notifications = {}
 Notifications.__index = Notifications
 
@@ -19,7 +18,7 @@ function Notifications.new(root)
     holder.Position = UDim2.new(1, -18, 1, -18)
     holder.Size = UDim2.new(1, -36, 1, -36)
     local bounds = Instance.new("UISizeConstraint", holder)
-    bounds.MaxSize = Vector2.new(332, 240)
+    bounds.MaxSize = Vector2.new(338, 280)
     holder.BackgroundTransparency = 1
     holder.Parent = root
 
@@ -33,6 +32,7 @@ function Notifications.new(root)
 
     self.Holder = holder
     self.Visible = {}
+    self.History = {}
     holder.Destroying:Once(function()
         table.clear(self.Visible)
     end)
@@ -49,52 +49,36 @@ function Notifications:_state()
 end
 
 function Notifications:_reducedMotion()
-    if self.Services and self.Services.LowDetail == true then return true end
+    if self.Services and (self.Services.LowDetail or (self:_state() and self:_state().Motion == false)) then return true end
     local ok, value = pcall(function()
         return GuiService.ReducedMotionEnabled
     end)
     return ok and value or false
 end
 
-function Notifications:_animate(object, info, goal)
-    if self:_reducedMotion() then
-        for key, value in pairs(goal) do
-            object[key] = value
+-- The preview and real alerts share one sound owned by the toast holder.
+function Notifications:PlayAlertSound()
+    return pcall(function()
+        if not self.Sound then
+            local sound = Instance.new("Sound")
+            sound.Name = "AlertTone"
+            sound.SoundId = "rbxasset://sounds/volume_slider.ogg"
+            sound.Volume = 0.35
+            sound.Parent = self.Holder
+            self.Sound = sound
         end
-        return
-    end
-    TweenService:Create(object, info, goal):Play()
-end
-
-function Notifications:_playSound()
-    local state = self:_state()
-    if not (state and state.ToastSounds) then
-        return
-    end
-    pcall(function()
-        local sound = Instance.new("Sound")
-        sound.SoundId = "rbxasset://sounds/click.mp3"
-        sound.Volume = 0.35
-        sound.Parent = self.Holder
-        if sound.Ended then
-            sound.Ended:Once(function()
-                sound:Destroy()
-            end)
-        end
-        sound:Play()
+        self.Sound.TimePosition = 0
+        self.Sound:Play()
     end)
 end
 
-function Notifications:_show(toast, duration, key)
-    local visible = self.Visible
-    local function dismiss()
-        local index = table.find(visible, toast)
-        if index then
-            table.remove(visible, index)
-            toast:Destroy()
-        end
-    end
+function Notifications:_show(key, panel, accent)
+    local state = self:_state()
+    local range = Presets.Limits.ToastDuration
+    local duration = state and type(state.ToastDuration) == "number"
+        and math.clamp(math.floor(state.ToastDuration), range[1], range[2]) or 2.4
 
+    local visible = self.Visible
     for i = #visible, 1, -1 do
         if key and visible[i].Name == key then
             table.remove(visible, i):Destroy()
@@ -104,127 +88,117 @@ function Notifications:_show(toast, duration, key)
         -- A burst of purchase confirmations shares the second slot.
         table.remove(visible, visible[1].Name == "FoundOffers" and 2 or 1):Destroy()
     end
-    toast.Name = key or "Notice"
-    table.insert(visible, toast)
-    toast.Parent = self.Holder
-    self:_playSound()
-    task.delay(duration, dismiss)
-    return dismiss
-end
-
-function Notifications:Push(message, tone)
-    local toast = Instance.new("Frame")
-    toast.BackgroundColor3 = colors.Panel
-    toast.BackgroundTransparency = 0.12
-    toast.Size = UDim2.new(1, 0, 0, 52)
-
-    Instance.new("UICorner", toast).CornerRadius = Theme.Corner
-
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = tone == "success" and colors.Success or colors.Stroke
-    stroke.Transparency = 0.45
-    stroke.Parent = toast
-
-    local label = Instance.new("TextLabel")
-    label.BackgroundTransparency = 1
-    label.Position = UDim2.fromOffset(14, 0)
-    label.Size = UDim2.new(1, -50, 1, 0)
-    label.Font = Theme.Font
-    label.TextSize = 14
-    label.TextColor3 = colors.Text
-    label.TextXAlignment = Enum.TextXAlignment.Left
-    label.TextWrapped = true
-    label.Text = message
-    label.Parent = toast
-
-    toast.BackgroundTransparency = 1
-    self:_animate(toast, TweenInfo.new(0.18), { BackgroundTransparency = 0.12 })
-
-    self:_present(toast)
-end
-
-function Notifications:_present(toast, key, header)
-    -- Alerts follow the Alert duration preference; errors fall back to a short toast.
-    local duration = 2.4
-    local state = self:_state()
-    if state and type(state.ToastDuration) == "number" then
-        local range = Presets.Limits.ToastDuration
-        duration = math.clamp(math.floor(state.ToastDuration), range[1], range[2])
+    -- The list owns the slot position. Only move the opaque card inside it.
+    local slot = Layout.Row(self.Holder, panel.Size.Y.Offset)
+    slot.Name, slot.LayoutOrder = key or "Notice", key == "FoundOffers" and -1 or 0
+    table.insert(visible, slot)
+    panel.Parent = slot
+    if state and state.ToastSounds then self:PlayAlertSound() end
+    if not self:_reducedMotion() then
+        panel.Position = UDim2.fromOffset(0, 12)
+        TweenService:Create(panel, TweenInfo.new(0.2), { Position = UDim2.fromOffset(0, 0) }):Play()
+        local track = Layout.Round(Layout.Row(panel, 3), 2)
+        track.BackgroundColor3, track.BackgroundTransparency = Color3.fromRGB(37, 62, 86), 0
+        track.Size, track.Position = UDim2.new(1, -24, 0, 3), UDim2.new(0, 12, 1, -4)
+        local bar = Layout.Round(Layout.Row(track, 3), 2)
+        bar.Name = "Countdown"
+        bar.BackgroundColor3, bar.BackgroundTransparency = accent, 0
+        TweenService:Create(bar, TweenInfo.new(duration, Enum.EasingStyle.Linear), { Size = UDim2.fromOffset(0, 3) }):Play()
     end
-    local dismiss = self:_show(toast, duration, key)
-    local close = Layout.Action(header or toast, "×", 32, 6, dismiss)
-    close.BackgroundTransparency = 1
-    close.TextColor3 = colors.Muted
-    close.TextSize = 21
+    local function dismiss()
+        local index = table.find(visible, slot)
+        if index then table.remove(visible, index):Destroy() end
+    end
+    task.delay(duration, function()
+        if not table.find(visible, slot) then return end
+        if self:_reducedMotion() then dismiss() return end
+        local exit = TweenService:Create(panel, TweenInfo.new(0.14), { Position = UDim2.fromOffset(0, 9) })
+        exit.Completed:Once(dismiss)
+        exit:Play()
+    end)
 end
 
-function Notifications:ClearFinds()
+function Notifications:_record(title, message)
+    local newest = self.History[1]
+    if newest and newest.title == title and newest.message == message and title ~= "Purchases" then return end
+    local window = self.Services and self.Services.Window
+    if window and window.AlertDot then window.AlertDot.Visible = true end
+    table.insert(self.History, 1, { title = title, message = message })
+    if #self.History > 40 then table.remove(self.History) end
+end
+
+function Notifications:PresetResult(ok, message, name, count)
+    if not ok then return self:Push(message) end
+    local detail = ("%s  •  %d watchlist %s"):format(name, count, count == 1 and "rule" or "rules")
+    self:_record("Presets", message .. "  •  " .. detail)
+    self:_show(nil, ToastView.card(message, detail, "success"))
+end
+
+function Notifications:Push(message, tone, event, offer, historyTitle)
+    local app = self.Services
+    self:_record(historyTitle or event or "Iceylands", message)
+    local icon = offer and ToastView.offerIcon(app, offer)
+    if app and app.Webhooks and event then
+        if event == "Purchases" then
+            local items = offer and { app.Webhooks.item(message, icon, offer) }
+            local session = app.Scanner and app.Scanner.session
+            app.Webhooks:Emit("Purchases", message, items, { ceiling = session and session.ceiling })
+        else
+            -- Only send known warning types. Internal error strings can contain private details.
+            local public = event == "Hop pending" or event == "Over budget"
+            app.Webhooks:Emit("Warnings", public and message or event .. ". Check Iceylands for details.")
+        end
+    end
+    local title, detail = message, nil
+    local kind = if tone == "success" then "success"
+        elseif event == "Hop pending" then "hop"
+        elseif event then "warning" else "info"
+    if event == "Purchases" and offer and offer.amount and offer.diamondCost then
+        title = ("Bought %d × %s"):format(offer.amount, offer.name or offer.id)
+        detail = Prices.describe(offer.diamondCost, offer.amount, offer.diamondCost * offer.amount)
+    elseif event and event ~= "Purchases" then
+        title, detail = event, message
+    end
+    self:_show(event == "Hop pending" and "HopWarning" or nil, ToastView.card(title, detail, kind, offer, icon))
+end
+
+local function clear(self, key)
     for i, toast in ipairs(self.Visible) do
-        if toast.Name == "FoundOffers" then
+        if toast.Name == key then
             table.remove(self.Visible, i):Destroy()
             return
         end
     end
 end
 
--- Three visible rows plus one partially scrolled row, even on a busy server.
-local ROW_HEIGHT = 47
-local function offerList(toast, matches)
-    local list = Instance.new("ScrollingFrame")
-    list.Position = UDim2.fromOffset(14, 34)
-    list.Size = UDim2.new(1, -21, 1, -42)
-    list.BackgroundTransparency = 1
-    list.BorderSizePixel = 0
-    list.ScrollingDirection = Enum.ScrollingDirection.Y
-    list.ScrollBarThickness = 4
-    list.ScrollBarImageColor3 = colors.Accent
-    list.CanvasSize = UDim2.fromOffset(0, ROW_HEIGHT * #matches)
-    list.Parent = toast
-    local rows = {}
-    for i = 1, math.min(4, #matches) do
-        local row = Layout.Row(list, ROW_HEIGHT)
-        local item = Layout.Text(row, "", 13, colors.Text, true)
-        item.Size = UDim2.new(1, -10, 0, 20)
-        local detail = Layout.Text(row, "", 12, colors.AccentSoft)
-        detail.Position = UDim2.fromOffset(0, 20)
-        detail.Size = UDim2.new(1, -10, 0, 19)
-        rows[i] = { frame = row, item = item, detail = detail }
-    end
-    local previous
-    local function render()
-        local offset = math.clamp(math.floor(list.CanvasPosition.Y / ROW_HEIGHT), 0, #matches - #rows)
-        if offset == previous then return end
-        previous = offset
-        for i, row in ipairs(rows) do
-            local match = matches[offset + i]
-            local offer = match.offer
-            local category = offer.className or ""
-            if category == "Pet" and offer.finish then category = offer.finish .. " Pet" end
-            row.frame.Position = UDim2.fromOffset(0, (offset + i - 1) * ROW_HEIGHT)
-            row.item.Text = ("%s x%d"):format(offer.name or offer.id, offer.amount)
-            row.detail.Text = category .. "  •  " .. Prices.describe(offer.diamondCost, offer.amount, match.cost)
-        end
-    end
-    render()
-    if #matches > #rows then list:GetPropertyChangedSignal("CanvasPosition"):Connect(render) end
+function Notifications:ClearHop()
+    clear(self, "HopWarning")
 end
 
-function Notifications:Found(matches)
-    local count = #matches
-    local toast = Layout.Round(Layout.Row(nil, 42 + ROW_HEIGHT * math.min(count, 3)), 12)
-    toast.BackgroundColor3 = colors.Background
-    toast.BorderSizePixel = 0
-    toast.LayoutOrder = -1
-    local stroke = Instance.new("UIStroke", toast)
-    stroke.Color, stroke.Transparency = colors.Accent, 0.35
-    local header = Layout.Row(toast, 34)
-    local title = Layout.Text(header, count == 1 and "1 offer found" or ("%d offers found"):format(count),
-        14, colors.Accent, true)
-    title.Position = UDim2.fromOffset(14, 0)
-    title.Size = UDim2.new(1, -56, 1, 0)
-    offerList(toast, matches)
-    self:_animate(toast, TweenInfo.new(0.18), { BackgroundTransparency = 0.08 })
-    self:_present(toast, "FoundOffers", header)
+function Notifications:ClearFinds()
+    clear(self, "FoundOffers")
+end
+
+local function findSummary(match)
+    local offer = match.offer
+    return ("%s x%d  /  %s"):format(offer.name or offer.id, offer.amount,
+        Prices.describe(offer.diamondCost, offer.amount, match.cost))
+end
+
+function Notifications:Found(matches, fresh)
+    if #matches == 0 then return end
+    if fresh then
+        for i = 1, math.min(40, #fresh) do
+            self:_record("Item found", findSummary(fresh[i]))
+        end
+        local hooks = self.Services and self.Services.Webhooks
+        if hooks then
+            hooks:EmitFinds(fresh, function(match)
+                return findSummary(match), ToastView.offerIcon(self.Services, match.offer)
+            end)
+        end
+    end
+    self:_show("FoundOffers", ToastView.matches(matches, self.Services))
 end
 
 return Notifications

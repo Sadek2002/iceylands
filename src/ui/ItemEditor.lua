@@ -3,9 +3,10 @@ local Components = Runtime.LoadModule("src/ui/Components.lua")
 local PetFinish = Runtime.LoadModule("src/ui/PetFinish.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
 local Presets = Runtime.LoadModule("src/core/Presets.lua")
-local Rap = Runtime.LoadModule("src/core/Rap.lua")
 local colors = Runtime.LoadModule("src/shared/Theme.lua").Colors
 local Picker = Runtime.LoadModule("src/ui/ItemPicker.lua")
+local Rap = Runtime.LoadModule("src/core/Rap.lua")
+local Frost = Runtime.LoadModule("src/ui/Frost.lua")
 local Editor = {}
 
 function Editor.Open(app, index)
@@ -25,16 +26,18 @@ end
 function Editor.Mount(parent, app)
     local draft, index, source = app.ItemDraft, app.ItemIndex, app.ItemSource
     local header = Layout.Row(parent, 36)
-    Layout.Text(header, index and "Edit item" or "Add item", 18, nil, true)
-    Layout.Action(header, "Close", 66, 0, function() close(app) end)
-    local list = Layout.List(parent, 46)
-    list.Size = UDim2.new(1, 0, 1, -104)
+    Layout.Text(header, index and "Edit item" or "Add item", 23, nil, true)
+    local dismiss = Layout.Action(header, "Close", 44, 0, function() close(app) end)
+    dismiss.BackgroundTransparency = 1
+    Frost.icon(dismiss, "Close", 19, 12, colors.Muted, dismiss)
+    local list = Layout.List(parent, 72)
+    list.Size = UDim2.new(1, 0, 1, -130)
     local function pick()
         app.Picking, app.PickerQuery = true, ""
         app.Window:SelectTab("Items")
     end
     if app.Picking or (app.Catalog and not (draft.name or draft.uid or draft.tier)) then
-        list.Size = UDim2.new(1, 0, 1, -46)
+        list.Size = UDim2.new(1, 0, 1, -72)
         Picker.mount(list, app, function(nextDraft)
             nextDraft.enabled = draft.enabled
             app.Picking, app.PickerQuery, app.MultiFinish = nil, nil, nil
@@ -101,20 +104,17 @@ function Editor.Mount(parent, app)
     end
     local cap = field("maxGems", "Max per item", "Gems")
     local rap = field("rap", "RAP", "Optional")
-    -- Seed with the game's live RAP so the field is filled for new variants.
-    local function seedRap()
-        local live = Rap.For(draft)
-        if live then rap.Text = Layout.Amount(live) end
-    end
-    seedRap()
     local alert = Layout.Row(list, 36)
     Layout.Round(alert, 6)
     alert.BackgroundTransparency = 0.92
     local comparison = Layout.Text(alert, "", 13)
     comparison.Position = UDim2.fromOffset(10, 0)
     comparison.Size = UDim2.new(1, -20, 1, 0)
+    -- Live values are display-only. Only a typed override belongs in a preset.
+    local readRap, liveRap = Rap.reader(draft), nil
     local function compare()
         local maximum, average = Presets.Gems(draft.maxGems), Presets.Gems(draft.rap)
+        if not draft.rap then average = liveRap end
         comparison.TextColor3 = colors.Warning
         if duplicate(draft, index) then
             comparison.Text = "This item and finish are already listed."
@@ -131,12 +131,24 @@ function Editor.Mount(parent, app)
         end
         alert.BackgroundColor3 = comparison.TextColor3
     end
+    local refreshRap = app.Window:Poll(list, function(current)
+        local read = readRap
+        if not read then return end
+        local value = read()
+        if not current() or read ~= readRap or value == liveRap then return end
+        liveRap = value
+        rap.PlaceholderText = value and ("Live RAP  •  " .. Layout.Amount(value)) or "Optional"
+        compare()
+    end)
     invalidate = function()
+        liveRap, readRap = nil, nil
+        rap.PlaceholderText = "Optional"
         draft.rap = nil
         rap.Text = ""
         refreshFinish()
-        seedRap()
+        readRap = Rap.reader(draft)
         compare()
+        refreshRap()
     end
     cap:GetPropertyChangedSignal("Text"):Connect(compare)
     rap:GetPropertyChangedSignal("Text"):Connect(compare)
@@ -215,10 +227,11 @@ function Editor.Mount(parent, app)
             commit(validateEdit())
         end
         local question = "Is " .. Layout.Amount(item.maxGems) .. " gems correct?"
-        if not item.rap then
+        local reference = item.rap or liveRap
+        if not reference then
             confirm("No RAP available", "No RAP for this variant. " .. question, "Save anyway", save)
-        elseif item.maxGems > item.rap then
-            confirm("Price above RAP", "Your maximum is " .. Layout.Amount(item.maxGems - item.rap)
+        elseif item.maxGems > reference then
+            confirm("Price above RAP", "Your maximum is " .. Layout.Amount(item.maxGems - reference)
                 .. " above RAP. " .. question, "Save anyway", save)
         else
             commit(item, slot)

@@ -6,6 +6,7 @@ local Presets = Runtime.LoadModule("src/core/Presets.lua")
 
 local Targets = Runtime.LoadModule("src/core/Targets.lua")
 local SingleTarget = Runtime.LoadModule("src/ui/SingleTarget.lua")
+local Frost = Runtime.LoadModule("src/ui/Frost.lua")
 local Sniping = {}
 
 local colors = Theme.Colors
@@ -24,7 +25,9 @@ local function offerLabel(offer)
 end
 
 function Sniping.Mount(page, services)
-    local list = Layout.List(page, 0)
+    local window = services.Window
+    local heading, left, right, scroll = Frost.page(page, window, "Sniping")
+    local list = Frost.panel(left, "Search mode", window.Compact)
     local state = services.State
     local refreshHop
     local function change(key, value)
@@ -36,26 +39,16 @@ function Sniping.Mount(page, services)
             end
         end
     end
-    local function slider(row, side, key, title, description)
+    local function slider(panel, key, title, seconds)
         local range = Presets.Limits[key]
-        local card = Components.Slider(row, title, description, range[1], range[2], state[key], function(value)
-            change(key, value)
-        end, range[3], nil, key == "HopDelay")
-        if side == nil then return end -- Full-width slider.
-        if services.Window.Compact then
-            if side == 1 then row.Size = UDim2.new(1, 0, 0, 160) end
-            card.Position = UDim2.fromOffset(0, side * 84)
-        else
-            card.Size = UDim2.new(0.5, -5, 1, 0)
-            card.Position = UDim2.new(side * 0.5, side * 5, 0, 0)
+        local function display(value)
+            return tostring(value) .. (seconds and key ~= "HopDelay" and "s" or "")
         end
+        Components.Slider(panel, title, "", range[1], range[2], state[key], function(value)
+            change(key, value)
+        end, range[3], display, key == "HopDelay")
     end
-
-    local heading = Layout.Row(list, 36)
-    local title = Layout.Text(heading, "Listing preferences", 20, colors.Text, true)
-    title.Visible = not services.Window.Compact
-    title.Size = UDim2.new(1, -280, 1, 0)
-    Layout.Action(heading, "Scan now", 126, 0, function()
+    local scan = Layout.Action(heading, "Scan now", 133, 0, function()
         local scanner = services.Scanner
         if not scanner then
             services.Toasts:Push("Scanner unavailable")
@@ -83,8 +76,11 @@ function Sniping.Mount(page, services)
             services.Toasts:Push(("%d checked / %d eligible / %d over budget / %d exhausted / %d invalid")
                 :format(result.scanned, result.eligible, result.budgetDenied, result.exhausted, result.invalid))
         end
-    end)
-    Layout.Action(heading, "Hop now", 126, 136, function()
+    end, "primary")
+    Frost.action(scan, "Scan", 14)
+    local function hopNow()
+        local reason = state.Mode == "Single" and Targets.blockReason(state)
+        if reason then services.Toasts:Push(reason) return end
         local scanner = services.Scanner
         if not scanner then
             services.Toasts:Push("Scanner unavailable")
@@ -96,27 +92,9 @@ function Sniping.Mount(page, services)
         else
             services.Toasts:Push(err or "hop failed")
         end
-    end, "primary")
-    local status = Layout.Text(list, "", 12, colors.AccentSoft, true)
-    status.Size = UDim2.new(1, 0, 0, 20)
-    services.Window.ScanLabel = status
-    services.Window:ShowCoverage(services.Scanner and services.Scanner.coverage)
-    local listing = Layout.Row(list, 76)
-    slider(listing, 0, "ScanInterval", "Scan interval (s)", "When Auto hop is off.")
-    slider(listing, 1, "MaxTriesPerListing", "Attempt limit", "Attempts per listing.")
-
-    -- Both modes show matches. Only Auto buy submits purchases.
-    Layout.Section(list, "Buy mode")
-    Components.Segments(list, { "Auto buy", "Manual" },
-        state.AutoBuy == true and "Auto buy" or "Manual", function(name)
-            change("AutoBuy", name == "Auto buy")
-        end)
-
-    Layout.Text(Layout.Row(list, 22), "Partial rules are available in Manual mode only.", 12, colors.Muted)
-
-    Layout.Section(list, "Mode")
+    end
     local updateModeVisibility
-    Components.Segments(list, { "Single Item", "Item List" },
+    Components.Segments(list, { "Item List", "Single Item" },
         state.Mode == "Single" and "Single Item" or "Item List", function(name)
             change("Mode", name == "Single Item" and "Single" or "List")
             updateModeVisibility()
@@ -124,7 +102,7 @@ function Sniping.Mount(page, services)
 
     local showTarget = SingleTarget.mount(page, list, services, function(target)
         change("Single", target)
-    end)
+    end, scroll)
 
     local includeList = Components.Toggle(list, "Include watchlist",
         "Also check enabled items. The lowest matching price cap wins.",
@@ -133,19 +111,19 @@ function Sniping.Mount(page, services)
         end, services)
 
     -- Item List summary.
-    local listSummary = Layout.Text(list, "", 12, colors.Muted)
-    listSummary.Size = UDim2.new(1, 0, 0, 20)
+    local listSummary = Layout.Row(list, 60)
+    local label = Layout.Text(listSummary, "Watchlist", 15, colors.Text, true)
+    label.Size = UDim2.new(1, -75, 0, 26)
+    local count = Layout.Text(listSummary, "", 13, colors.Muted, true)
+    count.Position, count.Size = UDim2.fromOffset(0, 26), label.Size
+    Layout.Action(listSummary, "Edit", 60, 0, function() window:SelectTab("Items") end)
     local function refreshListSummary()
         local enabled = 0
         for _, rule in ipairs(state.Items) do
-            if rule.enabled ~= false then
-                enabled += 1
-            end
+            if rule.enabled ~= false then enabled += 1 end
         end
-        listSummary.Text = ("%d of %d watchlist rules enabled • manage them in the Items tab")
-            :format(enabled, #state.Items)
+        count.Text = ("%d enabled rules"):format(enabled)
     end
-    refreshListSummary()
 
     updateModeVisibility = function()
         local single = state.Mode == "Single"
@@ -158,8 +136,8 @@ function Sniping.Mount(page, services)
     end
     updateModeVisibility()
 
-    Layout.Section(list, "Plaza preferences")
-    local _, setHop, hopHint = Components.Toggle(list, "Auto hop", "", state.HopEnabled, function(enabled)
+    local controls = Frost.panel(left, "Automation", window.Compact)
+    local _, setHop, hopHint = Components.Toggle(controls, "Auto hop", "", state.HopEnabled, function(enabled)
         local reason = enabled and Targets.blockReason(state)
         if reason then
             services.Toasts:Push(reason)
@@ -167,43 +145,60 @@ function Sniping.Mount(page, services)
         end
         change("HopEnabled", enabled)
     end, services)
-    Layout.Section(list, "Hop route")
-    local routeLabel = Layout.Text(list, "", 12, colors.Muted)
+    Frost.line(controls, 0)
+    local _, setBuy, buyHint = Components.Toggle(controls, "Auto buy", "", state.AutoBuy, function(value)
+        change("AutoBuy", value)
+    end, services)
+    local timing = Frost.panel(right, "Timing", window.Compact)
+    slider(timing, "ScanInterval", "Scan interval", true)
+    slider(timing, "HopDelay", "Hop delay (s)", true)
+    slider(timing, "HopCooldown", "Retry cooldown", true)
+    slider(timing, "MaxTriesPerListing", "Attempts per listing", false)
+    Layout.Text(Layout.Row(timing, 22), "Auto hop checks availability every 0.5 seconds.", 12, colors.Muted)
+    local plaza = Frost.panel(right, "Current plaza", window.Compact)
+    local summary = Layout.Row(plaza, 56)
+    local status = Layout.Text(summary, "", 13, colors.Text, true)
+    status.Size, status.TextWrapped = UDim2.new(1, -76, 1, 0), true
+    window.ScanLabel = status
+    window:ShowCoverage(services.Scanner and services.Scanner.coverage)
+    local routeLabel = Layout.Text(Layout.Row(plaza, 38), "", 12, colors.Muted)
     routeLabel.TextWrapped = true
-    routeLabel.Size = UDim2.new(1, 0, 0, services.Window.Compact and 44 or 20)
-    local delayRow = Layout.Row(list, 76)
-    slider(delayRow, nil, "HopDelay", "Hop delay (s)", "Wait with no matching items.")
-    local hintRow = Layout.Row(list, 22)
-    local timingHint = Layout.Text(hintRow, "Includes the countdown. Server search may take longer.", 12, colors.Muted)
-    timingHint.TextWrapped = true
-    if services.Window.Compact then hintRow.Size = UDim2.new(1, 0, 0, 40) end
-    local timing = Layout.Row(list, 76)
-    slider(timing, nil, "HopCooldown", "Cooldown (s)", "Minimum wait after an attempt.")
+    local hop = Layout.Action(Layout.Row(plaza, 42), "Hop now", 1, 0, hopNow)
+    hop.Size = UDim2.new(1, 0, 1, 0)
+    local offers = Layout.Row(plaza, 0)
+    offers.AutomaticSize = Enum.AutomaticSize.Y
+    offers.Visible = false
+    local view
+    view = Layout.Action(summary, "View", 68, 0, function()
+        offers.Visible = not offers.Visible
+        view.Text = offers.Visible and "Hide" or "View"
+    end)
     refreshHop = function()
+        setBuy(state.AutoBuy)
+        buyHint.Text = state.AutoBuy and "Buy matches within your budget." or "Manual mode  /  Show matching booths only."
         local reason = Targets.blockReason(state)
         setHop(state.HopEnabled)
         hopHint.Text = reason or "Checks every 0.5s and stays while any listing matches."
         hopHint.TextColor3 = reason and colors.Warning or colors.Muted
-        delayRow.Visible, hintRow.Visible, timing.Visible = state.HopEnabled, state.HopEnabled, state.HopEnabled
         if state.Mode ~= "Single" then
             routeLabel.Text = "Plaza hop • checks a different server in this plaza (Item List mode)"
         elseif not state.Single then
-            routeLabel.Text = "Set a target to choose the hop route."
+            routeLabel.Text = "Select a watchlist rule to choose the hop route."
         elseif not state.Single.name then
             routeLabel.Text = "Plaza hop • checks a different server for the selected tier"
         else
             routeLabel.Text = "Item hop • terminal search first, then a different server if no result"
         end
     end
+    window.SyncAutomation = refreshHop
     services.Window.OnHopStopped = refreshHop
     refreshHop()
 
     -- Live offers: cheapest ready listings, refreshed while this page exists.
-    Layout.Section(list, "Live offers")
     local offersBox = Instance.new("Frame")
     offersBox.BackgroundTransparency = 1
     offersBox.Size = UDim2.new(1, 0, 0, 0)
-    offersBox.Parent = list
+    offersBox.Parent = offers
     local offersLayout = Instance.new("UIListLayout")
     offersLayout.FillDirection = Enum.FillDirection.Vertical
     offersLayout.Parent = offersBox

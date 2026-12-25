@@ -1,9 +1,28 @@
 -- Simulated server changes with fresh module instances and shared local storage.
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
+local task = require("@lune/task")
 local roblox = require("@lune/roblox")
 local serde = require("@lune/serde")
 local constants = require("../src/shared/Constants")
+
+-- Merely starting the loader must never schedule a second run on arrival.
+do
+    local starts, queued = 0, 0
+    local env = {
+        _G = {},
+        game = { HttpGet = function() return "mock main" end },
+        loadstring = function()
+            return function()
+                return { Start = function() starts += 1 end }
+            end
+        end,
+        queue_on_teleport = function() queued += 1 end,
+    }
+    luau.load(fs.readFile("loader.lua"), { environment = env })()
+    assert(starts == 1 and queued == 0, "the loader should only start the current session")
+end
+
 local disk, transfer, now = {}, nil, 100000
 local function signal()
     local event = {}
@@ -43,7 +62,7 @@ local function open(job, place, user, memoryOnly)
         if cache[path] then return cache[path] end
         local env = {
             _G = { IceylandsLoader = { LoadModule = load } },
-            game = game, Enum = roblox.Enum, typeof = roblox.typeof,
+            game = game, Enum = roblox.Enum, typeof = roblox.typeof, task = task,
             os = { time = function() return now end, clock = os.clock },
         }
         if not memoryOnly then
@@ -56,7 +75,7 @@ local function open(job, place, user, memoryOnly)
         cache[path] = luau.load(fs.readFile(path), { environment = env, debugName = path })()
         return cache[path]
     end
-    local config = load("src/core/Config.lua").new()
+    local config = load("src/core/Config.lua").new(player.UserId)
     -- Modules can be loaded before Roblox supplies the player on arrival.
     local travel = load("src/core/TravelState.lua")
     services.Players.LocalPlayer = player
@@ -64,8 +83,9 @@ local function open(job, place, user, memoryOnly)
     local notices = {}
     local app = { Config = config, State = config:Load(config.Active), Scanner = scanner,
         Toasts = { Push = function(_, reason) table.insert(notices, reason) end }, Window = {},
-        notices = notices,
+        notices = notices, launches = 0,
         Player = player, teleport = teleport, game = game }
+    function app.QueueRelaunch() app.launches += 1 end
     function app.Window:SuspendGraphics(value) self.suspended = value end
     load("src/core/Booths.lua").readyListings = function()
         return {}, { ready = 1, total = 1, complete = true, owners = { stall = 1 } }
@@ -89,53 +109,71 @@ local function paused(app)
 end
 local a = open("a", normal)
 paused(a)
+assert(not a.AutoExecute)
 a.State.AutoBuy, a.State.HopEnabled = true, true
 assert(a.Config:Save("Watch", a.State))
 a.State.Mode = "Single"
 a.State.Single = { name = "Cat", class = "Pet", maxGems = 25000 }
-a.State.Items = { { name = "Egg", maxGems = 10000, enabled = false } }
+a.State.Items = { { name = "Egg", maxGems = 10000, enabled = false }, a.State.Single }
 a.State.Reserve, a.State.SessionCap = 100000, 50000
 a.State.HopCooldown, a.State.HopDelay = 17, 7
 a.Window.Dirty, a.LowDetail = true, true
 assert(a.Scanner.session:reserve(20000))
 assert(a.Scanner.session:settle(true, 150000))
-local saved = disk[constants.ConfigFile]
+local saved = assert(disk[a.Config.Path])
 depart(a, pro)
+assert(a.launches == 0)
 -- Exercise the previous UI transfer format on the first change.
 local legacy = serde.decode("json", transfer)
+legacy.autoExecute = nil
+assert(not legacy.state.Single.maxGems)
+legacy.state.Single.maxGems = 50000
 legacy.state.LowDetail = nil
 legacy.state.IncludeWatchlist = nil
 legacy.state.HopScanInterval = 45
 transfer = serde.encode("json", legacy)
 local b = open("b", pro)
+assert(not b.AutoExecute)
 assert(not b.warning and b.State.AutoBuy and b.State.HopEnabled)
 assert(b.Config.Active == "Watch" and b.Window.Dirty and b.LowDetail and b.State.LowDetail)
-assert(b.State.Mode == "Single" and b.State.Single.maxGems == 25000)
+assert(b.State.Mode == "Single" and b.State.Single.maxGems == 25000 and b.State.Single == b.State.Items[2])
 assert(b.State.IncludeWatchlist == false, "legacy sessions retain their target-only scope")
 assert(b.State.Items[1].name == "Egg" and not b.State.Items[1].enabled)
 assert(b.State.Reserve == 100000 and b.State.SessionCap == 50000)
 assert(b.State.HopCooldown == 17 and b.State.HopDelay == 7 and b.State.HopScanInterval == nil)
 assert(b.Scanner.sessionSpend == 20000 and b.Scanner.session:balance(150000) == 130000)
-assert(b.Scanner.state == b.State and disk[constants.ConfigFile] == saved)
+assert(b.Scanner.state == b.State and disk[b.Config.Path] == saved)
 assert(b.Scanner.session:reserve(10000) and b.Scanner.session:settle(true, 130000))
 b.State.AutoBuy = false
 b.State.IncludeWatchlist = true
+b.AutoExecute = true
 depart(b, pro)
+b.Player.OnTeleport.fire(phases.InProgress, pro)
+assert(b.launches == 1, "duplicate phase must not relaunch twice")
 local c = open("c", pro)
+assert(c.AutoExecute)
 assert(c.State.LowDetail and not c.State.AutoBuy and c.State.HopEnabled and c.Scanner.sessionSpend == 30000)
 assert(c.State.IncludeWatchlist)
 c.State.IncludeWatchlist = false
 c.State.AutoBuy, c.State.HopEnabled = true, false
-depart(c, normal)
+c.Player.OnTeleport.fire(phases.Started, normal)
+assert(c.launches == 0)
+c.AutoExecute = false
+c.Player.OnTeleport.fire(phases.InProgress, normal)
+assert(c.launches == 0)
 local d = open("d", normal)
+assert(not d.AutoExecute)
 assert(d.State.AutoBuy and not d.State.HopEnabled and d.Scanner.sessionSpend == 30000)
 assert(not d.State.IncludeWatchlist)
 paused(open("reopened", normal))
 print("Consecutive server changes, independent toggles, unsaved edits and spending passed")
 
 d.State.HopEnabled = true
+d.AutoExecute = true
 d.Player.OnTeleport.fire(phases.Started, normal)
 d.Player.OnTeleport.fire(phases.Failed, normal)
+assert(d.launches == 0, "a failed start must not leave a launch queued")
+d.AutoExecute = false
 d.teleport.TeleportInitFailed.fire(d.Player)
 assert(#d.notices == 1 and d.notices[1]:find("checking listings", 1, true))
 assert(not d.Scanner:cycle().blocked and d.Scanner.idleSince, "failed transfer must resume empty checks")
@@ -184,6 +222,7 @@ assert(changed.Scanner.sessionSpend == 35000)
 local menu = open("menu", normal, 77)
 menu.State.Mode, menu.State.HopEnabled = "Single", true
 menu.State.Single = { name = "Cat", class = "Pet", maxGems = 25000 }
+menu.State.Items = { menu.State.Single }
 menu.State.HopDelay = 7
 assert(menu.Config:Save("Menu", menu.State))
 assert(menu.Scanner.session:reserve(5000) and menu.Scanner.session:settle(true, 45000))
@@ -202,9 +241,19 @@ assert(switched.State.HopEnabled and not switched.State.AutoBuy and switched.Sca
 switched.Player.OnTeleport.fire(phases.Started, normal)
 switched.Player.OnTeleport.fire(phases.InProgress, 0)
 assert(open("return", normal, 77).State.HopEnabled)
+assert(transfer == "")
+local cleared = open("cleared", normal, 77)
+paused(cleared)
+assert(not cleared.warning, "a consumed transfer should not cause a warning on reload")
+transfer = "{broken"
+local invalid = open("invalid", normal, 77)
+paused(invalid)
+assert(invalid.warning and transfer == "", "invalid transfer data should warn once and be cleared")
+transfer = nil
 local fresh = open("fresh", normal, 77)
 paused(fresh)
-assert(fresh.warning and fresh.warning:find("Auto hop", 1, true))
+assert(fresh.Config.Profiles.Menu.HopEnabled, "startup should preserve the saved preset")
+assert(not fresh.warning and not fresh.Window.Dirty, "a fresh launch should be quiet")
 fresh.State.HopEnabled = true
 fresh.Player.OnTeleport.fire(phases.RequestedFromServer, normal)
 assert(transfer ~= "" and fresh.Scanner.inTransit)
@@ -228,6 +277,7 @@ assert(not guarded.warning and guarded.State.AutoBuy and not guarded.State.HopEn
 local memory = open("h", normal, 84, true)
 memory.State.Mode = "Single"
 memory.State.Single = { tier = "Titanic", class = "Pet", finish = "Normal", maxGems = 100 }
+memory.State.Items = { memory.State.Single }
 memory.State.AutoBuy, memory.State.HopEnabled = true, true
 assert(memory.Scanner.session:reserve(800) and memory.Scanner.session:settle(true, 1000))
 depart(memory, normal)

@@ -11,7 +11,7 @@ Run `lune run tools/studio.luau` from the repository root with Lune 0.11.
 Insert the generated `Iceylands/Iceylands.rbxm` under
 `StarterPlayer > StarterPlayerScripts` in a private Studio place and press Play.
 The model runs only in Studio. It starts with an empty watchlist, includes all
-its UI modules and stores presets for the session. Use **Items** to try edits
+its UI modules and stores presets for the session. Use **Watchlist** to try edits
 and price confirmations, **Budget** to edit limits, **Presets** to import or
 export JSON and **Settings** for window controls. No live catalog, scanner
 or purchase module is packaged.
@@ -36,7 +36,7 @@ Use **Settings** for low detail mode, alerts, the toggle key and UI removal.
 
 ## Low detail
 
-Use the footer or **Settings** to turn low detail on and off. Iceylands stays
+Use **Settings** to turn low detail on and off. Iceylands stays
 visible over a black background. When minimized, the snowflake and **Restore
 graphics** remain available. The backdrop covers the scene. The 3D renderer
 can still run behind it.
@@ -59,37 +59,66 @@ prompts in Output and keep the view and frame cap fixed. The sampler checks
 the active mode and backdrop before and during each interval. Render times
 are per frame. They do not measure total CPU utilization or power consumption.
 
-## Items
+## Watchlist
+
+The opaque window shows scan progress and gem balance above the watchlist.
+On desktop, use the sidebar for quick controls and saving the active preset.
+On phones, use the bottom navigation and open **Sniping** for the same switches.
+Turn off **Motion** in Settings to skip transitions, window snowfall and the
+snow trail. Both snow effects stay on in low detail mode and respect Roblox
+reduced motion. Snowfall behind the controls pauses while the window is minimized.
+
+The watchlist has shortcut cards for Huges, Titanics and Gargantuans. Switch to
+**Exclusives** for the 85%, 90% and 95% groups. Each card uses its own 48-frame
+sprite sheet where local images are supported. The Single Item picker and selected-item
+cards show the native tier badges, including one, two or three stars for
+Exclusives. Watchlist groups keep their animated artwork. Individual items
+use catalog thumbnails. A symbol remains visible if tier artwork cannot load.
+
+Choose **One price** for all six finishes or **Per variant** to give each
+finish a different maximum. A disabled price stays saved. Clear its field to
+remove it. The tier switch pauses the group and restores only the finishes
+that were on. Each separately priced finish has its own watchlist rule.
+Named items keep their own rules. Overlapping legacy rules must be resolved
+in the list before editing their group. Use **Show tier rules** in the sort menu
+beside search to see those rows. The default table only shows individual items.
 
 - Use **+ Add item** to search the catalog by display name or ID. Pick a result
   to fill in its class and identity. In Studio, enter the name and class manually.
 - Choose **All Huges**, **All Titanics** or **All Gargantuan** for an entire
   pet tier. These rules require the `Pet` category and look for the tier text
   in the display name (or ID if the name is missing). They skip other and
-  unknown categories. Choose **Any** in Items or Single Item to include Normal,
+  unknown categories. Choose **Any** in Watchlist to include Normal,
   Gold, Rainbow, Shiny, Shiny Gold and Shiny Rainbow under one maximum price.
   **Any** clears individual finishes and hides Shiny. Choosing a specific finish
   turns **Any** off. New tier rules still start at Normal.
   **Multiple** groups finishes under one price. **Add another finish** starts a
-  separate rule for the next unused finish with blank price and RAP.
+  separate rule for the next unused finish with a blank cap and no RAP override.
 - Choose **All 85% Exclusives**, **All 90% Exclusives** or **All 95% Exclusives**
   in either picker. One, two and three stars correspond to those percentages.
   Each rule has its own price and finish selection. Only pets qualify. A known
   pet ID takes priority over the display name. Unknown IDs can use a unique
   directory name. Missing or ambiguous levels do not match.
-- Enter whole gems or shorthand like `20.3M`. RAP is an optional reference
-  price you enter. **Review** shows rules with missing RAP or a cap above RAP.
-- Search up to 100 saved rules by name, class or UID. Select a column heading
-  to sort by name, price or enabled status. Use the switch to pause a rule.
+- Enter whole gems or shorthand like `20.3M`. The watchlist and item editor
+  refresh RAP from the game for specific items and individual pet finishes.
+  Type a RAP to override it, or clear the field to use live prices again.
+  Presets keep manual overrides only. Groups and multi-finish rules have no
+  single live RAP. **Review** shows rules with missing RAP or a cap above RAP.
+  RAP is advisory and never changes your maximum price.
+- Search up to 1,000 saved rules by name, class or UID. Sort by item, variant,
+  maximum price or RAP. Select the **Active** heading to see disabled items,
+  then **Disabled** to see enabled items. On any screen, select **Enabled**
+  and tap it again to switch between the two views. **All items** clears the
+  status filter. Only the switch on a row changes whether that rule is active.
 - Watchlist names usually hold the directory id, so matching accepts the id or
   the resolved display name. Partial rules are for manual alerts only.
 - Catalog searches use a sorted, case-insensitive index built across frames.
   Typed searches wait 120 ms for a pause in typing. Entries with the
   same ID in different classes remain separate. A missing directory can
   become available later without a restart.
-- Select a row to edit it. Wide windows open a side panel. You can switch tabs without losing the draft.
+- Select a row to edit it. Wide windows open a side panel. Phones open the editor full screen.
   Apply or cancel your changes, or confirm removal to delete an item.
-- **Save preset** in the header saves the current list and settings to the active
+- **Save preset** in the sidebar saves the current list and settings to the active
   preset. Unapplied drafts are excluded.
 
 ## Sniping
@@ -101,13 +130,15 @@ New installations start with an empty list. Cold starts, loading a preset and
 importing JSON all pause Auto buy and Auto hop. Review the current rules and
 budget before enabling either setting.
 
-In **Single Item**, click **Select item** or **Change**. Search by name or ID
-and choose the correct category. Results show the ID when it differs from
-the display name. Choose a finish for pets and enter a maximum price. Picking
-a different item or category resets the draft price and finish. You can also
-select **All Huges**, **All Titanics** or **All Gargantuan** here or copy a
-saved tier from Items. A whole tier uses regular hops because there is no
-single item ID to look up.
+In **Single Item**, click **Select item** or **Change** to choose an enabled
+watchlist item or tier. Search by name, ID, category or finish. Selecting a
+row applies it immediately. Only exact named items and tiers are available.
+A tier uses regular hops because it has no single item ID.
+
+Change the maximum price in **Watchlist**. Single Item follows that price
+and the rule's RAP override. **Clear** removes the selection only. Removing
+or disabling the selected rule, or changing its identity or finish, clears
+the selection and pauses Auto hop in Single Item mode.
 
 **Include watchlist** is on by default in Single Item. The selected target
 determines the hop destination. In each server, both the target and enabled
@@ -118,9 +149,13 @@ target is still required. Item List mode also uses the lowest matching cap.
 An older Single Item session already in transit keeps target-only checks
 until you turn on **Include watchlist**.
 
-**Copy from Items** fills the draft with a saved rule's class, finish and price.
-Only **Set target** applies the draft. Changing the watchlist leaves the target
-alone. **Clear** removes the target.
+Your own listings count toward booth coverage but never appear as matches.
+Every active rule needs a positive whole-number maximum. A missing price
+never authorizes unlimited spending.
+
+Presets save the selected rule's identity. Older presets link to the matching
+watchlist rule and ignore the old separate price. If there is no exact match,
+choose a new target before resuming Single Item mode.
 
 **Auto hop** requires an applied Single Item target or at least one enabled
 rule in Item List, depending on the active mode. Partial rules count only in
@@ -148,9 +183,18 @@ watchlist selection alone never supplies a missing category.
 If a booth stalls, Auto hop allows **10 seconds** for loading when there
 are readable offers. A loaded plaza with no claimed booths also uses that
 timeout. The timeout overlaps the hop delay and cooldown. A longer configured
-wait still applies. If the booth folder is missing or an incomplete scan
-reads zero offers, Auto hop keeps retrying every half second and waits for
-a usable scan. This includes the final check before departure.
+wait still applies. If the booth folder never appears, Auto hop allows
+**30 seconds** for the game to load. When no booths are claimed or the
+folder is still missing at the deadline, both modes look for a different
+public plaza without waiting for the trading terminal. If claimed booths
+appear during the lookup, the scanner stays and checks them first.
+An incomplete scan of claimed booths with zero readable offers still
+waits for a usable scan every half second.
+
+Destination lookups time out after **8 seconds**. If the terminal times
+out, Auto hop tries a public plaza. If the public list times out, the
+usual wait and cooldown apply before retrying. This timeout never
+repeats a submitted teleport or purchase.
 
 Partial scans still check all readable offers. After the timeout, an
 unreadable booth may contain a missed match. If all booths become ready
@@ -160,14 +204,16 @@ shows up to eight offers, while the scanner checks the whole list.
 **Max per item** applies to each unit, including existing saved rules. Four
 eggs at 156M each qualify under a 160M maximum. Auto buy checks the full
 624M against the balance, reserve and session limit before requesting that
-stack. If it cannot afford the entire stack, it skips the purchase. Live
-offers and alerts show the price per item and the stack total.
+stack. If it cannot afford the entire stack, it skips the purchase. A confirmed
+stack is counted once even when a refresh briefly shows the old listing.
+The first busy reply for a listing gets a two-second wait without consuming an
+attempt. Further busy replies follow the regular attempt limit and cooldown.
 
 In both **Manual** and **Auto buy**, an ice-blue outline marks each booth
 with a matching offer. It clears on the first scan without a match there.
 The bottom-right alert groups matching offers by ascending unit price. Scroll
-to see more than three. The alert follows **Alert duration** and can be
-dismissed without hiding the outlines. A find means the listing matched
+to see more than three. The alert closes automatically after **Alert duration**
+without hiding the outlines. A find means the listing matched
 your rules. A separate **Bought** notice confirms a purchase.
 
 When a match pauses Auto hop, the minimized view keeps a summary under the
@@ -175,6 +221,11 @@ booth count. It counts matching listings, so one stack of four eggs is one
 match. The preview shows the cheapest listing, quantity and unit price.
 Tap **View all** to reopen the latest matches after the alert expires.
 The summary clears when the last match disappears.
+
+Open **Settings → View alerts** in the same plaza to see purchase declines.
+The history shows the item, stack size and reason. The final decline is
+marked **Attempt limit reached**. Further scans of that listing do not
+repeat the alert.
 
 Manual leaves matching listings for you. Auto buy uses the existing purchase,
 budget and retry checks. Both modes stay while a listing meets the active
@@ -202,6 +253,11 @@ unavailable or has no alternative, Auto hop keeps checking and tries again
 after the usual delay and cooldown. A named Single Item still searches the
 terminal first and uses the regular route on a miss.
 
+**Settings → Server changes → Auto-execute** is off by default. Leave it off
+if another launcher already runs Iceylands. It only applies to server switches
+in the current session. Reopening Roblox starts with it off, and importing or
+switching presets cannot enable it.
+
 A verified transfer between supported servers keeps Auto buy and Auto hop
 as you set them, including when you use the in-game server menu. You can
 switch without saving the preset first. The transfer carries the active
@@ -216,9 +272,9 @@ hop returns to the original server, Auto hop rechecks listings and retries
 after the delay and cooldown. It prefers a different destination on retry.
 Unrelated same-server reloads stay paused. An invalid transfer, conflicting
 spending history or unresolved charge prevents automatic resumption. A fresh
-launch still starts paused.
-If your preset has Auto hop on and no transfer arrives, a notification
-explains why the switch is off.
+launch starts quietly with Auto hop and Auto buy off, even if the preset
+has them enabled. If transfer data is present but fails validation, a
+notification explains that automatic actions are paused.
 
 If a teleport fails and you stay in the current server, Auto hop resumes
 checking listings. It waits for the normal empty interval and cooldown before
@@ -226,8 +282,8 @@ trying again.
 
 ## Budget
 
-**Stop at** sets the minimum remaining balance. **Session limit** caps spending
-across the session. Choose **No limit** to remove the cap. Select **Apply** to
+**Minimum gem reserve** sets the minimum remaining balance. **Maximum session spending** caps spending
+across the session. Enter **0** to remove the cap. Select **Apply limits** to
 commit both values.
 Budget denials do not count as attempts. Switching presets does not clear
 confirmed spending. Only an explicit positive confirmation counts as success.
@@ -238,27 +294,116 @@ starts a fresh total unless a charge is unresolved. A cap requires writable
 storage. Without file support, uncapped history lasts only in memory.
 
 An unknown outcome, interrupted write or unreadable history pauses spending.
-Check your balance and transaction history first. To start over, switch to
-**Manual**, select **New session** and confirm the reset. A legacy shared
+Check your balance and transaction history first. To start over, turn off
+**Auto buy**, select **New session** and confirm the reset. A legacy shared
 spending file requires the same confirmation because it has no account ID.
 If another window changed the file, reload before continuing.
 
+Each account has its own presets, spending history, webhook settings and
+hourly reports, even in a shared workspace. **Paused • Check Budget** means
+the current account needs attention. Open **Budget** to read the warning
+before resetting anything. A pause can happen before the first booth scan.
+
+## Notifications and Discord webhooks
+
+Bottom-right notifications stay visible when the window is minimized. Tap the bell or open
+**Settings → View alerts** for up to 40 recent updates in this plaza.
+Use **Settings → Notifications → Play sound** to hear the built-in Roblox
+tone even when **Alert sounds** is off. The preview leaves the toggle and
+alert history unchanged and sends no webhook.
+
+**Settings → Discord webhooks → Configure** offers four independent routes.
+All start off. Paste a Discord webhook URL and enable the event. You can also
+turn it on first and then paste the URL. Changes apply immediately. Switch the
+event off to replace its destination. **Show** reveals the current URL for 15
+seconds. **Hide** or minimizing the window conceals it immediately.
+
+Check the account shown at the top. **Show Roblox username** adds the
+full @username to purchase receipts and hourly reports for this account.
+It starts off. Warnings and item finds stay anonymous.
+
+**Hourly summary** sends a separate report for each enabled account shortly
+after each clock hour while Iceylands is running. Paste a separate URL or
+select **Use Purchases URL** to enable it using the current receipts URL.
+The first report covers only the time since enabling it. Enable **Remember
+on device** on each account to retain settings and hourly totals across hops.
+
+The report counts confirmed purchases, stacked units and total spend, even
+when receipts are disabled. The estimated return uses only purchases with a
+known RAP. Test messages never count. The best time of day adds estimated
+profit for each UTC hour across the last seven days. Discord displays times
+in your local timezone. These are estimated resale values before fees.
+
+To compare accounts, use the same hourly webhook and thread on each account
+with **Remember on device** enabled. When local file listing is available,
+each report shows its rank by estimated profit among accounts in the same
+workspace with priced purchases that hour. Ties share a rank. Each report
+omits other accounts' names. Changing the summary destination starts a new
+history. Reports are best effort and do not replay a backlog after downtime.
+
+**Send test** posts the displayed sample to the configured channel with a
+`[TEST]` label. It never triggers a purchase or changes a setting. **Delivered**
+means Discord returned a message ID. The status shows rejected URLs and
+connection errors. Delivery requires a client with HTTP request support.
+The Studio model stays offline.
+
+Every message, including **Send test**, shares your current gem balance once
+in the footer. The balance is captured when the event is queued. A purchase
+receipt marks the expected remaining balance as **estimated** if the wallet
+has yet to reflect the charge. Missing balances appear as **Unavailable**.
+
+**Item found** groups new listings in one message, with details for up to five
+and a count of the rest. The current run remembers up to 4,096 seller/listing
+pairs and their last queued unit prices. A refresh or a smaller stack at the
+same price does not repeat the alert. A price change or a new listing can.
+Changing the destination or restarting the script clears that history.
+
+**Purchases** sends one receipt per confirmed purchase. One stack of eight
+gets one receipt. Eight separate purchases can each get a receipt even at the
+same price. Both routes include catalog thumbnails when available.
+
+Both routes show estimated profit or loss at RAP for each displayed listing.
+The matching rule's manual override appears as **Custom RAP**. Otherwise the
+webhook uses live RAP for the exact item and finish when preparing the message.
+Missing RAP leaves the estimate unavailable. The percentage uses the stack cost
+as its denominator. For example, eight items at 156M each cost 1.248B. At 170M
+RAP each, the estimated profit is 112M gems (+8.97%). This assumes resale at
+RAP before fees. It has no effect on purchase limits or spending history.
+
+Only public asset IDs go to Roblox's thumbnail service. If the lookup fails,
+the card still goes to Discord without its thumbnail. Warnings cover hop notices,
+budget issues and failures. No seller, server or numeric account IDs are sent.
+
+URLs are secrets. By default they last only until leaving the server. With
+file support, **Remember on device** stores URLs in plaintext in an account-specific
+file under `Iceylands/`. Turn it off to clear that file's contents.
+URLs are excluded from presets, JSON exports and travel state.
+
 ## Presets
 
-Enter a name to save a separate preset. Saving an existing name
-replaces that preset. **Load** restores a snapshot. **Export preset** produces
-one JSON object with `Name`, `Items` and `Settings`. Use **Copy JSON** if clipboard
-access is available. To import, paste the JSON, select **Preview** and check
-the name, item count and session limit before confirming. Import saves a new
-preset and pauses automatic actions. Duplicate names get a suffix such as
-`(2)`. Save any unsaved changes before importing.
+**New preset** defaults to **Empty**. Choose **Settings** to retain preferences
+and spending limits without the watchlist or target. **Save as** starts with
+**Full setup**, including your current edits. **Duplicate** copies the last
+saved version and leaves the active preset open. To replace another preset,
+use **Overwrite with current setup** on its row and confirm.
+
+The active card indicates unsaved changes. Load or reload a saved preset to
+switch setups with automation paused. Session spending carries over.
+**Export** produces JSON with `Name`, `Items` and `Settings`.
+Use **Copy JSON** when clipboard access is available. To import, paste JSON,
+select **Review** and check the name, item count and session limit before
+confirming. Import adds a saved copy without switching. Duplicate names get
+a suffix such as `(2)`.
 
 Studio uses session storage. Export JSON to keep settings across sessions.
-With local file support, the last saved preset loads from
-`Iceylands/ui-presets.json`. The last verified file contents are cached.
+With local file support, each account loads its active preset from
+`Iceylands/ui-presets-<userId>.json`. New accounts start empty.
+Use **Export** on one account and **Import** on another to copy a setup.
+The older shared `Iceylands/ui-presets.json` is never loaded automatically.
+The last verified file contents are cached.
 If another window changes the file, saving stops. Export your edits and reload
 before saving again. Writes are verified against the file on disk.
-The previous valid store is kept in `Iceylands/ui-presets.json.bak`. If the
+The previous valid store is kept in the account's `.json.bak` file. If the
 main file is missing or unreadable, a valid backup opens in session-only
 mode. Export a copy before repairing the store. Legacy `config.json` is
 never loaded automatically.
@@ -278,13 +423,18 @@ An array replaces the item list and pauses automatic actions. Names are case-ins
 default, or substring matches with `"partial": true`. A UID takes priority over
 a name and is stored without hyphens.
 
-Each exported preset or item array must fit within 65,536 bytes. Each named
-item or pet tier can have separate rows for different finish sets. Order and
+Each preset supports up to 1,000 watchlist rules, including disabled rules
+and separately priced finishes. Each preset or item array can use up to
+1 MiB of JSON for import and export.
+
+Each named item or pet tier can have separate rows for different finish sets. Order and
 repeated finishes do not matter. A legacy `"finish": "Golden"` matches the
 same selection as `"variants": ["Golden"]`. Omit both fields for any finish.
 A UID is unique across rows regardless of finish.
 
 ## Tests
+
+Run `lune run tests/webhooks.luau` for isolated webhook and storage tests.
 
 Run `lune run tests/lowdetail.luau` for restoration, failure handling and camera swaps.
 Run `lune run tests/performance.luau` to check the sampler with synthetic frame data.

@@ -138,6 +138,7 @@ local function build(retry, step)
                         id = id, class = className,
                         name = type(name) == "string" and name or nil,
                         icon = record.Icon or record.icon or record.thumbnail or record.goldenThumbnail,
+                        goldenIcon = record.goldenThumbnail,
                     }
                 end
             end
@@ -312,17 +313,19 @@ function LiveCatalog.suggestions(limit)
     return hits
 end
 
-function LiveCatalog.search(query, limit, currentQuery)
+function LiveCatalog.search(query, limit, currentQuery, category)
     query = (query or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
     local hits = {}
-    if query == "" or (limit and limit < 1) then return hits end
+    if (query == "" and not category) or (limit and limit < 1) then return hits end
     local snapshot = current()
     if not snapshot then return hits end
     local keys, labels, ordered = snapshot.keys, snapshot.labels, snapshot.ordered
     local step = currentQuery and slicer(currentQuery)
     for i = 1, #ordered do
         if step and i % 256 == 0 and not step() then return {} end
-        if keys[i]:find(query, 1, true) or labels[i]:find(query, 1, true) then
+        local class = ordered[i].class
+        local matches = not category or class == category or (category == "Gift" and (class == "Lootbox" or class == "Box"))
+        if matches and (keys[i]:find(query, 1, true) or labels[i]:find(query, 1, true)) then
             table.insert(hits, table.clone(ordered[i]))
             if limit and #hits >= limit then break end
         end

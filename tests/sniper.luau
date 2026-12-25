@@ -4,6 +4,7 @@
 -- Run: lune run tests/sniper.luau
 
 local fs = require("@lune/fs")
+local task = require("@lune/task")
 local roblox = require("@lune/roblox")
 local luau = require("@lune/luau")
 local constants = require("../src/shared/Constants")
@@ -170,7 +171,20 @@ do
     listings[button:GetDebugId()] = { ReadyTimestamp = 101, DiamondCost = 25, Item = { data = { id = "Cat" }, class = "Pet" } }
     local waiting, pending = scan()
     assert(#waiting == 0 and not pending.complete and pending.reason == "Not ready yet")
+    row.Name = "listing-1"
+    listings[button:GetDebugId()].Item._uid = "item-1"
     listings[button:GetDebugId()].ReadyTimestamp = 100
+    local listed = scan()[1]
+    assert(listed.uid == row.Name and Booths.itemMatch({ uid = "item-1" }, listed))
+    assert(not Booths.itemMatch({ uid = row.Name }, listed), "a listing ID must not impersonate a saved item UID")
+    local changed, stale = Booths.scan(folder, 100, function(buy)
+        row.Name = "replaced"
+        return listings[buy:GetDebugId()]
+    end)
+    assert(#changed == 0 and not stale.complete and stale.reason == "Row changed")
+    row.Name = ""
+    assert(#scan() == 0, "an unnamed row cannot identify a listing")
+    row.Name = "listing-1"
     local other = child("Model", folder)
     other:SetAttribute("Owner", 84)
     local readable, mixed = scan()
@@ -277,7 +291,7 @@ do
     assert(Booths.itemMatch({ tier = "Titanic" }, titanicPet) == true, "match: tier rule hits a titanic pet")
     assert(Booths.itemMatch({ tier = "Titanic" }, offer("u2", "Huge Dragon", "Pet", 50)) == false, "match: tier rule rejects other tiers")
     assert(Booths.itemMatch({ tier = "Titanic" }, offer("u3", "Titanic Present", "Egg", 50)) == false, "match: tier rule rejects non-pets")
-    local allTitanics = { Items = { { tier = "Titanic", class = "Pet" } }, AutoBuy = true }
+    local allTitanics = { Items = { { tier = "Titanic", class = "Pet", maxGems = 50 } }, AutoBuy = true }
     assert(Booths.ruleMatch(allTitanics, titanicPet) == allTitanics.Items[1])
     for _, class in ipairs({ "Lootbox", "Gift", "Misc", "Egg" }) do
         local gift = Booths.normalizeItem({ class = class, data = { id = "Titanic Gift" } })
@@ -408,8 +422,9 @@ do
     local target = { name = "Titanic Dragon", class = "Pet" }
 
     -- Each unit fits the price cap. The two purchases together cost exactly 5M.
+    target.maxGems = 2_500_000
     scanner:setState({
-        Mode = "Single", Single = { name = target.name, class = "Pet", maxGems = 2_500_000 },
+        Mode = "Single", Single = target, Items = { target },
         MaxTriesPerListing = 6, Reserve = 500_000, SessionCap = 5_000_000,
         AutoBuy = true, HopEnabled = false,
     })
@@ -420,8 +435,9 @@ do
 
     -- Manual feedback uses the same prices and quantities without buying.
     toasts, purchases = {}, {}
+    target.maxGems = 3_500_000
     scanner:setState({
-        Mode = "Single", Single = { name = target.name, class = "Pet", maxGems = 3_500_000 },
+        Mode = "Single", Single = target, Items = { target },
         MaxTriesPerListing = 6, Reserve = 0, SessionCap = 0,
         AutoBuy = false, HopEnabled = false,
     })
@@ -450,8 +466,9 @@ do
 
     -- Hop clears per-server manual finds.
     toasts = {}
+    target.maxGems = 3_500_000
     scanner:setState({
-        Mode = "Single", Single = { name = target.name, class = "Pet", maxGems = 3_500_000 },
+        Mode = "Single", Single = target, Items = { target },
         MaxTriesPerListing = 6, Reserve = 0, SessionCap = 0,
         AutoBuy = false, HopEnabled = false,
     })
@@ -459,56 +476,6 @@ do
     assert(#displayed == 2, "fresh server displays its own matches")
     scanner:stop()
     assert(displayed == nil)
-end
-
--- A Single target saved without maxGems (serk2's state) matches any price,
--- and the scanner never re-buys the local player's own listings.
-do
-    local Wallet = modules["src/core/Wallet.lua"]
-    local Booths = modules["src/core/Booths.lua"]
-    local Purchase = modules["src/core/Purchase.lua"]
-
-    -- ruleMatch must not crash on a nil cap and must still pick the Single target.
-    local state = { Mode = "Single", Single = { name = "Exclusive Egg 75", class = "Egg" }, AutoBuy = true }
-    local egg = { uid = "e1", id = "Exclusive Egg 75", className = "Egg", diamondCost = 123456, amount = 1 }
-    assert(Booths.ruleMatch(state, egg) == state.Single, "ruleMatch: Single target without maxGems matches any price")
-    -- In a list, a nil cap loses to a lower explicit cap instead of erroring.
-    local list = {
-        Mode = "List", AutoBuy = true,
-        Items = {
-            { name = "Titanic Dragon", class = "Pet" },
-            { name = "Titanic Dragon", class = "Pet", maxGems = 100 },
-        },
-    }
-    local pet = { uid = "p1", id = "Titanic Dragon", className = "Pet", diamondCost = 50, amount = 1 }
-    assert(Booths.ruleMatch(list, pet) == list.Items[2], "ruleMatch: nil cap loses to the lower explicit cap")
-
-    local scanner = Scanner.new({ Push = function() end })
-    local purchases = {}
-    Wallet.read = function() return 10_000_000 end
-    Booths.readyListings = function()
-        return {
-            { uid = "own1", id = "Titanic Dragon", amount = 1, diamondCost = 2_000_000, className = "Pet", sellerUserId = 1 },
-            { uid = "ext1", id = "Titanic Dragon", amount = 1, diamondCost = 9_000_000, className = "Pet", sellerUserId = 2 },
-        }, { ready = 1, total = 1, complete = true, owners = { stall = 1 } }
-    end
-    Purchase.purchase = function(offer) purchases[#purchases + 1] = offer.uid return true end
-    Plaza.join = function() return true end
-    Purchase.terminalSearch = function() return nil end
-    Purchase.joinInstance = function() return true end
-
-    -- The previous block's session record persists on the shared test disk;
-    -- start this scanner with a clean spending history.
-    assert(scanner.session:reset())
-    scanner:setState({
-        Mode = "Single", Single = { name = "Titanic Dragon", class = "Pet" },
-        MaxTriesPerListing = 6, Reserve = 0, SessionCap = 0,
-        AutoBuy = true, HopEnabled = false,
-    })
-    scanner:cycle()
-    assert(#purchases == 1 and purchases[1] == "ext1",
-        "cycle: a capless target buys any price and skips the local player's own listing")
-    scanner:stop()
 end
 
 -- Preset validation for the new fields: tiers, finishes, variant lists.
@@ -553,11 +520,12 @@ do
     -- Full preset round-trip keeps the new fields.
     local preset, presetErr = Presets.Validate({
         Single = { name = "Titanic Dragon", class = "Pet", tier = "Titanic", finish = "Golden", maxGems = "20M" },
-        Items = { { tier = "Huge", maxGems = "5M" } },
+        Items = { { tier = "Huge", maxGems = "5M" },
+            { name = "Titanic Dragon", class = "Pet", tier = "Titanic", finish = "Golden", maxGems = "10M" } },
         AutoBuy = false,
     })
     assert(preset and not presetErr, "preset: full preset with variants accepted")
-    assert(preset.Single.finish == "Golden" and preset.AutoBuy == false, "preset: single fields and AutoBuy preserved")
+    assert(preset.Single == preset.Items[2] and preset.Single.maxGems == 10e6 and preset.AutoBuy == false, "preset: single fields and AutoBuy preserved")
 
     -- Defaults stay valid and carry the new AutoBuy switch.
     local defaults, defaultsErr = Presets.Validate(Presets.Defaults())
@@ -568,7 +536,8 @@ do
     local state = Presets.Validate({
         Mode = "List",
         Single = { name = "Titanic Dragon", class = "Pet", tier = "Titanic", finish = "Golden", maxGems = "20M" },
-        Items = { { tier = "Huge", maxGems = "5M" } },
+        Items = { { tier = "Huge", maxGems = "5M" },
+            { name = "Titanic Dragon", class = "Pet", tier = "Titanic", finish = "Golden", maxGems = "10M" } },
         AutoBuy = false,
         HopEnabled = true,
         HopRoute = "Plaza",

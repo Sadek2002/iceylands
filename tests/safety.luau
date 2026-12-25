@@ -27,7 +27,9 @@ local function load(path)
                 if coroutine.status(worker) == "suspended" then table.insert(workers, worker) end
                 assert(ok, delay)
                 waits[worker] = delay
+                return worker
             end,
+            cancel = coroutine.close,
             wait = coroutine.yield,
         },
         isfile = function(path) assert(not unavailable) return disk[path] ~= nil end,
@@ -77,7 +79,7 @@ local function fresh()
     failWrite, unavailable = false, false
     rows, balance, charges, hops = { offer("a", 40) }, 100, 0, 0
     outcome, suspend = true, false
-    local scanner = Scanner.new()
+    local scanner = Scanner.new(nil, user)
     scanner:setState(settings())
     return scanner
 end
@@ -103,6 +105,7 @@ assert(select(2, Purchase.outcome(true, false)) == "Purchase declined")
 assert(select(2, Purchase.outcome(true, false, "Unable to purchase. That listing has expired!"))
     == "Unable to purchase. That listing has expired!", "server decline reasons pass through")
 assert(select(2, Purchase.outcome(true, false, 42)) == "Purchase declined")
+assert(select(2, Purchase.outcome(true, false, "   ")) == "Purchase declined")
 
 local scanner = fresh()
 rows[2] = offer("b", 40)
@@ -139,11 +142,18 @@ scanner = fresh()
 balance = nil
 assert(scanner:cycle().blocked and charges == 0)
 outcome, balance = false, 100
+local declines = {}
+scanner.notifier = { Push = function(_, _, _, event, _, historyTitle)
+    if event == "Purchase declined" then table.insert(declines, historyTitle) end
+end }
 assert(scanner:cycle().purchases == 0 and scanner.sessionSpend == 0)
 assert(scanner:cycle().purchases == 0 and charges == 1)
 clock += 9
 scanner:cycle()
 assert(scanner:cycle().exhausted == 1 and charges == 2)
+assert(#declines == 2 and declines[1] == "Purchase declined  •  Cat x1")
+assert(declines[2] == "Attempt limit reached  •  Cat x1")
+assert(scanner:cycle().exhausted == 1 and #declines == 2, "repeat scans must not spam history")
 -- A busy transaction (the buyer's own manual purchase) must not consume a
 -- listing attempt; the scanner waits briefly and retries the same offer.
 scanner = fresh()
@@ -154,6 +164,53 @@ assert(not scanner.attempts.a and scanner.sessionSpend == 0, "busy leaves the at
 clock += 3
 outcome = true
 assert(scanner:cycle().purchases == 1 and charges == 2 and scanner.attempts.a == 1)
+-- A transient busy response can be free once, never an unlimited retry loop.
+scanner = fresh()
+outcome = "busy"
+assert(scanner:cycle().purchases == 0)
+clock += 1
+scanner:cycle()
+assert(charges == 1, "the two-second wait must be respected")
+for _ = 1, 10 do
+    clock += 9
+    scanner:cycle()
+end
+assert(charges == 1 + scanner.state.MaxTriesPerListing and scanner:cycle().exhausted == 1)
+assert(scanner.session.pending == 0 and scanner.sessionSpend == 0)
+scanner = fresh()
+outcome = "busy"
+local interrupted = pending(scanner)
+failWrite = true
+local resumed, blocked = coroutine.resume(interrupted)
+assert(resumed and blocked.blocked == scanner.session.warning and blocked.blocked)
+assert(scanner:cycle().blocked and charges == 1 and Scanner.new().session.warning)
+
+-- A confirmed full stack can remain visible during a booth refresh.
+for _, stacked in ipairs({true, false}) do
+    scanner = fresh()
+    rows = {}
+    local receipts = 0
+    scanner.notifier = { Push = function(_, _, _, event)
+        if event == "Purchases" then receipts += 1 end
+    end }
+    for i = 1, (stacked and 1 or 8) do
+        local row = offer(tostring(i), 5)
+        row.sellerUserId, row.amount = 123, stacked and 8 or 1
+        table.insert(rows, row)
+    end
+    local expected = #rows
+    table.insert(rows, table.clone(rows[1]))
+    local initial = scanner:cycle()
+    assert(initial.purchases == expected and initial.sessionSpend == 40)
+    clock += 12
+    scanner:setState(scanner.state)
+    assert(scanner:cycle().purchases == 0 and receipts == expected and charges == expected)
+end
+scanner = fresh()
+rows[1].sellerUserId = 123
+rows[2] = offer("a", 10)
+rows[2].sellerUserId = 456
+assert(scanner:cycle().purchases == 2 and scanner.sessionSpend == 50, "seller-local listing keys are independent")
 print("Whole amounts, projected reserve, retries, busy transactions and denial accounting passed")
 
 scanner = fresh()
@@ -227,6 +284,32 @@ assert(Scanner.new().session.warning)
 scanner = fresh()
 disk[load("src/shared/Constants.lua").SessionFile] = "90"
 assert(Scanner.new().session.warning)
+do
+    local legacy = load("src/shared/Constants.lua").SessionFile
+    local first = Scanner.new()
+    first:setState(settings())
+    first.state.AutoBuy = false
+    assert(first:resetSession())
+    first.state.AutoBuy = true
+    assert(first:cycle().purchases == 1)
+    user = 102
+    local second = Scanner.new()
+    second:setState(settings())
+    second.state.HopEnabled = true
+    local updates = 0
+    second.onCoverage = function() updates += 1 end
+    assert(second:cycle().blocked and second:cycle().blocked)
+    assert(updates == 1 and not second.coverage and not second.idleSince,
+        "a storage pause must reach the status even before the first booth read")
+    second.state.AutoBuy = false
+    rows = {}
+    second:cycle()
+    assert(not second.idleSince and not second.pendingHop, "do not count down to a blocked checkpoint")
+    disk[legacy] = nil
+    assert(not Scanner.new().session.warning and Scanner.new().sessionSpend == 0)
+    user = 101
+    assert(Scanner.new().sessionSpend == 40)
+end
 print("Unconfirmed outcomes, interrupted writes, expiry and account isolation passed")
 
 scanner = fresh()
@@ -400,6 +483,7 @@ print("Manual and automatic batches with an overpriced listing left behind passe
 scanner = fresh()
 local combined = scanner.state
 combined.Mode, combined.Single = "Single", { name = "Dog", maxGems = 50 }
+table.insert(combined.Items, combined.Single)
 combined.AutoBuy, combined.HopEnabled, combined.IncludeWatchlist = false, true, true
 combined.HopDelay = 7
 rows = {}
@@ -423,8 +507,9 @@ assert(hops == 1 and combined.Single.name == "Dog")
 scanner = fresh()
 local s = scanner.state
 s.Mode, s.IncludeWatchlist = "Single", true
+rows[1].className = "Pet"
 s.Single = { name = "Cat", maxGems = 30 }
-s.Items = { { name = "Cat", maxGems = 60 }, { name = "Other", maxGems = 10 } }
+s.Items = { { name = "Cat", class = "Pet", maxGems = 60 }, { name = "Other", maxGems = 10 }, s.Single }
 assert(not scanner:cycle().present and charges == 0)
 s.Single.maxGems, s.Items[1].maxGems = 60, 30
 assert(not scanner:cycle().present and charges == 0)
@@ -438,9 +523,51 @@ s.Items[2] = { name = "Oth", maxGems = 10, partial = true }
 assert(not Booths.ruleMatch(s, rows[2]))
 s.AutoBuy = false
 assert(Booths.ruleMatch(s, rows[2]) == s.Items[2])
+s.Single = table.clone(s.Single)
+assert(not scanner:cycle().present, "a detached Single target cannot supply its own price")
 s.Single = nil
 assert(not scanner:cycle().present, "a watchlist cannot replace the required Single target")
 print("Combined target and watchlist, cancellation, overlap and partial restrictions passed")
+
+-- A saved selection only identifies a watchlist row. Never spend from
+-- that identity alone or turn a broken price into an unlimited one.
+do
+    local probe = fresh()
+    local selected, valid = { name = "Cat" }, { name = "Cat", maxGems = 30 }
+    local state = probe.state
+    state.Mode, state.Single, state.Items = "Single", selected, { selected, valid }
+    local function rejectsCap(cap)
+        selected.maxGems = cap
+        assert(not Booths.ruleMatch(state, rows[1]))
+        assert(not probe:cycle().present and charges == 0)
+    end
+    for _, cap in ipairs({ "100", 0, -1, 40.5, math.huge, 0/0, 2^53, false }) do
+        rejectsCap(cap)
+    end
+    rejectsCap(nil)
+    state.Mode, state.Single = "List", nil
+    for _, items in ipairs({ { selected, valid }, { valid, selected } }) do
+        state.Items = items
+        assert(Booths.ruleMatch(state, rows[1]) == valid)
+        assert(not probe:cycle().present and charges == 0)
+    end
+end
+
+-- Personal listings remain in coverage, but never in actionable matches.
+for _, autoBuy in ipairs({ false, true }) do
+    local probe = fresh()
+    probe.state.AutoBuy = autoBuy
+    rows = { offer("own", 5), offer("other", 10), offer("other", 10) }
+    rows[1].sellerUserId, rows[2].sellerUserId, rows[3].sellerUserId = user, tostring(user), user + 1
+    local shown
+    probe.onMatches = function(matches) shown = matches end
+    local scan = probe:cycle()
+    assert(scan.scanned == 3 and #shown == 1 and shown[1].offer == rows[3])
+    assert(charges == (if autoBuy then 1 else 0))
+    assert(probe.sessionSpend == (if autoBuy then 10 else 0))
+    rows[3] = nil
+    assert(not probe:cycle().present and #shown == 0)
+end
 
 -- An aborted transfer returns to ordinary checks and respects the retry cooldown.
 scanner = fresh()
@@ -481,6 +608,7 @@ for _, stop in ipairs({ true, false }) do
     else
         rows = { offer("late", 40) }
     end
+    assert(coroutine.resume(workers[#workers]))
     assert(coroutine.resume(thread) and coroutine.status(thread) == "dead")
     assert(hops == 0 and not scanner.plazaRequest and not scanner.busy)
     if not stop then assert(scanner:cycle().purchases == 1) end
@@ -526,6 +654,7 @@ end
 for _, reverse in ipairs({ false, true }) do
     scanner = fresh()
     local strict, loose = { name = "Cat", maxGems = 30 }, { name = "Cat", maxGems = 70 }
+    strict.rap, loose.rap = 20, 90
     scanner.state.Items = reverse and { strict, loose } or { loose, strict }
     Booths.readyListings = readRows
     assert(not scanner:cycle().present and charges == 0)
@@ -533,6 +662,10 @@ for _, reverse in ipairs({ false, true }) do
     rows[21] = offer("last", 30)
     local result = scanner:cycle()
     assert(#scanner.preview == 8 and result.scanned == 21 and result.purchases == 1 and charges == 1)
+    assert(rows[21].rapOverride == 20, "only the matching price rule supplies the RAP override")
+    strict.rap = nil
+    scanner:cycle()
+    assert(rows[21].rapOverride == nil, "clearing an override restores live RAP")
 end
 print("Coverage resets, replacement owners, cap order and full watchlist scans passed")
 
@@ -543,6 +676,7 @@ for _, single in ipairs({ false, true }) do
         scanner.state.HopEnabled, scanner.state.HopDelay = true, 7
         scanner.state.Mode = single and "Single" or "List"
         scanner.state.Single = { name = "Dog", class = "Pet", maxGems = 90 }
+        if single then table.insert(scanner.state.Items, scanner.state.Single) end
         scanner.state.IncludeWatchlist = true
         rows = {}
         local ready, lookups = true, 0
@@ -593,6 +727,7 @@ for _, buying in ipairs({ false, true }) do
     for _ = 1, 4 do step() end
     assert(reads == before + 4 and charges == (buying and 1 or 0))
     rows = {}
+    if not buying then assert(coroutine.resume(workers[#workers - 1])) end
     assert(coroutine.resume(action) and coroutine.status(action) == "dead")
     assert(not scanner.busy and not scanner.idleSince and hops == 0)
     scanner:stop()
@@ -622,6 +757,7 @@ do
         scanner.state.HopEnabled, scanner.state.HopDelay, scanner.state.AutoBuy = true, 7, false
         scanner.state.Mode = single and "Single" or "List"
         scanner.state.Single = { name = "Dog", class = "Pet", maxGems = 90 }
+        if single then table.insert(scanner.state.Items, scanner.state.Single) end
         scanner.state.IncludeWatchlist = true
         ready, total, lookups, late, rows = count, claimed, 0, false, {}
         missingFolder, lost = false, false
@@ -641,8 +777,12 @@ do
         ready = 0
         missingFolder, total = true, 0
         scanner:cycle()
-        clock += 35
-        assert(scanner:cycle().coverage.unreadable and not scanner.idleSince and hops == 0)
+        clock += 29.5
+        assert(scanner:cycle().coverage.hopIn == 1 and hops == 0)
+        clock += 0.5
+        scanner:cycle()
+        assert(hops == 1 and lookups == 1 and charges == 0)
+        startPartial(single, 0, 3)
         missingFolder, total, rows = false, 3, { offer("above-cap", 101) }
         scanner:cycle()
         assert(scanner.idleSince == clock and scanner.coverage.hopIn == 10)
@@ -711,6 +851,55 @@ do
     assert(hops == 0 and not scanner.idleSince and not scanner.coverage.hopIn)
 end
 print("Stalled booths time out on both routes with match, stop and cooldown guards intact")
+
+-- A loading screen can show a missing folder or an empty booth container.
+-- Neither requires a working trading terminal to leave the plaza.
+do
+    local missing, stalled, terminals, requests, arriving
+    Booths.readyListings = function()
+        return rows, { ready = 0, total = 0, complete = false, owners = {}, missingFolder = missing }
+    end
+    Purchase.terminalSearch = function()
+        terminals += 1
+        coroutine.yield()
+        return true, { place_id = 1, job_id = "late" }
+    end
+    Plaza.find = function()
+        requests += 1
+        if stalled then coroutine.yield() end
+        if arriving then Booths.readyListings = readRows end
+        return "other"
+    end
+    scanner = fresh()
+    scanner.state.HopEnabled, scanner.state.HopDelay = true, 7
+    scanner.state.Mode, scanner.state.Single = "Single", scanner.state.Items[1]
+    missing, stalled, terminals, requests, rows = true, true, 0, 0, {}
+    scanner:cycle()
+    clock += 30
+    local action = coroutine.create(function() scanner:cycle() end)
+    assert(coroutine.resume(action) and scanner.busy and scanner.coverage.hopIn == 0)
+    local request = workers[#workers]
+    clock += 8
+    assert(coroutine.resume(action) and not scanner.busy and scanner.state.HopEnabled)
+    assert(coroutine.status(request) == "dead" and hops == 0 and requests == 1 and terminals == 0)
+
+    -- Retry after the normal wait, but cancel if the plaza loads during lookup.
+    missing, stalled, arriving = false, false, true
+    scanner:cycle()
+    clock += 10
+    scanner:cycle()
+    assert(requests == 2 and terminals == 0 and hops == 0 and not scanner.idleSince)
+    scanner:cycle()
+    clock += 7
+    action = coroutine.create(function() scanner:cycle() end)
+    assert(coroutine.resume(action) and scanner.busy and terminals == 1)
+    clock += 8
+    assert(coroutine.resume(action) and not scanner.busy)
+    assert(hops == 1 and requests == 3 and charges == 0)
+    Purchase.terminalSearch = function() return true, nil end
+    Plaza.find = function() return "other" end
+end
+print("Loading recovery, timed-out lookups, fresh coverage and retry passed")
 
 -- The offer shows a unit price. Accounting and limits apply to all units together.
 do
