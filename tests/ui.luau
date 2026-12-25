@@ -900,10 +900,12 @@ local exported = find("TextBox").Text
 local preview = assert(config:PreviewPreset(exported, app.State))
 assert(preview.name == "Default (2) (2)" and preview.state.Reserve == 50e6)
 click("Cancel")
+app.Scanner.lastWarning = "Balance unavailable. Spending paused."
 click("Budget")
+label("Balance unavailable. Spending paused.")
 click("New session")
 click("Confirm reset")
-assert(app.Scanner.sessionSpend == 0)
+assert(app.Scanner.sessionSpend == 0 and not app.Scanner.lastWarning)
 click("Sniping")
 click("", find("TextLabel", "Auto hop", window.Content).Parent)
 assert(not app.State.HopEnabled and label("Hop delay (s)").Parent.Parent.Visible)
@@ -998,6 +1000,14 @@ do
     assert(window.Restore.Visible and stop.Visible and window.Backdrop.Visible)
     local status = window.ScanStatus
     assert(status.Visible and status.Position.Y.Offset >= stop.Position.Y.Offset + stop.Size.Y.Offset)
+    app.Scanner.session.warning = "Legacy spending history. Check your balance and start a new session."
+    window:ShowCoverage(nil)
+    assert(status.Text == "Paused  •  Check Budget")
+    assert(window.ScanLabel.Text == app.Scanner.session.warning)
+    find("TextLabel", "Paused", window.Frame:FindFirstChild("WindowHeader"))
+    app.Scanner.session.warning = nil
+    window:ShowCoverage(nil)
+    assert(status.Text == "Waiting for booths...")
     assert(window.Restore.Position.Y.Offset >= status.Position.Y.Offset + status.Size.Y.Offset)
     window:ShowCoverage({ ready = 0, readable = 3, total = 3, complete = false, offers = 19, hopIn = 10, reason = "Row loading" })
     assert(status.Text == "3/3 read  •  19 offers  •  10s" and window.ScanLabel.Text:find("Row loading", 1, true))

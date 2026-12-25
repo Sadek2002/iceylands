@@ -38,7 +38,7 @@ local function sessionSummary(list, services)
     local status = Layout.Text(Layout.Row(list, 40), "", 12, colors.Warning)
     status.TextWrapped = true
     local function renderBalance(current)
-        status.Text = scanner and scanner.session:blocked(state.SessionCap) or ""
+        status.Text = scanner and (scanner.session:blocked(state.SessionCap) or scanner.lastWarning) or ""
         status.Parent.Visible = status.Text ~= ""
         local ok, value = pcall(function() return services.Wallet and services.Wallet.read() end)
         if not current() then return end
@@ -72,6 +72,7 @@ local function sessionSummary(list, services)
         confirmUntil, button.Text = 0, "New session"
         local ok, message = scanner:resetSession()
         services.Toasts:Push(ok and "New spending session started" or message)
+        services.Window:Refresh()
         refreshBalance()
     end)
 

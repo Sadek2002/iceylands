@@ -386,7 +386,7 @@ end
 local WARNING_SECONDS = 3
 
 local function checkIdle(self, version, result)
-    if not self.state.HopEnabled or result.present or result.blocked or result.invalid > 0
+    if not self.state.HopEnabled or self.session.warning or result.present or result.blocked or result.invalid > 0
         or result.coverage.unreadable then
         if self.pendingHop and result.present and self.state.HopEnabled then
             notify(self, "Staying here while a matching listing is available.")
@@ -531,10 +531,11 @@ local function run(self, version)
         end
     end
     if self:current(version) then
-        if not result.blocked then self.lastWarning = nil end
-        if result.blocked and result.blocked ~= self.lastWarning then
+        -- A spending pause can happen before the first coverage snapshot.
+        if result.blocked ~= self.lastWarning then
             self.lastWarning = result.blocked
-            notify(self, result.blocked, nil, "Spending paused")
+            if self.onCoverage then self.onCoverage(self.coverage) end
+            if result.blocked then notify(self, result.blocked, nil, "Spending paused") end
         end
         if result.budgetOffer and not result.blocked then
             if self.budgetWarning ~= result.budgetReason then

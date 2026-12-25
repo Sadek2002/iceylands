@@ -290,6 +290,11 @@ Check your balance and transaction history first. To start over, turn off
 spending file requires the same confirmation because it has no account ID.
 If another window changed the file, reload before continuing.
 
+Accounts using the same workspace share saved presets. Spending totals and
+webhook settings are separate per account. **Paused • Check Budget** means
+the current account needs attention. Open **Budget** to read the warning
+before resetting anything. A pause can happen before the first booth scan.
+
 ## Notifications and Discord webhooks
 
 Bottom-right notifications stay visible when the window is minimized. Tap the bell or open

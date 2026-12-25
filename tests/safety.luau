@@ -277,6 +277,32 @@ assert(Scanner.new().session.warning)
 scanner = fresh()
 disk[load("src/shared/Constants.lua").SessionFile] = "90"
 assert(Scanner.new().session.warning)
+do
+    local legacy = load("src/shared/Constants.lua").SessionFile
+    local first = Scanner.new()
+    first:setState(settings())
+    first.state.AutoBuy = false
+    assert(first:resetSession())
+    first.state.AutoBuy = true
+    assert(first:cycle().purchases == 1)
+    user = 102
+    local second = Scanner.new()
+    second:setState(settings())
+    second.state.HopEnabled = true
+    local updates = 0
+    second.onCoverage = function() updates += 1 end
+    assert(second:cycle().blocked and second:cycle().blocked)
+    assert(updates == 1 and not second.coverage and not second.idleSince,
+        "a storage pause must reach the status even before the first booth read")
+    second.state.AutoBuy = false
+    rows = {}
+    second:cycle()
+    assert(not second.idleSince and not second.pendingHop, "do not count down to a blocked checkpoint")
+    disk[legacy] = nil
+    assert(not Scanner.new().session.warning and Scanner.new().sessionSpend == 0)
+    user = 101
+    assert(Scanner.new().sessionSpend == 40)
+end
 print("Unconfirmed outcomes, interrupted writes, expiry and account isolation passed")
 
 scanner = fresh()
