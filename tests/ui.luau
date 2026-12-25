@@ -1647,6 +1647,17 @@ do
     click("Settings", studio.Window.Content)
     click("Create and switch")
     assert(studio.State.Reserve == 300000 and not studio.State.Single and #studio.State.Items == 0)
+    for i = 1, 100 do
+        studio.State.Items[i] = { name = "Egg " .. i, class = "Egg", maxGems = i, enabled = true }
+    end
+    click("Watchlist")
+    click("Pet tiers")
+    named("Prices_Huge").Activated.fire()
+    click("Per variant")
+    for i, name in ipairs(finishes) do editField(name, i .. "M") end
+    click("Apply prices")
+    assert(#studio.State.Items == 106 and studio.State.Items[100].name == "Egg 100")
+    assert(studio.State.Items[106].finish == "Shiny Rainbow")
     print("Tier prices, settings-only copies, blank presets, saved duplicates and overwrite passed")
 end
 studio.Toasts:Push("New alert")

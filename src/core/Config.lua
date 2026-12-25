@@ -20,11 +20,13 @@ local function validate(data)
     return state
 end
 
-local MAX_BYTES = 65536
+-- A full watchlist can exceed the old 64 KiB transfer limit.
+local MAX_BYTES = 1024 * 1024
+local SIZE_ERROR = "Preset JSON exceeds 1 MiB"
 local function encode(value)
     local ok, text = pcall(HttpService.JSONEncode, HttpService, value)
     if not ok then return nil, "Could not encode JSON" end
-    if #text > MAX_BYTES then return nil, "JSON exceeds 64 KB" end
+    if #text > MAX_BYTES then return nil, SIZE_ERROR end
     return text
 end
 
@@ -255,9 +257,7 @@ end
 
 local function decodeTransfer(text)
     if type(text) ~= "string" then return nil, "Invalid JSON" end
-    if #text > MAX_BYTES then
-        return nil, "JSON exceeds 64 KB"
-    end
+    if #text > MAX_BYTES then return nil, SIZE_ERROR end
     local ok, data = pcall(HttpService.JSONDecode, HttpService, text)
     if not ok or type(data) ~= "table" then
         return nil, "Invalid JSON"
