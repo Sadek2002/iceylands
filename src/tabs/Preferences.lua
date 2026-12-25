@@ -135,6 +135,15 @@ function Preferences.Settings(page, app)
     end, app)
     Frost.line(display, 0)
     windowControls(display, app)
+    if app.SnipingTab then
+        local startup = Frost.panel(left, "Server changes", app.Window.Compact)
+        local hint = app.QueueRelaunch and "Only runs when you switch servers. Won't run when you reopen Roblox."
+            or "Unavailable in this client."
+        Components.Toggle(startup, "Auto-execute", hint, app.AutoExecute == true, function(value)
+            if value and not app.QueueRelaunch then return false end
+            app.AutoExecute = value
+        end, app)
+    end
     local list = Frost.panel(right, "Notifications", app.Window.Compact)
     Components.Toggle(list, "Alert sounds", "Play a tone when an alert appears.", app.State.ToastSounds, function(value)
         app.State.ToastSounds = value

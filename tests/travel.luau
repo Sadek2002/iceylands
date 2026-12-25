@@ -4,6 +4,24 @@ local luau = require("@lune/luau")
 local roblox = require("@lune/roblox")
 local serde = require("@lune/serde")
 local constants = require("../src/shared/Constants")
+
+-- Merely starting the loader must never schedule a second run on arrival.
+do
+    local starts, queued = 0, 0
+    local env = {
+        _G = {},
+        game = { HttpGet = function() return "mock main" end },
+        loadstring = function()
+            return function()
+                return { Start = function() starts += 1 end }
+            end
+        end,
+        queue_on_teleport = function() queued += 1 end,
+    }
+    luau.load(fs.readFile("loader.lua"), { environment = env })()
+    assert(starts == 1 and queued == 0, "the loader should only start the current session")
+end
+
 local disk, transfer, now = {}, nil, 100000
 local function signal()
     local event = {}
@@ -64,8 +82,9 @@ local function open(job, place, user, memoryOnly)
     local notices = {}
     local app = { Config = config, State = config:Load(config.Active), Scanner = scanner,
         Toasts = { Push = function(_, reason) table.insert(notices, reason) end }, Window = {},
-        notices = notices,
+        notices = notices, launches = 0,
         Player = player, teleport = teleport, game = game }
+    function app.QueueRelaunch() app.launches += 1 end
     function app.Window:SuspendGraphics(value) self.suspended = value end
     load("src/core/Booths.lua").readyListings = function()
         return {}, { ready = 1, total = 1, complete = true, owners = { stall = 1 } }
@@ -89,6 +108,7 @@ local function paused(app)
 end
 local a = open("a", normal)
 paused(a)
+assert(not a.AutoExecute)
 a.State.AutoBuy, a.State.HopEnabled = true, true
 assert(a.Config:Save("Watch", a.State))
 a.State.Mode = "Single"
@@ -101,8 +121,10 @@ assert(a.Scanner.session:reserve(20000))
 assert(a.Scanner.session:settle(true, 150000))
 local saved = disk[constants.ConfigFile]
 depart(a, pro)
+assert(a.launches == 0)
 -- Exercise the previous UI transfer format on the first change.
 local legacy = serde.decode("json", transfer)
+legacy.autoExecute = nil
 assert(not legacy.state.Single.maxGems)
 legacy.state.Single.maxGems = 50000
 legacy.state.LowDetail = nil
@@ -110,6 +132,7 @@ legacy.state.IncludeWatchlist = nil
 legacy.state.HopScanInterval = 45
 transfer = serde.encode("json", legacy)
 local b = open("b", pro)
+assert(not b.AutoExecute)
 assert(not b.warning and b.State.AutoBuy and b.State.HopEnabled)
 assert(b.Config.Active == "Watch" and b.Window.Dirty and b.LowDetail and b.State.LowDetail)
 assert(b.State.Mode == "Single" and b.State.Single.maxGems == 25000 and b.State.Single == b.State.Items[2])
@@ -122,22 +145,34 @@ assert(b.Scanner.state == b.State and disk[constants.ConfigFile] == saved)
 assert(b.Scanner.session:reserve(10000) and b.Scanner.session:settle(true, 130000))
 b.State.AutoBuy = false
 b.State.IncludeWatchlist = true
+b.AutoExecute = true
 depart(b, pro)
+b.Player.OnTeleport.fire(phases.InProgress, pro)
+assert(b.launches == 1, "duplicate phase must not relaunch twice")
 local c = open("c", pro)
+assert(c.AutoExecute)
 assert(c.State.LowDetail and not c.State.AutoBuy and c.State.HopEnabled and c.Scanner.sessionSpend == 30000)
 assert(c.State.IncludeWatchlist)
 c.State.IncludeWatchlist = false
 c.State.AutoBuy, c.State.HopEnabled = true, false
-depart(c, normal)
+c.Player.OnTeleport.fire(phases.Started, normal)
+assert(c.launches == 0)
+c.AutoExecute = false
+c.Player.OnTeleport.fire(phases.InProgress, normal)
+assert(c.launches == 0)
 local d = open("d", normal)
+assert(not d.AutoExecute)
 assert(d.State.AutoBuy and not d.State.HopEnabled and d.Scanner.sessionSpend == 30000)
 assert(not d.State.IncludeWatchlist)
 paused(open("reopened", normal))
 print("Consecutive server changes, independent toggles, unsaved edits and spending passed")
 
 d.State.HopEnabled = true
+d.AutoExecute = true
 d.Player.OnTeleport.fire(phases.Started, normal)
 d.Player.OnTeleport.fire(phases.Failed, normal)
+assert(d.launches == 0, "a failed start must not leave a launch queued")
+d.AutoExecute = false
 d.teleport.TeleportInitFailed.fire(d.Player)
 assert(#d.notices == 1 and d.notices[1]:find("checking listings", 1, true))
 assert(not d.Scanner:cycle().blocked and d.Scanner.idleSince, "failed transfer must resume empty checks")
