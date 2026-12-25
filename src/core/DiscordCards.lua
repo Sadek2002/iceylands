@@ -79,7 +79,7 @@ function Cards.render(event, urls)
     local label = #embeds > 1 and "Matching listings" or labels[event.key]
     embeds[1].author = {
         name = (event.test and "[TEST] " or "") .. "Iceylands   •   " .. label,
-        icon_url = ASSETS .. "minimized_icon.png",
+        icon_url = ASSETS .. "frost-snowflake-v1.png",
     }
     local balance = event.balance and grouped(event.balance) or "Unavailable"
     if event.projected then balance ..= "  ·  estimated" end

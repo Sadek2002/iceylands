@@ -170,7 +170,7 @@ for i, key in ipairs(hooks.Types) do
     local body = http:JSONDecode(req.Body)
     assert(req.Body:find("[TEST]", 1, true) and demo.Status[key] == "Delivered")
     local embed = body.embeds[1]
-    assert(embed.author.name:find("[TEST]", 1, true) and embed.author.icon_url:find("minimized_icon.png"))
+    assert(embed.author.name:find("[TEST]", 1, true) and embed.author.icon_url:find("frost-snowflake-v1.png", 1, true))
     assert(embed.footer.text == "Current gems   4,470,000,000" and embed.footer.icon_url:find("gem-v1.png", 1, true))
     if key == "Warnings" then
         assert(embed.description:find("Hopping") and embed.color == 0xFFBD63)
