@@ -40,10 +40,9 @@ local function save(services, destination, plazaTarget)
     return data.autoExecute
 end
 
-local function take(services, savedHop)
+local function take(services)
     local text = Teleport:GetTeleportSetting(KEY)
     if text == nil or text == "" then
-        if savedHop then return false, "Auto hop paused. No server transfer found. Turn it on to resume." end
         return false
     end
     clear()
@@ -99,9 +98,8 @@ end
 
 function TravelState.restore(services)
     services.AutoExecute = false
-    local savedHop = services.State.HopEnabled
     services.State.AutoBuy, services.State.HopEnabled = false, false
-    local ok, dirty, warning = pcall(take, services, savedHop)
+    local ok, dirty, warning = pcall(take, services)
     if not ok then return false, PAUSED end
     return dirty, warning
 end

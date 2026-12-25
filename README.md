@@ -263,9 +263,9 @@ hop returns to the original server, Auto hop rechecks listings and retries
 after the delay and cooldown. It prefers a different destination on retry.
 Unrelated same-server reloads stay paused. An invalid transfer, conflicting
 spending history or unresolved charge prevents automatic resumption. A fresh
-launch still starts paused.
-If your preset has Auto hop on and no transfer arrives, a notification
-explains why the switch is off.
+launch starts quietly with Auto hop and Auto buy off, even if the preset
+has them enabled. If transfer data is present but fails validation, a
+notification explains that automatic actions are paused.
 
 If a teleport fails and you stay in the current server, Auto hop resumes
 checking listings. It waits for the normal empty interval and cooldown before

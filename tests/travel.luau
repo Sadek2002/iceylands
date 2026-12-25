@@ -241,9 +241,19 @@ assert(switched.State.HopEnabled and not switched.State.AutoBuy and switched.Sca
 switched.Player.OnTeleport.fire(phases.Started, normal)
 switched.Player.OnTeleport.fire(phases.InProgress, 0)
 assert(open("return", normal, 77).State.HopEnabled)
+assert(transfer == "")
+local cleared = open("cleared", normal, 77)
+paused(cleared)
+assert(not cleared.warning, "a consumed transfer should not cause a warning on reload")
+transfer = "{broken"
+local invalid = open("invalid", normal, 77)
+paused(invalid)
+assert(invalid.warning and transfer == "", "invalid transfer data should warn once and be cleared")
+transfer = nil
 local fresh = open("fresh", normal, 77)
 paused(fresh)
-assert(fresh.warning and fresh.warning:find("Auto hop", 1, true))
+assert(fresh.Config.Profiles.Menu.HopEnabled, "startup should preserve the saved preset")
+assert(not fresh.warning and not fresh.Window.Dirty, "a fresh launch should be quiet")
 fresh.State.HopEnabled = true
 fresh.Player.OnTeleport.fire(phases.RequestedFromServer, normal)
 assert(transfer ~= "" and fresh.Scanner.inTransit)
