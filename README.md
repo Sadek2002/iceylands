@@ -103,8 +103,11 @@ beside search to see those rows. The default table only shows individual items.
   Presets keep manual overrides only. Groups and multi-finish rules have no
   single live RAP. **Review** shows rules with missing RAP or a cap above RAP.
   RAP is advisory and never changes your maximum price.
-- Search up to 1,000 saved rules by name, class or UID. Select a column heading
-  to sort by name, price or enabled status. Use the switch to pause a rule.
+- Search up to 1,000 saved rules by name, class or UID. Sort by item, variant,
+  maximum price or RAP. Select the **Active** heading to see disabled items,
+  then **Disabled** to see enabled items. On any screen, select **Enabled**
+  and tap it again to switch between the two views. **All items** clears the
+  status filter. Only the switch on a row changes whether that rule is active.
 - Watchlist names usually hold the directory id, so matching accepts the id or
   the resolved display name. Partial rules are for manual alerts only.
 - Catalog searches use a sorted, case-insensitive index built across frames.

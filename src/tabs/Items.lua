@@ -70,22 +70,18 @@ function Watchlist.Mount(page, app)
             if key == "RAP" and a.value ~= b.value then return (a.value or 0) < (b.value or 0) end
             if key == "Highest" and a.item.maxGems ~= b.item.maxGems then return a.item.maxGems > b.item.maxGems end
             if key == "Price" and a.item.maxGems ~= b.item.maxGems then return a.item.maxGems < b.item.maxGems end
-            if key == "Status" and (a.item.enabled == false) ~= (b.item.enabled == false) then
-                return a.item.enabled ~= false
-            end
             if a.text ~= b.text then return a.text < b.text end
             return a.index < b.index
         end)
         for i, record in ipairs(rows) do record.row.LayoutOrder = i end
     end
-    local list, filter
+    local list, search, counters, filter
     local function sort(key)
         app.ItemSort = key
         sortRows()
         list.CanvasPosition = Vector2.zero
     end
-    local search, counters = WatchTable.toolbar(main, app, compact, function() filter(true) end, sort)
-    list = WatchTable.columns(main, compact, sort)
+    list, search, counters = WatchTable.mount(main, app, compact, function() filter(true) end, sort)
     list.Name = "WatchRows"
     local empty = Layout.Row(main, 64)
     empty.Position = UDim2.new(0, 0, 0.5, 16)
@@ -151,7 +147,6 @@ function Watchlist.Mount(page, app)
             if app.ItemIndex == i and app.ItemDraft then app.ItemDraft.enabled = value end
             window:RulesChanged()
             if item.tier and not app.ItemDraft then window:SelectTab("Items") return false end
-            if app.ItemSort == "Status" then sortRows() end
             filter(false, true)
         end, app)
         switch.Position = UDim2.new(1, compact and -10 or -59, 0.5, 0)
