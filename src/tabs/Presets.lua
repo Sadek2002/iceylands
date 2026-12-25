@@ -148,6 +148,12 @@ function PresetTab.Mount(page, services)
     badge.TextXAlignment = Enum.TextXAlignment.Center
     badge.Position, badge.Size = UDim2.fromOffset(pad, pad), UDim2.fromOffset(window.Dirty and 154 or 84, 28)
     Frost.border(badge, badge.TextColor3).Transparency = 0.6
+    if services.Player and services.Player.Name then
+        local owner = Layout.Text(activeCard, "@" .. services.Player.Name, 13, colors.Muted, true)
+        owner.TextXAlignment = Enum.TextXAlignment.Right
+        owner.Position = UDim2.fromOffset(pad + badge.Size.X.Offset + 8, pad)
+        owner.Size = UDim2.new(1, -2*pad - badge.Size.X.Offset - 8, 0, 28)
+    end
     Instance.new("UIPadding", badge).PaddingLeft = UDim.new(0, 20)
     Frost.icon(badge, "Active", 16, -10, badge.TextColor3)
     local heading = Layout.Text(activeCard, config.Active, 27, colors.Text, true)

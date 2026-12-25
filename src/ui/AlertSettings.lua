@@ -32,13 +32,14 @@ end
 local descriptions = {
     ["Item found"] = "Matches and estimated profit or loss at RAP.",
     Purchases = "Receipts and estimated profit or loss at RAP.",
+    ["Hourly summary"] = "One report per hour with estimated profit, rank and best time.",
     Warnings = "Hop notices and spending limits.",
 }
 
 local function route(list, app, key)
     local hooks = app.Webhooks
     local url = hooks.Routes[key]
-    local input, status, test, reveal, sample
+    local input, status, test, reveal, sample, reuse
     local pending, shown, revision = false, false, 0
 
     local function hide()
@@ -58,6 +59,7 @@ local function route(list, app, key)
         local active = hooks.Routes[key] ~= nil
         local available = typeof(hooks.Send) == "function"
         test.Visible = active and available
+        if reuse then reuse.Parent.Visible = not active and hooks.Routes.Purchases ~= nil end
         if test.Visible then sample.Text = "Sample  •  " .. hooks.sample(key, app.Catalog) end
         sample.Parent.Visible = test.Visible
         reveal.Visible = url ~= nil
@@ -136,6 +138,16 @@ local function route(list, app, key)
             refresh()
         end
     end)
+    if key == "Hourly summary" then
+        reuse = Layout.Action(Layout.Row(list, 38), "Use Purchases URL", 178, 0, function()
+            if hooks.Routes[key] or not hooks.Routes.Purchases then return end
+            hide()
+            input.Text = ""
+            url = hooks.Routes.Purchases
+            set(save(true))
+        end)
+        note(list, "Enable Remember on device for reports across hops and rankings on this device. Use the same summary URL on each account to compare.", 74)
+    end
     sample = note(list, "", key == "Warnings" and 46 or 96)
     local row = Layout.Row(list, 38)
     status = Layout.Text(row, "", 13, colors.Muted)
@@ -155,6 +167,25 @@ local function editor(page, app)
     page:ClearAllChildren()
     local list = Layout.List(page, 0)
     Layout.Section(list, "Discord webhooks")
+    if hooks.Username then
+        Layout.Section(list, "Account  •  @" .. hooks.Username)
+        Components.Toggle(list, "Show Roblox username", "Include your full username on receipts and hourly reports.",
+            hooks.ShowUsername, function(value)
+                local ok, message = hooks:Save(hooks.Routes, hooks.Remember, value)
+                if not ok then app.Toasts:Push(message) end
+                return ok
+            end, app)
+    end
+    if hooks.Path then
+        Components.Toggle(list, "Remember on device", "Save URLs in plaintext for this account across hops.",
+            hooks.Remember == true, function(value)
+                local ok, message = hooks:Save(hooks.Routes, value)
+                if not ok then app.Toasts:Push(message) end
+                return ok
+            end, app)
+    else
+        note(list, "Settings only last for this session.")
+    end
     note(list, "Paste a Discord webhook URL and enable the event. Every alert and test message includes your gem balance.", 64)
     if hooks.Warning then note(list, hooks.Warning) end
     if typeof(hooks.Send) ~= "function" then note(list, "This client has no HTTP delivery support.") end
@@ -168,16 +199,6 @@ local function editor(page, app)
     app.Window:Poll(list, function()
         for _, view in ipairs(views) do view.refresh() end
     end)
-    if hooks.Path then
-        Components.Toggle(list, "Remember on device", "Stores enabled URLs in a local plaintext file across hops.",
-            hooks.Remember == true, function(value)
-                local ok, message = hooks:Save(hooks.Routes, value)
-                if not ok then app.Toasts:Push(message) end
-                return ok
-            end, app)
-    else
-        note(list, "Settings only last for this session.")
-    end
     Layout.Action(Layout.Row(list, 46), "Done", 105, 0, function()
         app.Window:SelectTab("Settings")
     end, "primary")

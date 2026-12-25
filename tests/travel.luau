@@ -75,7 +75,7 @@ local function open(job, place, user, memoryOnly)
         cache[path] = luau.load(fs.readFile(path), { environment = env, debugName = path })()
         return cache[path]
     end
-    local config = load("src/core/Config.lua").new()
+    local config = load("src/core/Config.lua").new(player.UserId)
     -- Modules can be loaded before Roblox supplies the player on arrival.
     local travel = load("src/core/TravelState.lua")
     services.Players.LocalPlayer = player
@@ -120,7 +120,7 @@ a.State.HopCooldown, a.State.HopDelay = 17, 7
 a.Window.Dirty, a.LowDetail = true, true
 assert(a.Scanner.session:reserve(20000))
 assert(a.Scanner.session:settle(true, 150000))
-local saved = disk[constants.ConfigFile]
+local saved = assert(disk[a.Config.Path])
 depart(a, pro)
 assert(a.launches == 0)
 -- Exercise the previous UI transfer format on the first change.
@@ -142,7 +142,7 @@ assert(b.State.Items[1].name == "Egg" and not b.State.Items[1].enabled)
 assert(b.State.Reserve == 100000 and b.State.SessionCap == 50000)
 assert(b.State.HopCooldown == 17 and b.State.HopDelay == 7 and b.State.HopScanInterval == nil)
 assert(b.Scanner.sessionSpend == 20000 and b.Scanner.session:balance(150000) == 130000)
-assert(b.Scanner.state == b.State and disk[constants.ConfigFile] == saved)
+assert(b.Scanner.state == b.State and disk[b.Config.Path] == saved)
 assert(b.Scanner.session:reserve(10000) and b.Scanner.session:settle(true, 130000))
 b.State.AutoBuy = false
 b.State.IncludeWatchlist = true

@@ -180,7 +180,7 @@ function Main.Start()
     root.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     root.Parent = parent
 
-    local config = Config.new()
+    local config = Config.new(player.UserId)
     local toasts = Notifications.new(root)
 
     local services = {
@@ -191,7 +191,7 @@ function Main.Start()
         Wallet = Runtime.LoadModule("src/core/Wallet.lua"),
         SnipingTab = Sniping.Mount,
         Toasts = toasts,
-        Webhooks = Webhooks.new(player.UserId),
+        Webhooks = Webhooks.new(player.UserId, nil, player.Name),
         State = config:Load(config.Active),
     }
     root.Destroying:Once(function() services.Webhooks:Stop() end)

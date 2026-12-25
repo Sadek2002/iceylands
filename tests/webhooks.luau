@@ -19,19 +19,34 @@ local modules = {
     ["src/core/WebhookImages.lua"] = images,
     ["src/core/DiscordCards.lua"] = require("../src/core/DiscordCards"),
 }
-local hooks = luau.load(fs.readFile("src/core/Webhooks.lua"), { environment = {
+local delayed, now = {}, 1800000000
+local env = {
     game = { GetService = function(_, name) assert(name == "HttpService") return http end },
     _G = { IceylandsLoader = { LoadModule = function(path) return assert(modules[path], path) end } },
     task = {
         spawn = function(fn) table.insert(threads, fn) end,
         wait = function() end,
+        delay = function(seconds, fn)
+            local timer = { due = now + seconds, run = fn }
+            table.insert(delayed, timer)
+            return timer
+        end,
+        cancel = function(timer) timer.cancelled = true end,
     },
+    os = { time = function() return now end, date = os.date, clock = os.clock },
+    listfiles = function()
+        local names = {}
+        for path in pairs(files) do table.insert(names, path) end
+        return names
+    end,
     isfile = function(path) return files[path] ~= nil end,
     isfolder = function() return true end,
     makefolder = function() error("Unexpected folder") end,
     readfile = function(path) return files[path] end,
     writefile = function(path, data) files[path] = data end,
-} })()
+}
+modules["src/core/HourlyReports.lua"] = luau.load(fs.readFile("src/core/HourlyReports.lua"), { environment = env })()
+local hooks = luau.load(fs.readFile("src/core/Webhooks.lua"), { environment = env })()
 local function send(request)
     assert(request.Method == "POST")
     table.insert(sent, request)
@@ -157,14 +172,15 @@ local gems = 4470000000
 wallet.read = function() return gems end
 assert(not demo:Test("Item found", catalog))
 assert(demo:Save(routes, false))
-for _, key in ipairs(hooks.Types) do
+local originalRoutes = { "Item found", "Purchases", "Warnings" }
+for _, key in ipairs(originalRoutes) do
     assert(demo:Test(key, catalog))
     assert(not demo:Test(key, catalog))
 end
 gems = 0
 table.remove(threads, 1)()
 assert(lookups == 1 and #posts == 4 and posts[1].Body == posts[2].Body)
-for i, key in ipairs(hooks.Types) do
+for i, key in ipairs(originalRoutes) do
     local req = posts[i + 1]
     assert(req.Url == routes[key] .. "?wait=true")
     local body = http:JSONDecode(req.Body)
@@ -307,3 +323,98 @@ do
     rap.reader = original
 end
 print("RAP estimates, signed stack totals, missing prices and mixed listing batches passed")
+
+-- Per-account reports use real queue and storage code with a simulated clock.
+do
+    local summary = "Hourly summary"
+    local url = prefix .. "summary"
+    local receipts, reports = {}, {}
+    local function transport(req)
+        local target = req.Url == url .. "?wait=true" and reports or receipts
+        table.insert(target, http:JSONDecode(req.Body).embeds[1])
+        return { StatusCode = 200, Body = [[{"id":"1234"}]] }
+    end
+    local function drain()
+        while #threads > 0 do table.remove(threads, 1)() end
+    end
+    local function buy(client, unit, quantity, rap)
+        local item = { name = "Glitter Egg", unit = unit, quantity = quantity, override = rap }
+        client:Emit("Purchases", "Bought", { item })
+        drain()
+    end
+    local start = now
+    local first = hooks.new(401, transport, "First_User")
+    local second = hooks.new(402, transport, "Second_User")
+    assert(first:Save({ Purchases = routes.Purchases, [summary] = url }, true, true))
+    assert(second:Save({ [summary] = url }, true, true))
+    local foreign = hooks.new(403, transport, "Private_User")
+    assert(foreign:Save({ [summary] = url .. "?thread_id=123" }, true, true))
+    buy(foreign, 1, 1, 99999999)
+    buy(first, 100, 4, 150)
+    buy(first, 50, 1, nil)
+    buy(second, 100, 2, 80)
+    assert(#receipts == 2 and receipts[1].author.name:find("@First_User", 1, true))
+    local original = first.Timer
+    first:Stop()
+    assert(original.cancelled)
+    now += 3590
+    first = hooks.new(401, transport, "First_User")
+    assert(first.ShowUsername and first.Timer.due == start + 3605)
+    assert(not files[first.ReportPath]:find("First_User") and not files[first.ReportPath]:find("/webhooks/"))
+    assert(first:Test(summary))
+    drain()
+    assert(#reports == 1 and reports[1].author.name:find("[TEST]", 1, true))
+    assert(first.Reports:summary(start).purchases == 2, "sample never counts as a purchase")
+    now += 15
+    buy(first, 10, 1, 40)
+    first.Timer.run()
+    second.Timer.run()
+    drain()
+    assert(#reports == 3 and reports[2].author.name:find("@First_User", 1, true))
+    local card = reports[2]
+    assert(card.description:find("+200 gems", 1, true) and card.description:find("+50.00%", 1, true))
+    assert(card.fields[1].value:find("5 items") and card.fields[2].value == "450")
+    assert(card.fields[4].value:find("#1** of 2", 1, true) and card.fields[7].name == "Missing RAP")
+    assert(reports[3].author.name:find("@Second_User", 1, true))
+    assert(reports[3].description:find("-40 gems", 1, true) and reports[3].fields[4].value:find("#2", 1, true))
+    first:Stop()
+    first = hooks.new(401, transport, "First_User")
+    assert(first.Timer.due == start + 7205, "a reload should not resend the previous report")
+    assert(first:Save(first.Routes, true, false))
+    now += 3600
+    first.Timer.run()
+    drain()
+    assert(#reports == 4 and not reports[4].author.name:find("First_User"))
+    assert(reports[4].description:find("+30 gems", 1, true))
+    assert(reports[4].fields[5].value:find("+200 gems", 1, true))
+    now += 3600
+    first.Timer.run()
+    drain()
+    assert(#reports == 5 and reports[5].description:find("No purchases"))
+    local timer = first.Timer
+    assert(first:Save({ Purchases = routes.Purchases }, true))
+    assert(timer.cancelled and not first.Timer)
+    buy(first, 10, 1, 15)
+    assert(not receipts[#receipts].author.name:find("First_User"))
+    assert(second.Routes[summary] == url and not second.Routes.Purchases)
+    first:Stop()
+    second:Stop()
+    foreign:Stop()
+end
+print("Hourly reports, account privacy, time buckets, hop continuity and account ranking passed")
+
+do
+    local history = modules["src/core/HourlyReports.lua"].new(nil, prefix .. "a", now)
+    local hour = now - now % 3600
+    local function entry(offset, rap)
+        history:record(hour - offset * 3600, { unit = 100, quantity = 1, rap = rap })
+    end
+    entry(168, 99999)
+    entry(1, 150)
+    entry(25, 140)
+    entry(0, 180)
+    local report = history:summary(hour)
+    assert(report.peakHour == hour - 3600 and report.peak == 90)
+    assert(history:claim(hour) and not history:claim(hour))
+    assert(history.data.hours[tostring(hour - 168 * 3600)] == nil)
+end

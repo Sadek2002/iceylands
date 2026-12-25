@@ -38,9 +38,6 @@ function Config.snapshot(data)
     return state, text
 end
 
-local path = Constants.ConfigFile
-local backup = path .. ".bak"
-
 local function decodeStore(text)
     local data = HttpService:JSONDecode(text)
     assert(type(data) == "table" and type(data.profiles) == "table")
@@ -66,6 +63,7 @@ end
 
 -- Only bytes validated on load or verified after our own write are trusted.
 local function persist(self, profiles, active)
+    local path = self.Path
     local stored = {}
     for name, profile in pairs(profiles) do stored[name] = Presets.forStorage(profile) end
     local text = HttpService:JSONEncode({ active = active, profiles = stored })
@@ -78,7 +76,7 @@ local function persist(self, profiles, active)
     end
     if not unchanged() then return false end
     if previous then
-        writeChecked(backup, previous)
+        writeChecked(path .. ".bak", previous)
         if not unchanged() then return false end
     end
     local ok, err = pcall(writeChecked, path, text)
@@ -122,26 +120,30 @@ function Config.preview()
     return newStore(Presets.Defaults())
 end
 
-function Config.new()
+local function loadStore(self, path)
+    local ok, data, revision = pcall(readStore, path)
+    if ok and data then return data, revision end
+    local recovered, prior = pcall(readStore, path .. ".bak")
+    if recovered and prior then
+        self.Files = false
+        self.Warning = "Recovered preset backup. Session only."
+        return prior
+    elseif not ok or not recovered then
+        self.Files = false
+        self.Warning = "Unreadable presets. Session only."
+    end
+end
+
+function Config.new(userId)
     local self = newStore(Presets.Defaults())
+    if not userId then return self end
+    self.Path = ("%s/ui-presets-%.0f.json"):format(Constants.Folder, userId)
     self.Files = typeof(isfile) == "function" and typeof(readfile) == "function"
         and typeof(writefile) == "function" and typeof(isfolder) == "function"
         and typeof(makefolder) == "function"
     if self.Files then
-        local ok, data, revision = pcall(readStore, path)
+        local data, revision = loadStore(self, self.Path)
         self.Revision = revision
-        if not ok or not data then
-            local recovered, prior = pcall(readStore, backup)
-            if recovered and prior then
-                data = prior
-                self.Files = false
-                self.Warning = "Recovered preset backup. Session only."
-            elseif not ok or not recovered then
-                self.Files = false
-                self.Warning = "Unreadable presets. Session only."
-                data = nil
-            end
-        end
         if data then
             self.Active = data.active
             self.Profiles = data.profiles

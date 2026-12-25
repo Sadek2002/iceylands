@@ -4,6 +4,7 @@ local roblox = require("@lune/roblox")
 local luau = require("@lune/luau")
 local constants = require("../src/shared/Constants")
 local catalog = require("../src/shared/Catalog")
+local presetPath = "Iceylands/ui-presets-111.json"
 
 local json = {
     JSONDecode = function(_, text) return serde.decode("json", text) end,
@@ -32,7 +33,7 @@ local function loadModule(path, files)
         end
         environment.writefile = function(path, value)
             assert(not files.readOnly and not files.missingFolder)
-            if path == constants.ConfigFile and files.shortWrite then
+            if path == presetPath and files.shortWrite then
                 files[path] = value:sub(1, 10)
                 if files.shortWrite == "once" then files.shortWrite = nil end
                 return
@@ -61,7 +62,7 @@ local Presets = loadModule("src/core/Presets.lua")
 modules["src/core/Presets.lua"] = Presets
 local files = {}
 local Config = loadModule("src/core/Config.lua", files)
-local store = Config.new()
+local store = Config.new(111)
 local state = assert(store:Load("Default"))
 assert(#catalog == 12 and #state.Items == 0)
 local items = [[
@@ -82,7 +83,7 @@ imported.HopCooldown = 0
 imported.ToggleKey = "Insert"
 assert(store:Save("Second", imported))
 imported.Items[1].maxGems = 1
-local reopened = Config.new()
+local reopened = Config.new(111)
 assert(reopened.Active == "Second")
 local restored = assert(reopened:Load("Second"))
 assert(restored.Items[1].maxGems == 160000000 and not restored.HopEnabled)
@@ -107,20 +108,20 @@ end
 assert(#state.Items == 0 and not state.HopEnabled and not state.AutoBuy)
 files.readOnly = true
 assert(not reopened:Save("Failed", state) and not reopened.Profiles.Failed)
-local original = files[constants.ConfigFile]
-files[constants.ConfigFile] = "{broken"
-local fallback = Config.new()
+local original = files[presetPath]
+files[presetPath] = "{broken"
+local fallback = Config.new(111)
 assert(fallback.Warning and not fallback.Files and fallback:Save("Safe", state))
-assert(files[constants.ConfigFile] == "{broken")
-local session = loadModule("src/core/Config.lua").new()
+assert(files[presetPath] == "{broken")
+local session = loadModule("src/core/Config.lua").new(111)
 assert(not session.Files and session:Save("Test", restored))
 assert(session:Load("Test").ScanInterval == 2.4)
 print("Preset validation, JSON, snapshots, persistence and fallback passed")
 
 -- Preset management: rename, duplicate and delete.
 files.readOnly = false
-assert(not store:Save("Unsafe", state) and files[constants.ConfigFile] == "{broken")
-files[constants.ConfigFile] = original
+assert(not store:Save("Unsafe", state) and files[presetPath] == "{broken")
+files[presetPath] = original
 assert(store:Save("Manage", restored))
 local ok, renamed = store:Rename("Manage", "Renamed")
 assert(ok and renamed == "Renamed" and store.Profiles.Renamed and not store.Profiles.Manage)
@@ -136,7 +137,7 @@ assert(store:Load("Copy"))
 assert(store:Load("Renamed"))
 ok = store:Delete("Copy")
 assert(ok and not store.Profiles.Copy and store.Profiles.Renamed)
-local reopenedStore = loadModule("src/core/Config.lua", files).new()
+local reopenedStore = loadModule("src/core/Config.lua", files).new(111)
 assert(reopenedStore.Profiles.Renamed and not reopenedStore.Profiles.Manage and not reopenedStore.Profiles.Copy)
 print("Preset rename, duplicate and delete passed")
 
@@ -147,7 +148,7 @@ local toggled = assert(Config.Import([[{"Items":[
 assert(toggled.Items[1].enabled == false and toggled.Items[2].enabled == true)
 assert(store:Save("Toggled", toggled))
 assert(store:Load("Toggled").Items[1].enabled == false)
-local reopenedToggled = loadModule("src/core/Config.lua", files).new()
+local reopenedToggled = loadModule("src/core/Config.lua", files).new(111)
 assert(reopenedToggled:Load("Toggled").Items[1].enabled == false)
 assert(not Config.Import([[{"Items":[{"name":"Sloth","maxGems":"5M","enabled":"yes"}]}]], state))
 assert(Presets.Validate({ Items = {}, ToastDuration = 20 }).ToastDuration == 20)
@@ -226,13 +227,13 @@ do
     end
     local disk = {}
     local config = loadModule("src/core/Config.lua", disk)
-    local store = config.new()
+    local store = config.new(111)
     local named = assert(config.ExportPreset("Large", many))
     assert(#named > 65536)
     local preview = assert(store:PreviewPreset(named, state))
     verify(preview.state)
     assert(store:Save(preview.name, preview.state))
-    verify(assert(config.new():Load(preview.name)))
+    verify(assert(config.new(111):Load(preview.name)))
     for _, source in ipairs({ many.Items, many }) do
         local text = assert(config.Export(source))
         assert(#text > 65536)
@@ -252,7 +253,7 @@ do
     local duplicate, err = Presets.Items(many.Items)
     assert(not duplicate and err == "Duplicate item 1000")
     assert(not store:Save("Large", many))
-    verify(assert(config.new():Load("Large")))
+    verify(assert(config.new(111):Load("Large")))
 end
 assert(#assert(Config.Import(Config.Export({}), state)).Items == 0)
 local normalEncode = json.JSONEncode
@@ -339,8 +340,8 @@ end
 
 local disk = {}
 local DiskConfig = loadModule("src/core/Config.lua", disk)
-local writer = DiskConfig.new()
-local file = constants.ConfigFile
+local writer = DiskConfig.new(111)
+local file = presetPath
 for _, mutate in ipairs({
     function() return writer:Save("One", restored) end,
     function() return writer:Rename("One", "Two") end,
@@ -353,7 +354,7 @@ for _, mutate in ipairs({
     assert(writer.Profiles == profiles and writer.Active == active)
     disk.readOnly, disk.missingFolder = false, true
     assert(mutate() and not disk.missingFolder)
-    assert(DiskConfig.new().Active == writer.Active)
+    assert(DiskConfig.new(111).Active == writer.Active)
 end
 local before, profiles = disk[file], writer.Profiles
 disk.shortWrite = "once"
@@ -361,34 +362,52 @@ assert(not writer:Save("Partial", state))
 assert(writer.Profiles == profiles and disk[file] == before and disk[file .. ".bak"] == before)
 disk.shortWrite = "always"
 assert(not writer:Rename("Two", "Lost"))
-local recovered = DiskConfig.new()
+local recovered = DiskConfig.new(111)
 assert(recovered.Warning and not recovered.Files and recovered.Active == "Two" and not recovered.Profiles.Lost)
 assert(recovered.Profiles.Two.Items[2].maxGems == 20300000)
 print("Folder creation, failed writes, rollback and backup recovery passed")
 
 local recoveryFiles = {}
 local recoveryConfig = loadModule("src/core/Config.lua", recoveryFiles)
-local recoveryStore = recoveryConfig.new()
+local recoveryStore = recoveryConfig.new(111)
 local optedIn = Presets.Defaults()
 optedIn.AutoBuy, optedIn.HopEnabled = true, true
 assert(recoveryStore:Save("Enabled", optedIn))
 assert(recoveryStore:Save("Updated", optedIn))
-recoveryFiles[constants.ConfigFile] = "{broken"
-local recoveredState = assert(recoveryConfig.new():Load("Enabled"))
+recoveryFiles[presetPath] = "{broken"
+local recoveredState = assert(recoveryConfig.new(111):Load("Enabled"))
 assert(not recoveredState.AutoBuy and not recoveredState.HopEnabled)
-local a, b = Config.new(), Config.new()
+local a, b = Config.new(111), Config.new(111)
 assert(a:Save("From A", restored))
-local savedBytes = files[constants.ConfigFile]
+local savedBytes = files[presetPath]
 local wrote, reason = b:Save("From B", restored)
-assert(not wrote and reason:find("changed") and files[constants.ConfigFile] == savedBytes)
-assert(not b.Profiles["From B"] and Config.new().Profiles["From A"])
+assert(not wrote and reason:find("changed") and files[presetPath] == savedBytes)
+assert(not b.Profiles["From B"] and Config.new(111).Profiles["From A"])
+do
+    files["Iceylands/ui-presets.json"] = savedBytes
+    local one, two = Config.new(111), Config.new(222)
+    assert(one.Path ~= two.Path and one.Active == "From A" and two.Active == "Default")
+    assert(not two.Profiles["From A"] and #two.Profiles.Default.Items == 0)
+    assert(two:Save("Other", restored))
+    local saved = files[two.Path]
+    assert(saved and one:Rename("From A", "Personal"))
+    assert(Config.new(111).Active == "Personal" and Config.new(222).Active == "Other")
+    assert(files[two.Path] == saved and files["Iceylands/ui-presets.json"] == savedBytes)
+    files[one.Path] = "{bad"
+    local recoveredAccount = Config.new(111)
+    assert(recoveredAccount.Warning and not recoveredAccount.Files and recoveredAccount.Active == "From A")
+    files[two.Path] = "{bad"
+    local broken = Config.new(222)
+    assert(not broken.Files and broken.Warning and not broken.Profiles["From A"])
+    files[one.Path] = savedBytes
+end
 local oldDecode = json.JSONDecode
 json.JSONDecode = function() error("Reparsed unchanged data") end
 assert(a:Save("From A", restored))
 json.JSONDecode = oldDecode
-files[constants.ConfigFile] = nil
+files[presetPath] = nil
 assert(not a:Save("Recreate", restored))
-assert(not Config.new().Files)
+assert(not Config.new(111).Files)
 assert(Presets.Validate({ ScanInterval = 0.1 }).ScanInterval == 0.5)
 for _, target in ipairs({
     { name = "Cat", uid = "broken", maxGems = 10 },

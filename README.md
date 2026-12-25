@@ -290,8 +290,8 @@ Check your balance and transaction history first. To start over, turn off
 spending file requires the same confirmation because it has no account ID.
 If another window changed the file, reload before continuing.
 
-Accounts using the same workspace share saved presets. Spending totals and
-webhook settings are separate per account. **Paused • Check Budget** means
+Each account has its own presets, spending history, webhook settings and
+hourly reports, even in a shared workspace. **Paused • Check Budget** means
 the current account needs attention. Open **Budget** to read the warning
 before resetting anything. A pause can happen before the first booth scan.
 
@@ -303,11 +303,34 @@ Use **Settings → Notifications → Play sound** to hear the built-in Roblox
 tone even when **Alert sounds** is off. The preview leaves the toggle and
 alert history unchanged and sends no webhook.
 
-**Settings → Discord webhooks → Configure** offers three independent routes.
+**Settings → Discord webhooks → Configure** offers four independent routes.
 All start off. Paste a Discord webhook URL and enable the event. You can also
 turn it on first and then paste the URL. Changes apply immediately. Switch the
 event off to replace its destination. **Show** reveals the current URL for 15
 seconds. **Hide** or minimizing the window conceals it immediately.
+
+Check the account shown at the top. **Show Roblox username** adds the
+full @username to purchase receipts and hourly reports for this account.
+It starts off. Warnings and item finds stay anonymous.
+
+**Hourly summary** sends a separate report for each enabled account shortly
+after each clock hour while Iceylands is running. Paste a separate URL or
+select **Use Purchases URL** to enable it using the current receipts URL.
+The first report covers only the time since enabling it. Enable **Remember
+on device** on each account to retain settings and hourly totals across hops.
+
+The report counts confirmed purchases, stacked units and total spend, even
+when receipts are disabled. The estimated return uses only purchases with a
+known RAP. Test messages never count. The best time of day adds estimated
+profit for each UTC hour across the last seven days. Discord displays times
+in your local timezone. These are estimated resale values before fees.
+
+To compare accounts, use the same hourly webhook and thread on each account
+with **Remember on device** enabled. When local file listing is available,
+each report shows its rank by estimated profit among accounts in the same
+workspace with priced purchases that hour. Ties share a rank. Each report
+omits other accounts' names. Changing the summary destination starts a new
+history. Reports are best effort and do not replay a backlog after downtime.
 
 **Send test** posts the displayed sample to the configured channel with a
 `[TEST]` label. It never triggers a purchase or changes a setting. **Delivered**
@@ -340,7 +363,7 @@ RAP before fees. It has no effect on purchase limits or spending history.
 
 Only public asset IDs go to Roblox's thumbnail service. If the lookup fails,
 the card still goes to Discord without its thumbnail. Warnings cover hop notices,
-budget issues and failures. No player, server or account identifiers are included.
+budget issues and failures. No seller, server or numeric account IDs are sent.
 
 URLs are secrets. By default they last only until leaving the server. With
 file support, **Remember on device** stores URLs in plaintext in an account-specific
@@ -364,11 +387,14 @@ confirming. Import adds a saved copy without switching. Duplicate names get
 a suffix such as `(2)`.
 
 Studio uses session storage. Export JSON to keep settings across sessions.
-With local file support, the last saved preset loads from
-`Iceylands/ui-presets.json`. The last verified file contents are cached.
+With local file support, each account loads its active preset from
+`Iceylands/ui-presets-<userId>.json`. New accounts start empty.
+Use **Export** on one account and **Import** on another to copy a setup.
+The older shared `Iceylands/ui-presets.json` is never loaded automatically.
+The last verified file contents are cached.
 If another window changes the file, saving stops. Export your edits and reload
 before saving again. Writes are verified against the file on disk.
-The previous valid store is kept in `Iceylands/ui-presets.json.bak`. If the
+The previous valid store is kept in the account's `.json.bak` file. If the
 main file is missing or unreadable, a valid backup opens in session-only
 mode. Export a copy before repairing the store. Legacy `config.json` is
 never loaded automatically.

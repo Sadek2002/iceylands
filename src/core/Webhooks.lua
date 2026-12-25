@@ -2,6 +2,7 @@ local Http = game:GetService("HttpService")
 local Runtime = _G.IceylandsLoader
 local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 local Cards = Runtime.LoadModule("src/core/DiscordCards.lua")
+local Reports = Runtime.LoadModule("src/core/HourlyReports.lua")
 local Images = Runtime.LoadModule("src/core/WebhookImages.lua")
 local Prices = Runtime.LoadModule("src/shared/Prices.lua")
 local Rap = Runtime.LoadModule("src/core/Rap.lua")
@@ -9,7 +10,8 @@ local Wallet = Runtime.LoadModule("src/core/Wallet.lua")
 
 local Webhooks = {}
 Webhooks.__index = Webhooks
-Webhooks.Types = { "Item found", "Purchases", "Warnings" }
+local SUMMARY = "Hourly summary"
+Webhooks.Types = { "Item found", "Purchases", SUMMARY, "Warnings" }
 
 local function destination(value)
     if type(value) ~= "string" or #value > 300 then return nil end
@@ -38,32 +40,75 @@ local function validate(routes)
     return result
 end
 
+local function schedule(self, retry)
+    local reports = self.Reports
+    if not reports or self.Stopped then return end
+    local delay = math.max(retry and 30 or 1, reports:due() - os.time())
+    self.Timer = task.delay(delay, function()
+        if self.Stopped or reports ~= self.Reports then return end
+        self.Timer = nil
+        local hour = reports.data.nextHour
+        if os.time() >= reports:due() and not self.PendingReport then
+            local ok, report = pcall(reports.summary, reports, hour)
+            if ok and reports == self.Reports and not self.Stopped then
+                self.PendingReport = hour
+                if not self:Emit(SUMMARY, tostring(hour), nil, { report = report }) then self.PendingReport = nil end
+            else
+                self.Status[SUMMARY] = "Could not read report history."
+            end
+        end
+        if reports == self.Reports then schedule(self, true) end
+    end)
+end
+
+local function configureReports(self)
+    if self.Timer then task.cancel(self.Timer) end
+    self.Timer, self.Reports, self.PendingReport = nil, nil, nil
+    local url = self.Routes[SUMMARY]
+    if not url then return end
+    local ok, reports = pcall(Reports.new, self.Remember and self.ReportPath or nil, url, os.time())
+    if not ok then
+        self.Status[SUMMARY] = "Report history unavailable. Check storage."
+        return
+    end
+    self.Reports = reports
+    schedule(self)
+end
+
 -- Keep private destinations out of presets, exports and travel state.
-function Webhooks.new(userId, transport)
+function Webhooks.new(userId, transport, username)
     local self = setmetatable({
         Routes = {}, Status = {}, Queue = {}, Recent = {}, Revision = {},
         Send = transport or request,
+        Username = username, ShowUsername = false,
     }, Webhooks)
     if userId and typeof(isfile) == "function" and typeof(readfile) == "function"
         and typeof(writefile) == "function" and typeof(isfolder) == "function" and typeof(makefolder) == "function" then
         self.Path = Constants.Folder .. "/webhooks-" .. tostring(userId) .. ".json"
+        self.ReportPath = Constants.Folder .. "/report-" .. tostring(userId) .. ".json"
         local ok, routes = pcall(function()
             if not isfile(self.Path) then return {} end
             local text = readfile(self.Path)
             if #text > 2048 then return nil end
-            return validate(Http:JSONDecode(text))
+            local data = Http:JSONDecode(text)
+            self.ShowUsername = data.ShowUsername == true
+            return validate(data)
         end)
         if ok and routes then
             self.Routes = routes
-            self.Remember = next(routes) ~= nil
+            self.Remember = next(routes) ~= nil or self.ShowUsername
         else
+            self.ShowUsername = false
             self.Warning = "Webhook settings could not be read. Delivery is off."
         end
     end
+    configureReports(self)
     return self
 end
 
-function Webhooks:Save(routes, remember)
+function Webhooks:Save(routes, remember, showUsername)
+    if showUsername == nil then showUsername = self.ShowUsername end
+    showUsername = showUsername == true
     local clean, err = validate(routes)
     if not clean then return false, err or "Invalid routes" end
     if self.Stopped then return false, "Webhook delivery has stopped." end
@@ -78,16 +123,21 @@ function Webhooks:Save(routes, remember)
     if self.Path and (remember or self.Remember or self.Warning) then
         local ok = pcall(function()
             if not isfolder(Constants.Folder) then makefolder(Constants.Folder) end
-            local text = Http:JSONEncode(remember and clean or {})
+            local stored = remember and table.clone(clean) or {}
+            if remember and showUsername then stored.ShowUsername = true end
+            local text = Http:JSONEncode(stored)
             writefile(self.Path, text)
             assert(readfile(self.Path) == text)
         end)
         if not ok then return false, "Could not save webhook settings. Check local storage." end
     end
+    local reset = self.Routes[SUMMARY] ~= clean[SUMMARY] or self.Remember ~= (remember == true)
     self.Remember = remember == true
     -- An edit only invalidates events for the route that changed.
     for _, key in ipairs(self.Types) do
-        if clean[key] ~= self.Routes[key] then
+        local private = key == SUMMARY or key == "Purchases"
+        if clean[key] ~= self.Routes[key] or (private and showUsername ~= self.ShowUsername)
+            or (key == SUMMARY and reset) then
             self.Revision[key] = (self.Revision[key] or 0) + 1
             self.Status[key], self.Recent[key] = nil, nil
             if key == "Item found" then self.FindHistory = nil end
@@ -96,7 +146,9 @@ function Webhooks:Save(routes, remember)
             end
         end
     end
-    self.Routes, self.Warning = clean, nil
+    self.Routes, self.Warning, self.ShowUsername = clean, nil, showUsername
+    if self.Status[SUMMARY] == nil then self.PendingReport = nil end
+    if reset then configureReports(self) end
     return true, next(clean) and "Webhook settings saved" or "Webhooks disabled"
 end
 
@@ -115,18 +167,23 @@ function Webhooks.item(text, icon, offer)
     return item
 end
 
+local function resolveRap(item)
+    local rap = item.override or item.rap
+    if item.readRap then
+        local success, value = pcall(item.readRap)
+        if success then rap = value end
+        item.readRap = nil
+    end
+    item.rap = Wallet.cost(rap, item.quantity) and rap or nil
+end
+
 local function payload(send, event)
     local urls
     if event.items then
         local ok, resolved = pcall(Images.resolve, send, event.items)
         if ok then urls = resolved end
         for _, item in ipairs(event.items) do
-            local rap = item.override or item.rap
-            if item.readRap then
-                local success, value = pcall(item.readRap)
-                if success then rap = value end
-            end
-            item.rap = Wallet.cost(rap, item.quantity) and rap or nil
+            resolveRap(item)
         end
     end
     return Http:JSONEncode(Cards.render(event, urls))
@@ -176,6 +233,13 @@ local function deliver(self, event)
         self.Status[key] = "Could not format message"
         return
     end
+    if event.report and not event.test then
+        local ok, claimed = pcall(self.Reports.claim, self.Reports, event.report.hour)
+        if not ok or not claimed then
+            self.Status[key] = "Report skipped. Check local history."
+            return
+        end
+    end
     for attempt = 1, 2 do
         if not current() then return end
         self.Status[key] = "Sending..."
@@ -194,6 +258,22 @@ end
 
 -- A bounded queue keeps HTTP off the UI thread.
 function Webhooks:Emit(key, message, items, options)
+    -- Account for a confirmed purchase even if receipts are disabled or delivery fails.
+    local reports = self.Reports
+    if reports and key == "Purchases" and items and not (options and options.test) then
+        local at = os.time()
+        task.spawn(function()
+            for _, item in ipairs(items) do
+                if Wallet.cost(item.unit, item.quantity) then
+                    resolveRap(item)
+                    if self.Stopped or reports ~= self.Reports then return end
+                    if not pcall(reports.record, reports, at, item) then
+                        self.Status[SUMMARY] = "Could not save report history."
+                    end
+                end
+            end
+        end)
+    end
     if not self.Routes[key] or self.Stopped then return false end
     if typeof(self.Send) ~= "function" then
         self.Status[key] = "HTTP unavailable"
@@ -202,7 +282,7 @@ function Webhooks:Emit(key, message, items, options)
     local test = options and options.test
     local now = os.clock()
     local last = self.Recent[key]
-    local throttle = not test and key ~= "Purchases" and not (key == "Item found" and items)
+    local throttle = not test and key ~= SUMMARY and key ~= "Purchases" and not (key == "Item found" and items)
     if throttle and last and last.message == message and now - last.time < 20 then
         return false
     end
@@ -218,6 +298,8 @@ function Webhooks:Emit(key, message, items, options)
     local projected = Wallet.valid(ceiling) and (not balance or balance > ceiling)
     table.insert(self.Queue, {
         key = key, text = message, items = items, test = test,
+        buyer = self.ShowUsername and (key == "Purchases" or key == SUMMARY) and self.Username or nil,
+        report = options and options.report,
         balance = projected and ceiling or balance, projected = projected,
         timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
     })
@@ -225,7 +307,11 @@ function Webhooks:Emit(key, message, items, options)
         self.Busy = true
         task.spawn(function()
             while not self.Stopped and #self.Queue > 0 do
-                deliver(self, table.remove(self.Queue, 1))
+                local event = table.remove(self.Queue, 1)
+                deliver(self, event)
+                if event.report and not event.test and self.PendingReport == event.report.hour then
+                    self.PendingReport = nil
+                end
                 task.wait(0.6)
             end
             self.Busy = false
@@ -271,6 +357,14 @@ function Webhooks:EmitFinds(matches, describe)
 end
 
 function Webhooks.sample(key, catalog)
+    if key == SUMMARY then
+        local hour = math.floor(os.time() / 3600) * 3600 - 3600
+        return "3 purchases  •  269.9M paid  •  +18.29M estimated", nil, {
+            hour = hour, purchases = 3, units = 3, spent = 269900000, priced = 269900000,
+            rap = 288190000, missing = 0, best = 16000000, item = "Exclusive Glitter Egg",
+            peakHour = hour, peak = 18290000, rank = 1, count = 3,
+        }
+    end
     if key == "Warnings" then return "Hopping in 3s if no matches appear. Stop auto hop to stay." end
     local entry = catalog and catalog.entry and catalog.entry("Exclusive Egg 75", "Egg")
     local name, icon, unit, quantity, sampleRap
@@ -291,12 +385,14 @@ end
 function Webhooks:Test(key, catalog)
     local status = self.Status[key] or ""
     if status == "Queued" or status == "Sending..." or status:match("^Retrying") then return false end
-    local message, items = Webhooks.sample(key, catalog)
-    return self:Emit(key, message, items, { test = true })
+    local message, items, report = Webhooks.sample(key, catalog)
+    return self:Emit(key, message, items, { test = true, report = report })
 end
 
 function Webhooks:Stop()
     self.Stopped = true
+    if self.Timer then task.cancel(self.Timer) end
+    self.Timer, self.Reports = nil, nil
     self.FindHistory = nil
     self.Queue, self.Routes, self.Status = {}, {}, {}
 end
