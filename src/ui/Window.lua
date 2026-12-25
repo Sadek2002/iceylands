@@ -280,7 +280,11 @@ end
 function Window:ShowCoverage(coverage)
     local text = "Waiting for booths..."
     local detail
-    if coverage and coverage.unreadable then
+    local scanner = self.Services.Scanner
+    local warning = scanner and (scanner.lastWarning or (scanner.session and scanner.session.warning))
+    if warning then
+        text = "Paused  •  Check Budget"
+    elseif coverage and coverage.unreadable then
         local count = coverage.total > 0 and ("%d/%d read  •  "):format(coverage.readable or coverage.ready, coverage.total) or ""
         text = count .. (coverage.reason or "No listing data")
         detail = "0 offers, retrying"
@@ -298,14 +302,14 @@ function Window:ShowCoverage(coverage)
             text ..= ("  •  %ds"):format(coverage.hopIn)
         end
     end
-    local color = coverage and coverage.unreadable and colors.Warning
+    local color = (warning or (coverage and coverage.unreadable)) and colors.Warning
         or coverage and coverage.complete and colors.AccentSoft or colors.Text
-    if self.DrawScan then self.DrawScan(coverage, text) end
+    if self.DrawScan then self.DrawScan(coverage, text, warning) end
     self.ScanStatus.Text, self.ScanStatus.TextColor3 = text, color
     if self.ScanLabel then
         local line = detail and text .. "  /  " .. detail or text
         if self.MatchSummary then line = self.MatchSummary .. "  /  " .. line end
-        self.ScanLabel.Text = Targets.blockReason(self.Services.State) or line
+        self.ScanLabel.Text = warning or Targets.blockReason(self.Services.State) or line
         self.ScanLabel.TextColor3 = color
     end
 end

@@ -98,13 +98,14 @@ function Chrome.mount(window, frame, name, onAlerts)
     status.Position, status.Size = UDim2.fromOffset(16, 0), UDim2.fromOffset(78, 30)
     local progress = Layout.Text(scan, "", 13, colors.Muted, true)
     progress.Position, progress.Size = UDim2.fromOffset(108, 0), UDim2.new(1, -108, 1, 0)
-    window.DrawScan = function(coverage, message)
+    window.DrawScan = function(coverage, message, warning)
         local loading = not coverage or coverage.unreadable or coverage.missingFolder
         local matches = window.Matches and #window.Matches or 0
         local idle = not app.Scanner or Targets.blockReason(app.State) ~= nil
-        status.Text = idle and "Idle" or matches > 0 and ("%d found"):format(matches)
+        status.Text = warning and "Paused" or idle and "Idle" or matches > 0 and ("%d found"):format(matches)
             or loading and "Waiting" or "Scanning"
-        status.TextColor3 = idle and colors.Muted or loading and colors.Warning or colors.Success
+        status.TextColor3 = warning and colors.Warning or idle and colors.Muted
+            or loading and colors.Warning or colors.Success
         dot.BackgroundColor3 = status.TextColor3
         progress.Text = app.Scanner and message or "No active scan"
     end
