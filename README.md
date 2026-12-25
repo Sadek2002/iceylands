@@ -286,6 +286,11 @@ means Discord returned a message ID. The status shows rejected URLs and
 connection errors. Delivery requires a client with HTTP request support.
 The Studio model stays offline.
 
+Every message, including **Send test**, shares your current gem balance once
+in the footer. The balance is captured when the event is queued. A purchase
+receipt marks the expected remaining balance as **estimated** if the wallet
+has yet to reflect the charge. Missing balances appear as **Unavailable**.
+
 **Item found** groups new listings in one message, with details for up to five
 and a count of the rest. The current run remembers up to 4,096 seller/listing
 pairs and their last queued unit prices. A refresh or a smaller stack at the
@@ -305,8 +310,8 @@ RAP each, the estimated profit is 112M gems (+8.97%). This assumes resale at
 RAP before fees. It has no effect on purchase limits or spending history.
 
 Only public asset IDs go to Roblox's thumbnail service. If the lookup fails,
-the listing text still goes to Discord. Warnings cover hop notices, budget
-issues and failures. No player, server or account identifiers are included.
+the card still goes to Discord without its thumbnail. Warnings cover hop notices,
+budget issues and failures. No player, server or account identifiers are included.
 
 URLs are secrets. By default they last only until leaving the server. With
 file support, **Remember on device** stores URLs in plaintext in an account-specific

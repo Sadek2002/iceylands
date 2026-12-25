@@ -1,6 +1,7 @@
 local Http = game:GetService("HttpService")
 local Runtime = _G.IceylandsLoader
 local Constants = Runtime.LoadModule("src/shared/Constants.lua")
+local Cards = Runtime.LoadModule("src/core/DiscordCards.lua")
 local Images = Runtime.LoadModule("src/core/WebhookImages.lua")
 local Prices = Runtime.LoadModule("src/shared/Prices.lua")
 local Rap = Runtime.LoadModule("src/core/Rap.lua")
@@ -99,12 +100,14 @@ function Webhooks:Save(routes, remember)
     return true, next(clean) and "Webhook settings saved" or "Webhooks disabled"
 end
 
--- Snapshot only the pricing inputs. Live reads run in the delivery worker,
+-- Snapshot only the display and pricing inputs. Live reads run in the delivery worker,
 -- without retaining the booth, listing or seller in the queue.
 function Webhooks.item(text, icon, offer)
     local item = { text = text, icon = icon }
     if not offer or not Wallet.cost(offer.diamondCost, offer.amount) then return item end
     item.unit, item.quantity = offer.diamondCost, offer.amount
+    item.name = offer.name or offer.id
+    if offer.className == "Pet" and offer.finish ~= "Normal" then item.finish = offer.finish end
     item.override = offer.rapOverride
     if not item.override then
         item.readRap = Rap.reader({ class = offer.className, name = offer.id, finish = offer.finish })
@@ -112,63 +115,21 @@ function Webhooks.item(text, icon, offer)
     return item
 end
 
-local function estimate(item)
-    if not item.unit then return item.text end
-    local rap = item.override or item.sampleRap
-    if item.readRap then
-        local ok, value = pcall(item.readRap)
-        if ok then rap = value end
-    end
-    local value = Wallet.cost(rap, item.quantity)
-    if not value then return item.text .. "\nRAP unavailable / P&L unavailable" end
-
-    local paid = item.unit * item.quantity
-    local delta = value - paid
-    local reference = (item.override and "Custom RAP " or "RAP ") .. Prices.describe(rap, item.quantity, value)
-    local line, color = "Break-even at RAP  /  0 gems (0.00%)", 0x96ADCA
-    if delta ~= 0 then
-        local profit = delta > 0
-        local sign = profit and "+" or "-"
-        local percent = math.abs(delta) / paid * 100
-        local rate = if percent < 0.005 then "<0.01%" else ("%s%.2f%%"):format(sign, percent)
-        line = ("Est. %s  /  %s%s gems (%s on cost)"):format(
-            profit and "profit" or "loss", sign, Prices.amount(math.abs(delta)), rate)
-        color = profit and 0x57E7B8 or 0xFF97A1
-    end
-    return item.text .. "\n" .. reference .. "\n" .. line, color
-end
-
 local function payload(send, event)
-    local title = (event.test and "[TEST] " or "") .. "Iceylands | " .. event.key
-    local body = { allowed_mentions = { parse = {} } }
-    local items = event.items
     local urls
-    if items then
-        local ok, resolved = pcall(Images.resolve, send, items)
+    if event.items then
+        local ok, resolved = pcall(Images.resolve, send, event.items)
         if ok then urls = resolved end
-    end
-    local content = event.text
-    if items and #items > 0 then
-        local lines = {}
-        if urls and next(urls) then body.embeds = {} end
-        for i, item in ipairs(items) do
-            local text, color = estimate(item)
-            if item.extra then text ..= "\n" .. item.extra end
-            if body.embeds then
-                table.insert(body.embeds, {
-                    title = i == 1 and title or nil,
-                    description = text,
-                    color = color or (event.key == "Purchases" and 0x57E7B8 or 0x74DFFF),
-                    thumbnail = urls[i] and { url = urls[i] } or nil,
-                })
-            else
-                table.insert(lines, text)
+        for _, item in ipairs(event.items) do
+            local rap = item.override or item.rap
+            if item.readRap then
+                local success, value = pcall(item.readRap)
+                if success then rap = value end
             end
+            item.rap = Wallet.cost(rap, item.quantity) and rap or nil
         end
-        if not body.embeds then content = table.concat(lines, "\n\n") end
     end
-    if not body.embeds then body.content = "**" .. title .. "**\n" .. content end
-    return Http:JSONEncode(body)
+    return Http:JSONEncode(Cards.render(event, urls))
 end
 
 local function post(send, url, body)
@@ -232,12 +193,13 @@ local function deliver(self, event)
 end
 
 -- A bounded queue keeps HTTP off the UI thread.
-function Webhooks:Emit(key, message, items, test)
+function Webhooks:Emit(key, message, items, options)
     if not self.Routes[key] or self.Stopped then return false end
     if typeof(self.Send) ~= "function" then
         self.Status[key] = "HTTP unavailable"
         return false
     end
+    local test = options and options.test
     local now = os.clock()
     local last = self.Recent[key]
     local throttle = not test and key ~= "Purchases" and not (key == "Item found" and items)
@@ -250,7 +212,15 @@ function Webhooks:Emit(key, message, items, test)
     end
     if throttle then self.Recent[key] = { message = message, time = now } end
     self.Status[key] = "Queued"
-    table.insert(self.Queue, { key = key, text = message, items = items, test = test })
+    -- Freeze the wallet at event time, even if image resolution or a retry delays delivery.
+    local balance = Wallet.read()
+    local ceiling = options and options.ceiling
+    local projected = Wallet.valid(ceiling) and (not balance or balance > ceiling)
+    table.insert(self.Queue, {
+        key = key, text = message, items = items, test = test,
+        balance = projected and ceiling or balance, projected = projected,
+        timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+    })
     if not self.Busy then
         self.Busy = true
         task.spawn(function()
@@ -314,15 +284,15 @@ function Webhooks.sample(key, catalog)
     end
     local text = ("%s x%d  /  %s"):format(name, quantity, Prices.describe(unit, quantity, unit * quantity))
     if key == "Purchases" then text = "Bought " .. text end
-    local item = { text = text, icon = icon, unit = unit, quantity = quantity, sampleRap = sampleRap }
-    return estimate(item), { item }
+    local item = { text = text, name = name, icon = icon, unit = unit, quantity = quantity, rap = sampleRap }
+    return Cards.sample(item), { item }
 end
 
 function Webhooks:Test(key, catalog)
     local status = self.Status[key] or ""
     if status == "Queued" or status == "Sending..." or status:match("^Retrying") then return false end
     local message, items = Webhooks.sample(key, catalog)
-    return self:Emit(key, message, items, true)
+    return self:Emit(key, message, items, { test = true })
 end
 
 function Webhooks:Stop()

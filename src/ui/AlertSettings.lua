@@ -155,7 +155,7 @@ local function editor(page, app)
     page:ClearAllChildren()
     local list = Layout.List(page, 0)
     Layout.Section(list, "Discord webhooks")
-    note(list, "Paste a Discord webhook URL and switch on the events you want. Changes apply immediately. Send test posts a message to Discord.", 64)
+    note(list, "Paste a Discord webhook URL and enable the event. Every alert and test message includes your gem balance.", 64)
     if hooks.Warning then note(list, hooks.Warning) end
     if typeof(hooks.Send) ~= "function" then note(list, "This client has no HTTP delivery support.") end
     local views = {}

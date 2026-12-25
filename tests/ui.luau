@@ -122,7 +122,7 @@ local latestThread
 local graphicsSettings = { SavedQualityLevel = roblox.Enum.SavedQualitySetting.Automatic }
 local environment = {
     UserSettings = function() return { GameSettings = graphicsSettings } end,
-    os = { clock = function() return clock end },
+    os = { clock = function() return clock end, date = os.date },
     task = { delay = function(seconds, callback)
         table.insert(delayed, { seconds = seconds, run = callback })
     end,
@@ -1232,6 +1232,9 @@ do
                 return { icon = "rbxassetid://77", goldenIcon = "https://tr.rbxcdn.com/gold/Png" }
             end
             rapPrices["Cat/1"] = 80
+            local read, ceiling = active.Wallet.read, active.Scanner.session.ceiling
+            active.Wallet.read = function() return 900 end
+            active.Scanner.session.ceiling = 800
             active.Toasts:Push("Bought Golden Cat", "success", "Purchases", {
                 id = "Cat", className = "Pet", finish = "Golden", amount = 1, diamondCost = 100,
             })
@@ -1239,8 +1242,10 @@ do
                 == "https://tr.rbxcdn.com/gold/Png")
             local receipt = serde.decode("json", sent[1].Body).embeds[1]
             assert(receipt.thumbnail.url == "https://tr.rbxcdn.com/gold/Png")
-            assert(receipt.description:find("Bought Golden Cat", 1, true))
-            assert(receipt.description:find("RAP 80", 1, true) and receipt.description:find("-20 gems (-20.00%", 1, true))
+            assert(receipt.title == "Golden Cat  × 1" and receipt.fields[2].value == "**80**")
+            assert(receipt.description:find("-20 gems", 1, true) and receipt.description:find("-20.00%", 1, true))
+            assert(receipt.footer.text == "Current gems   800  ·  estimated")
+            active.Wallet.read, active.Scanner.session.ceiling = read, ceiling
             rapPrices["Cat/1"] = nil
             assert(coroutine.resume(latestThread))
             table.clear(sent)
@@ -1294,12 +1299,13 @@ do
         assert(card:FindFirstChild("ListingIcon", true))
         assert(card:FindFirstChild("CatalogImage", true).Image == "rbxassetid://75")
         if index == 1 then
-            assert(#sent == 1 and sent[1].Url == hook .. "?wait=true" and sent[1].Body:find("624M total"))
+            assert(#sent == 1 and sent[1].Url == hook .. "?wait=true")
             assert(not sent[1].Body:find("fake-token", 1, true))
             local embeds = serde.decode("json", sent[1].Body).embeds
             assert(#embeds == 5 and embeds[1].thumbnail.url == "https://tr.rbxcdn.com/egg/Png")
             assert(embeds[5].description:find("5 more listings"))
-            assert(embeds[1].description:find("+56M gems (+8.97% on cost)", 1, true))
+            assert(embeds[1].fields[1].value == "**624M**\n156M each")
+            assert(embeds[1].description:find("+56M gems", 1, true) and embeds[1].description:find("+8.97%", 1, true))
         else
             assert(#sent == 0)
         end

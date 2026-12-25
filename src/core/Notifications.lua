@@ -144,7 +144,8 @@ function Notifications:Push(message, tone, event, offer)
     if app and app.Webhooks and event then
         if event == "Purchases" then
             local items = offer and { app.Webhooks.item(message, icon, offer) }
-            app.Webhooks:Emit("Purchases", message, items)
+            local session = app.Scanner and app.Scanner.session
+            app.Webhooks:Emit("Purchases", message, items, { ceiling = session and session.ceiling })
         else
             -- Only send known warning types. Internal error strings can contain private details.
             local public = event == "Hop pending" or event == "Over budget"
