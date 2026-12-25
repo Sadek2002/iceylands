@@ -17,6 +17,7 @@ local modules = {
     ["src/core/Wallet.lua"] = require("../src/core/Wallet"),
     ["src/core/Rap.lua"] = require("../src/core/Rap"),
     ["src/core/WebhookImages.lua"] = images,
+    ["src/core/DiscordCards.lua"] = require("../src/core/DiscordCards"),
 }
 local hooks = luau.load(fs.readFile("src/core/Webhooks.lua"), { environment = {
     game = { GetService = function(_, name) assert(name == "HttpService") return http end },
@@ -58,7 +59,9 @@ table.remove(threads, 1)()
 assert(#sent == 4 and sent[1].Url == routes["Item found"] .. "?wait=true" and sent[2].Url == routes.Warnings .. "?wait=true")
 assert(sent[3].Url == routes.Purchases .. "?wait=true" and sent[4].Url == sent[3].Url)
 local data = http:JSONDecode(sent[1].Body)
-assert(data.content:find("Egg x4") and not data.content:find("https") and data.allowed_mentions)
+assert(data.embeds[1].description == "Egg x4" and not sent[1].Body:find("/api/webhooks/") and data.allowed_mentions)
+assert(data.embeds[1].footer.text == "Current gems   Unavailable")
+assert(data.embeds[1].timestamp:match("Z$"))
 assert(instance.Status.Purchases == "Delivered")
 instance.Send = function() error("Network failure " .. routes.Purchases) end
 instance:Emit("Purchases", "Bought")
@@ -79,7 +82,7 @@ do
     local deliveries, rendered = {}, 0
     local finds = hooks.new(nil, function(req)
         assert(req.Method == "POST")
-        table.insert(deliveries, http:JSONDecode(req.Body).content)
+        table.insert(deliveries, req.Body)
         return { StatusCode = 200, Body = [[{"id":"1234"}]] }
     end)
     local function row(seller, uid, price)
@@ -96,7 +99,10 @@ do
     assert(finds:EmitFinds({a, b}, describe) and rendered == 2)
     assert(finds:EmitFinds({row(778, "first")}, describe), "different seller, identical message")
     table.remove(threads, 1)()
-    assert(#deliveries == 3 and deliveries[1] == deliveries[2] and deliveries[2] == deliveries[3])
+    assert(#deliveries == 3)
+    for _, body in ipairs(deliveries) do
+        assert(http:JSONDecode(body).embeds[1].title:find("Egg x8 / 10 each", 1, true))
+    end
     assert(not deliveries[1]:find("777") and not deliveries[1]:find("first"))
     a.offer.amount = 7
     assert(not finds:EmitFinds({b, a}, describe) and rendered == 3 and #threads == 0)
@@ -145,12 +151,17 @@ local demo = hooks.new(nil, function(req)
     if #posts == 1 then return { StatusCode = 429, Body = [[{"retry_after":0.2}]] } end
     return { StatusCode = 200, Body = [[{"id":"1234"}]] }
 end)
+local wallet = modules["src/core/Wallet.lua"]
+local readBalance = wallet.read
+local gems = 4470000000
+wallet.read = function() return gems end
 assert(not demo:Test("Item found", catalog))
 assert(demo:Save(routes, false))
 for _, key in ipairs(hooks.Types) do
     assert(demo:Test(key, catalog))
     assert(not demo:Test(key, catalog))
 end
+gems = 0
 table.remove(threads, 1)()
 assert(lookups == 1 and #posts == 4 and posts[1].Body == posts[2].Body)
 for i, key in ipairs(hooks.Types) do
@@ -158,23 +169,54 @@ for i, key in ipairs(hooks.Types) do
     assert(req.Url == routes[key] .. "?wait=true")
     local body = http:JSONDecode(req.Body)
     assert(req.Body:find("[TEST]", 1, true) and demo.Status[key] == "Delivered")
+    local embed = body.embeds[1]
+    assert(embed.author.name:find("[TEST]", 1, true) and embed.author.icon_url:find("minimized_icon.png"))
+    assert(embed.footer.text == "Current gems   4,470,000,000" and embed.footer.icon_url:find("gem-v1.png", 1, true))
     if key == "Warnings" then
-        assert(body.content:find("Hopping") and not body.embeds)
+        assert(embed.description:find("Hopping") and embed.color == 0xFFBD63)
     else
-        local embed = body.embeds[1]
-        assert(embed.thumbnail.url == imageUrl and embed.description:find("624M total"))
-        assert(embed.description == hooks.sample(key, catalog))
-        assert(embed.description:find("RAP 170M each  /  680M total", 1, true))
-        assert(embed.description:find("+56M gems (+8.97% on cost)", 1, true))
-        if key == "Purchases" then assert(embed.description:find("Bought")) end
+        assert(embed.thumbnail.url == imageUrl and embed.title == "Glitter Egg  × 4")
+        assert(embed.fields[1].name == (key == "Purchases" and "Total paid" or "Asking price"))
+        assert(embed.fields[1].value == "**624M**\n156M each" and embed.fields[1].inline)
+        assert(embed.fields[2].value == "**680M**\n170M each" and embed.fields[2].inline)
+        assert(embed.description:find("+56M gems", 1, true) and embed.description:find("+8.97%", 1, true))
     end
+end
+wallet.read = readBalance
+
+do
+    local receipts = {}
+    local client = hooks.new(nil, function(req)
+        table.insert(receipts, http:JSONDecode(req.Body).embeds[1])
+        return { StatusCode = 200, Body = [[{"id":"1234"}]] }
+    end)
+    assert(client:Save(routes))
+    wallet.read = function() return gems end
+    for _, snapshot in ipairs({ {4470000000, 4454810000}, {100, 100}, {0, 100}, {nil, 0} }) do
+        gems = snapshot[1]
+        local item = hooks.item("Bought Candycane", nil, {
+            name = "Candycane", amount = 2170, diamondCost = 7000, rapOverride = 10700,
+        })
+        assert(client:Emit("Purchases", item.text, { item }, { ceiling = snapshot[2] }))
+    end
+    wallet.read = readBalance
+    table.remove(threads, 1)()
+    local first = receipts[1]
+    assert(first.author.name:find("Purchase confirmed", 1, true))
+    assert(first.description:find("Est. profit", 1, true))
+    assert(first.title == "Candycane  × 2,170")
+    assert(first.fields[1].value == "**15.19M**\n7K each" and first.fields[2].value == "**23.219M**\n10.7K each")
+    assert(first.description:find("+8.029M gems", 1, true) and first.description:find("+52.86%", 1, true))
+    assert(first.footer.text == "Current gems   4,454,810,000  ·  estimated")
+    assert(receipts[2].footer.text == "Current gems   100" and receipts[3].footer.text == "Current gems   0")
+    assert(receipts[4].footer.text == "Current gems   0  ·  estimated")
 end
 
 local changed = hooks.new(nil, function(req)
     assert(req.Method == "POST")
     assert(req.Url == routes.Purchases .. "?thread_id=55&wait=true")
     local data = http:JSONDecode(req.Body)
-    assert(data.content == "**Iceylands | Purchases**\nNo icon" and not data.embeds)
+    assert(data.embeds[1].description == "No icon" and not data.embeds[1].thumbnail)
     return { StatusCode = 404 }
 end)
 assert(changed:Save(routes, false))
@@ -237,9 +279,11 @@ do
     assert(reads == 0, "RAP reads belong to the delivery worker")
     offer.amount, offer.diamondCost = 1, 200
     table.remove(threads, 1)()
-    assert(reads == 2 and messages[1].content:find("RAP 170M each  /  1.36B total", 1, true))
-    assert(messages[1].content:find("Est. profit  /  +112M gems (+8.97% on cost)", 1, true))
-    assert(messages[2].content:find("P&L unavailable", 1, true) and not messages[2].content:find("profit"))
+    local first, second = messages[1].embeds[1], messages[2].embeds[1]
+    assert(reads == 2 and first.fields[2].value == "**1.36B**\n170M each")
+    assert(first.title == "Shiny Golden Cat  × 8" and not first.thumbnail)
+    assert(first.description:find("+112M gems", 1, true) and first.description:find("+8.97%", 1, true))
+    assert(second.description:find("P&L unavailable", 1, true) and not second.description:find("profit"))
 
     local function match(key, unit, reference)
         return { key = key, offer = { diamondCost = unit, amount = 2, rapOverride = reference } }
@@ -250,10 +294,13 @@ do
     table.remove(threads, 1)()
     local embeds = messages[3].embeds
     assert(#embeds == 4 and reads == 2)
-    assert(embeds[1].description:find("Custom RAP 75 each  /  150 total", 1, true))
-    assert(embeds[1].description:find("Est. loss  /  -50 gems (-25.00% on cost)", 1, true))
+    assert(embeds[1].fields[2].name == "Custom RAP" and embeds[1].fields[2].value == "**150**\n75 each")
+    assert(embeds[1].description:find("-50 gems", 1, true) and embeds[1].description:find("-25.00%", 1, true))
+    assert(embeds[1].author and not embeds[4].author)
+    for i, card in ipairs(embeds) do assert((card.footer ~= nil) == (i == 4)) end
     assert(embeds[1].color == 0xFF97A1 and embeds[1].thumbnail.url == imageUrl)
-    assert(embeds[2].description:find("Break-even at RAP  /  0 gems (0.00%)", 1, true))
+    assert(embeds[2].description:find("Break-even", 1, true) and embeds[2].color == 0x96ADCA)
+    assert(embeds[2].description:find("0.00%", 1, true))
     assert(embeds[3].color == 0x57E7B8 and embeds[3].description:find("<0.01%", 1, true))
     assert(embeds[4].description:find("RAP unavailable", 1, true))
     assert(hooks.sample("Purchases"):find("-2M gems (-8.00% on cost)", 1, true))
