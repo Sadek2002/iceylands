@@ -455,6 +455,7 @@ local function charge(self, version, match, balance, result)
         result.available = balance - cost
         result.recheck = true
     else
+        self.cooldownReason = confirmed == false and (reason or "Purchase declined") or nil
         self.nextAttempt = os.clock() + (retry and BUSY_RETRY or ATTEMPT_COOLDOWN)
     end
     if not saved then
@@ -546,6 +547,11 @@ local function run(self, version)
         else
             self.budgetWarning = nil
         end
+        if result.present and state.HopEnabled and state.AutoBuy and self.onMatchStatus then
+            local cooldown = math.max(0, math.ceil(self.nextAttempt - os.clock()))
+            local ok, err = pcall(self.onMatchStatus, result, cooldown, cooldown > 0 and self.cooldownReason or nil)
+            if not ok then warn("Could not display match status", err) end
+        end
         result.budgetOffer, result.budgetReason = nil, nil
         checkIdle(self, version, result)
     end
@@ -612,6 +618,7 @@ function Scanner:setState(state)
     showMatches(self, nil)
     clearWait(self)
     self.lastWarning = nil
+    self.cooldownReason = nil
 end
 
 return Scanner
