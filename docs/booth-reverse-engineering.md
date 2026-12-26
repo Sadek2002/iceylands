@@ -165,6 +165,18 @@ Semantics verified live:
 3. Trace the unexplained −2,000,000💎 drop (7,157,691 → 5,157,691) via transaction/history remotes.
 4. Sample larger listing set (multiple classes, `_uq`/`pt`/`sh` variants) to finalize ItemData/fingerprint schema for Pet/Fruit/Misc. Current known: Pet `{uid, data={id, _uq={_oc, ch, _cu, _ct, xp, _ol}}, class='Pet'}`; Fruit `{uid, data={id='Apple', _am=50000}, class='Fruit'}`; Misc `{uid, data={id='Spinny Wheel Ticket', _am=13}, class='Misc'}`; Enchant `{uid, data={id='Treasure Hunter', _am=39150, tn=4}, class='Enchant'}`.
 
+## CONFIRMED sell flow (2026-12-26, PID 8256)
+
+- Claim: `RS.Network.Booths_ClaimAnyBooth:InvokeServer()` (no args) returns `true` only when standing near a free booth's `Interact` part; verified live — serk2 (53856956) owns a booth after teleporting to one. `Booths_ClaimBooth:InvokeServer(boothIdAttrString)` targets a specific booth (id from the interact part's `ID` attribute). `Booths_GetInitialState:InvokeServer()` returns nil regardless — useless.
+- List (booth "List" button, BoothCmds ~885–980):
+  - Slots: `min(ctrl.BoothSlots, clamp(math.floor(FFlags.BoothMaxSlots), 4, 100), default 25) - #existingListings`.
+  - Confirmations (`promptDiamonds`, `Message.New`) are client-side only; RFs take final values directly.
+  - Single stack: `Booths_CreateListing:InvokeServer(uidString, pricePerUnit, amount)` → `(success, errOrMsg)`.
+  - Batch (same per-unit price): `Booths_CreateListings:InvokeServer(arrayOfUidStrings, pricePerUnit)` → `(listedCount, errOrMsg)`; partial listing when slots run out is normal.
+  - Inventory selection is a `uidString → amount` map; first RF arg is the UID string.
+- Client warns (not enforces) when price < 75% RAP for Huge/Titanic/Gargantuan pets.
+- Full plan for the Sell tab/feature: `docs/sell-feature-plan.md`.
+
 ## Repo state
 
 - main clean at merge of PR #8 (3bcc667). Stale local/remote `ui/*` branches exist.
