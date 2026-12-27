@@ -336,12 +336,17 @@ The account selector controls the username on receipts and hourly reports.
 **Off** omits it, **Hidden** sends it under a Discord spoiler anyone can reveal,
 and **Visible** shows it in the heading. Warnings and item finds omit it.
 
-**Auto sell** reports the item, quantity, per-item price and gross sale total.
-Choose **Visible** to include the selling account in the heading. A receipt
-requires a tracked Auto Sell listing in this plaza and a matching increase
-in the booth sales counter. Removing a listing alone sends nothing. Missing
-or separate updates can leave a sale unreported. The hourly report still
-tracks purchases only.
+**Booth sales** uses the existing Auto sell webhook URL. It reports sales
+from your booth even with Auto Sell off or an empty sell list. Receipts
+for tracked automatic listings say **Auto sell**. Other listings, including
+manual ones, say **Booth sale**. Each receipt shows the quantity sold,
+per-item price and gross total. Choose **Visible** to show the seller.
+
+A receipt requires a drop in listed quantity and a matching increase in
+the booth sales counter. The two updates can arrive in either order within
+five seconds. A removal alone sends nothing. Missing, ambiguous or late
+updates can still leave a sale unreported. The hourly report tracks
+purchases only.
 
 **Hourly summary** sends a separate report for each enabled account shortly
 after each clock hour while Iceylands is running. Paste a separate URL or

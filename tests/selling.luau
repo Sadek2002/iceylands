@@ -914,7 +914,126 @@ do
     assert(#calls == 1)
 end
 
--- Receipts require an accepted Auto Sell listing and matching sales proceeds.
+-- A webhook alone should start the observer, without starting automation.
+do
+    local _, app = setup()
+    local sent = {}
+    app.State.SellEnabled, app.State.SellItems = false, {}
+    app.Webhooks = { Routes = { ["Auto sell"] = true }, Sale = function(_, offer) table.insert(sent, offer) end }
+    local sell = Selling.new(app)
+    sell:setState(app.State)
+    local listener
+    local original = network.FindFirstChild
+    network.FindFirstChild = function(_, name)
+        assert(name == "Booths_Broadcast")
+        return {
+            IsA = function(_, kind) return kind == "RemoteEvent" end,
+            OnClientEvent = { Connect = function(_, callback)
+                listener = callback
+                return { Disconnect = function() listener = nil end }
+            end },
+        }
+    end
+    sell:start()
+    network.FindFirstChild = original
+    assert(listener and sell.phase == "idle" and #calls == 0)
+    local row = { DiamondCost = 100, ItemData = { class = "Egg", data = { id = "Egg", _am = 2 } } }
+    listener(app.Player, { PlayerID = 7, BoothID = "7", LifetimeSales = 0, Listings = { x = row } })
+    listener(app.Player, { PlayerID = 7, BoothID = "7", LifetimeSales = 200 })
+    listener(app.Player, { PlayerID = 7, BoothID = "7", Listings = {} })
+    assert(#sent == 1 and sent[1].manual and sent[1].amount == 2 and #calls == 0)
+    sell:stop()
+    assert(not listener and coroutine.resume(workerThread))
+end
+
+-- Pair changes in either order. The webhook also covers items outside sell rules.
+local function saleFixture()
+    local _, app = setup()
+    local sent = {}
+    app.Webhooks = { Revision = {}, Sale = function(_, offer) table.insert(sent, offer) end }
+    local receipts = load("src/core/SaleReceipts.lua").new(app)
+    local function update(gems, quantity, id, owner)
+        local rows = {}
+        if quantity and quantity > 0 then
+            rows.cookie = { DiamondCost = 35000, ItemData = {
+                uid = "cookie-uid", class = "Misc", data = { id = "Christmas Cookie", _am = quantity },
+            } }
+        end
+        receipts:observe({ PlayerID = owner or 7, BoothID = id or "1", LifetimeSales = gems,
+            Listings = quantity ~= nil and rows or nil })
+    end
+    update(1000, 10)
+    return receipts, sent, update, app
+end
+
+for _, first in ipairs({ "counter", "row" }) do
+    for _, sparse in ipairs({ true, false }) do
+        local receipts, sent, update = saleFixture()
+        if first == "row" then
+            if sparse then update(nil, 7) else update(1000, 7) end
+        else
+            if sparse then update(106000, nil) else update(106000, 10) end
+        end
+        assert(#sent == 0)
+        update(106000, 7, "1", 99)
+        assert(#sent == 0)
+        now += 1
+        if not sparse then update(106000, 7)
+        elseif first == "row" then update(106000, nil)
+        else update(nil, 7) end
+        update(106000, 7)
+        assert(#sent == 1 and sent[1].amount == 3 and sent[1].manual, first)
+        assert(sent[1].id == "Christmas Cookie" and sent[1].diamondCost == 35000)
+        if first == "row" then update(106000, 0) else update(351000, 7) end
+        now += 1
+        update(351000, 0)
+        update(351000, 0)
+        assert(#sent == 2 and sent[2].amount == 7)
+    end
+end
+
+for _, reason in ipairs({ "expired", "reappeared", "booth", "invalid", "route", "stop", "replacement" }) do
+    local receipts, sent, update, app = saleFixture()
+    if reason == "replacement" then
+        app.Selling = { removals = { ["cookie-uid"] = { key = "cookie" } } }
+    end
+    update(1000, 0)
+    if reason == "expired" then
+        now += 4
+        update(1000, 0)
+        now += 2
+    elseif reason == "reappeared" then update(1000, 10)
+    elseif reason == "booth" then update(1000, 0, "2")
+    elseif reason == "invalid" then update(-1, 0)
+    elseif reason == "route" then app.Webhooks.Revision["Auto sell"] = 1
+    elseif reason == "stop" then receipts:stop() end
+    update(351000, reason == "reappeared" and 10 or 0)
+    assert(#sent == 0, reason)
+end
+
+-- A stale increase must never confirm an unrelated later removal.
+do
+    local receipts, sent, update = saleFixture()
+    update(351000, 10)
+    now += 6
+    update(351000, 0)
+    assert(#sent == 0)
+end
+
+-- Two quantity updates can share one proceeds update, and vice versa.
+do
+    local receipts, sent, update = saleFixture()
+    update(1000, 8)
+    update(1000, 5)
+    update(176000, 5)
+    assert(#sent == 2 and sent[1].amount == 2 and sent[2].amount == 3)
+    update(211000, 5)
+    update(351000, 5)
+    update(351000, 0)
+    assert(#sent == 3 and sent[3].amount == 5)
+end
+
+-- Auto Sell and manual sales share the counter but keep their own receipts.
 do
     local sell, app = setup()
     local sent = {}
@@ -960,17 +1079,22 @@ do
     assert(app.LastSaleAt > 1, "A sale resets the balance cycle inactivity timeout")
     rows.a1, rows.b1, rows.manual = nil, nil, nil
     update(1700)
-    assert(#sent == 3 and sent[2].amount + sent[3].amount == 3)
+    local manual, automatic = 0, 0
+    for _, sale in ipairs(sent) do
+        if sale.manual then manual += sale.amount else automatic += sale.amount end
+    end
+    assert(#sent == 4 and manual == 3 and automatic == 4)
     rows.c1 = nil
     update(1700)
+    assert(#sent == 4, "A removed row alone must not generate a receipt")
     update(1900)
-    assert(#sent == 3, "Delisting or unrelated balance changes must not generate sales")
+    assert(#sent == 5 and not sent[5].manual and sent[5].amount == 2)
     rows.e1 = entry("e", 2)
     receipts:listed({uid = "e", id = "Huge Cat", tier = 0, finish = "Normal", amount = 2}, 100)
     update(2000)
     rows.e1 = nil
     update(2100)
-    assert(#sent == 3, "An unexplained change must not generate a receipt")
+    assert(#sent == 5, "An unexplained change must not generate a receipt")
     update(2400, 7, "2")
     receipts:stop()
     assert(not broadcast and not receipts.last and not next(receipts.tracked))

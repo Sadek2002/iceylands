@@ -31,7 +31,8 @@ end
 
 local function route(list, app, key)
     local hooks = app.Webhooks
-    local input = Components.StackedField(list, key, "", "")
+    local label = key == "Auto sell" and "Booth sales" or key
+    local input = Components.StackedField(list, label, "", "")
     local card = input.Parent
     card.Size = UDim2.new(1, 0, 0, 82)
     local title = card:FindFirstChildOfClass("TextLabel")

@@ -383,6 +383,7 @@ function Webhooks:Sale(offer, catalog)
     local item = Webhooks.item("Sold", icon, offer)
     if not item.unit then return end
     item.name = entry and entry.name or item.name
+    item.manual = offer.manual
     return self:Emit(SALE, "Sold", { item })
 end
 
