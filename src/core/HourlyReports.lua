@@ -5,6 +5,8 @@ local Reports = {}
 Reports.__index = Reports
 local HOUR = 3600
 local WEEK = HOUR * 168
+local MAX_LOTS = 8192
+local MAX_BYTES = 3 * 1024 * 1024
 
 local function floorHour(at)
     return at - at % HOUR
@@ -17,7 +19,7 @@ end
 local function load(path)
     if not isfile(path) then return nil end
     local text = readfile(path)
-    assert(#text < 256 * 1024)
+    assert(#text < MAX_BYTES)
     local data = Http:JSONDecode(text)
     assert(type(data) == "table" and type(data.hours) == "table" and type(data.nextHour) == "number")
     return data
@@ -26,8 +28,16 @@ end
 local function store(self)
     if not self.path then return end
     local text = Http:JSONEncode(self.data)
+    assert(#text < MAX_BYTES)
     writefile(self.path, text)
     assert(readfile(self.path) == text)
+end
+
+local function countLots(data)
+    data.stock = data.stock or {}
+    local count = 0
+    for _, lots in pairs(data.stock) do count += #lots end
+    return count
 end
 
 function Reports.new(path, url, now)
@@ -44,7 +54,8 @@ function Reports.new(path, url, now)
         data.nextHour = data.hours[tostring(hour - HOUR)] and hour - HOUR or hour
         changed = true
     end
-    local self = setmetatable({ data = data, path = path }, Reports)
+    -- Old report files contain only hourly totals. Never infer costs from RAP.
+    local self = setmetatable({ data = data, path = path, lotCount = countLots(data) }, Reports)
     self:prune(hour)
     if changed then store(self) end
     return self
@@ -56,10 +67,75 @@ function Reports:prune(hour)
     end
 end
 
+-- Stable catalog identity, independent of booth IDs, stack IDs and display names.
+function Reports.stockKey(offer)
+    local class, id = offer.className, offer.id
+    if type(class) ~= "string" or class == "" or type(id) ~= "string" or id == "" then return end
+    if class == "Pet" and not offer.finish then return end
+    local key = Http:JSONEncode({ class, id, offer.tier or 0, offer.finish or "Normal" })
+    if #key <= 128 then return key end
+end
+
+-- Each lot stores {unit cost, remaining units}. Identical adjacent prices
+-- share one lot. Never discard an older lot to make room for a newer price.
+local function addStock(self, item)
+    local key = item.stockKey
+    if not key then return end
+    local lots = self.data.stock[key] or {}
+    local last = lots[#lots]
+    if last and last[1] == item.unit then
+        last[2] += item.quantity
+    elseif self.lotCount < MAX_LOTS then
+        table.insert(lots, { item.unit, item.quantity })
+        self.data.stock[key] = lots
+        self.lotCount += 1
+    end
+end
+
+local function takeStock(self, item)
+    local lots = self.data.stock[item.stockKey]
+    local remaining, cost = item.quantity, 0
+    if lots then
+        local used = 0
+        for _, lot in ipairs(lots) do
+            local units = math.min(lot[2], remaining)
+            remaining -= units
+            cost += units * lot[1]
+            lot[2] -= units
+            if lot[2] == 0 then used += 1 end
+            if remaining == 0 then break end
+        end
+        if used == #lots then
+            self.data.stock[item.stockKey] = nil
+        elseif used > 0 then
+            local size = #lots
+            table.move(lots, used + 1, size, 1)
+            for i = size - used + 1, size do lots[i] = nil end
+        end
+        self.lotCount -= used
+    end
+    return item.quantity - remaining, cost
+end
+
+function Reports:recordSale(at, item)
+    local key = tostring(floorHour(at))
+    local row = self.data.hours[key] or empty()
+    local matched, cost = takeStock(self, item)
+    row.sales = (row.sales or 0) + 1
+    row.sold = (row.sold or 0) + item.quantity
+    row.revenue = (row.revenue or 0) + item.unit * item.quantity
+    row.matched = (row.matched or 0) + matched
+    row.cost = (row.cost or 0) + cost
+    row.matchedRevenue = (row.matchedRevenue or 0) + item.unit * matched
+    self.data.hours[key] = row
+    store(self)
+end
+
 function Reports:record(at, item)
     local key = tostring(floorHour(at))
     local row = self.data.hours[key] or empty()
     local cost = item.unit * item.quantity
+    addStock(self, item)
     row.purchases += 1
     row.units += item.quantity
     row.spent += cost
@@ -78,15 +154,19 @@ function Reports:record(at, item)
     store(self)
 end
 
-local function profit(row)
+local function estimate(row)
     if row and row.priced > 0 then return row.rap - row.priced end
 end
 
--- Compare only accounts with priced purchases in this hour. Each message
--- reports its own position without sending another account's identity.
-function Reports:rank(hour, delta)
-    if not self.path or not delta or typeof(listfiles) ~= "function" then return end
-    local rank, count = 1, 1
+local function realized(row)
+    if row and (row.matched or 0) > 0 then return row.matchedRevenue - row.cost end
+end
+
+-- Read each peer once. The two rankings never mix RAP estimates with sales.
+function Reports:rank(hour, row)
+    local delta, gross = estimate(row), realized(row)
+    if not self.path or not (delta or gross) or typeof(listfiles) ~= "function" then return end
+    local rank, count, saleRank, saleCount = 1, 1, 1, 1
     for _, path in ipairs(listfiles(Constants.Folder)) do
         local file = path:match("[^/\\]+$")
         if file and file:match("^report%-%d+%.json$") then
@@ -94,8 +174,13 @@ function Reports:rank(hour, delta)
             if peer ~= self.path then
                 local ok, other = pcall(load, peer)
                 if ok and other and other.group == self.data.group then
-                    local score = profit(other.hours[tostring(hour)])
-                    if score then
+                    local peerRow = other.hours[tostring(hour)]
+                    local score, actual = estimate(peerRow), realized(peerRow)
+                    if actual and gross then
+                        saleCount += 1
+                        if actual > gross then saleRank += 1 end
+                    end
+                    if score and delta then
                         count += 1
                         if score > delta then rank += 1 end
                     end
@@ -103,7 +188,8 @@ function Reports:rank(hour, delta)
             end
         end
     end
-    if count > 1 then return rank, count end
+    if count > 1 then row.rank, row.count = rank, count end
+    if saleCount > 1 then row.saleRank, row.saleCount = saleRank, saleCount end
 end
 
 function Reports:summary(hour)
@@ -111,7 +197,7 @@ function Reports:summary(hour)
     row.hour = hour
     local slots = {}
     for key, entry in pairs(self.data.hours) do
-        local at, delta = tonumber(key), profit(entry)
+        local at, delta = tonumber(key), estimate(entry)
         if delta and at <= hour and at > hour - WEEK then
             local slot = at % 86400
             slots[slot] = (slots[slot] or 0) + delta
@@ -123,8 +209,11 @@ function Reports:summary(hour)
             row.peak, row.peakHour = total, at
         end
     end
-    local ok, rank, count = pcall(self.rank, self, hour, profit(row))
-    if ok then row.rank, row.count = rank, count end
+    row.sales, row.sold, row.revenue = row.sales or 0, row.sold or 0, row.revenue or 0
+    row.matched, row.cost = row.matched or 0, row.cost or 0
+    row.matchedRevenue = row.matchedRevenue or 0
+    row.realized = realized(row)
+    pcall(self.rank, self, hour, row)
     return row
 end
 
@@ -139,7 +228,7 @@ function Reports:claim(hour)
         local saved = load(self.path)
         if not saved or saved.group ~= self.data.group then return false end
         if saved.nextHour > hour then
-            self.data = saved
+            self.data, self.lotCount = saved, countLots(saved)
             return false
         end
     end

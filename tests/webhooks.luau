@@ -391,6 +391,13 @@ do
 end
 print("RAP estimates, signed stack totals, missing prices and mixed listing batches passed")
 
+local function field(card, name)
+    for _, entry in ipairs(card.fields) do
+        if entry.name == name then return entry.value end
+    end
+    error("Missing report field " .. name)
+end
+
 -- Per-account reports use real queue and storage code with a simulated clock.
 do
     local summary = "Hourly summary"
@@ -439,11 +446,11 @@ do
     drain()
     assert(#reports == 3 and reports[2].author.name:find("@First_User", 1, true))
     local card = reports[2]
-    assert(card.description:find("+200 gems", 1, true) and card.description:find("+50.00%", 1, true))
-    assert(card.fields[1].value:find("5 items") and card.fields[2].value == "450")
-    assert(card.fields[4].value:find("#1** of 2", 1, true) and card.fields[7].name == "Missing RAP")
+    assert(field(card, "Purchases at RAP"):find("+200 gems", 1, true) and field(card, "Purchases at RAP"):find("+50.00%", 1, true))
+    assert(field(card, "Bought"):find("5 items") and field(card, "Bought"):find("450 gems"))
+    assert(field(card, "RAP estimate rank"):find("#1** of 2", 1, true) and field(card, "Missing RAP"))
     assert(reports[3].author.name:find("@Second_User", 1, true))
-    assert(reports[3].description:find("-40 gems", 1, true) and reports[3].fields[4].value:find("#2", 1, true))
+    assert(field(reports[3], "Purchases at RAP"):find("-40 gems", 1, true) and field(reports[3], "RAP estimate rank"):find("#2", 1, true))
     first:Stop()
     first = hooks.new(401, transport, "First_User")
     assert(first.Timer.due == start + 7205, "a reload should not resend the previous report")
@@ -452,8 +459,8 @@ do
     first.Timer.run()
     drain()
     assert(#reports == 4 and not reports[4].author.name:find("First_User"))
-    assert(reports[4].description:find("+30 gems", 1, true))
-    assert(reports[4].fields[5].value:find("+200 gems", 1, true))
+    assert(field(reports[4], "Purchases at RAP"):find("+30 gems", 1, true))
+    assert(field(reports[4], "Best time by RAP estimate  ·  7 days"):find("+200 gems", 1, true))
     now += 3600
     first.Timer.run()
     drain()
@@ -469,6 +476,129 @@ do
     foreign:Stop()
 end
 print("Hourly reports, account privacy, time buckets, hop continuity and account ranking passed")
+
+-- Receipts can both be off. Match FIFO across price changes, a reload,
+-- identity collisions, partial stacks and the hour boundary.
+do
+    local summary = "Hourly summary"
+    local routesOnly = { [summary] = prefix .. "totals?thread_id=321" }
+    local function drain()
+        while #threads > 0 do table.remove(threads, 1)() end
+    end
+    local function startClient(id)
+        local client = hooks.new(id, send, "Seller" .. id)
+        assert(client:Save(routesOnly, true, true))
+        return client
+    end
+    local function egg(amount, price)
+        return { className = "Egg", id = "Egg 75", amount = amount, diamondCost = price, finish = "Normal" }
+    end
+    local function buy(client, offer)
+        local item = hooks.item("Bought", nil, offer)
+        client:Emit("Purchases", "Bought", { item })
+    end
+    table.clear(sent)
+    local first, peer = startClient(501), startClient(502)
+    local hour = now - now % 3600
+    buy(first, egg(3, 100))
+    buy(first, egg(4, 150))
+    buy(peer, egg(2, 200))
+    drain()
+    assert(#sent == 0)
+    assert(first.Reports:summary(hour).spent == 900)
+    first:Stop()
+    now = hour + 3605
+    first = startClient(501)
+    first.Timer.run()
+    drain()
+    table.clear(sent)
+    local observer = luau.load(fs.readFile("src/core/SaleReceipts.lua"), { environment = env })()
+    local sales = observer.new({ Player = { UserId = 501 }, Webhooks = first })
+    local entry = { DiamondCost = 180, ItemData = { class = "Egg", uid = "new-stack",
+        data = { id = "Egg 75", _am = 5 } } }
+    sales:observe({ PlayerID = 501, BoothID = "7", LifetimeSales = 0, Listings = { x = entry } })
+    sales:observe({ PlayerID = 501, BoothID = "7", Listings = {} })
+    sales:observe({ PlayerID = 501, BoothID = "7", LifetimeSales = 900 })
+    sales:observe({ PlayerID = 501, BoothID = "7", LifetimeSales = 900 })
+    peer:Sale(egg(2, 180))
+    local other = egg(1, 200)
+    other.className = "Misc"
+    first:Sale(other)
+    drain()
+    local current = hour + 3600
+    local row = first.Reports:summary(current)
+    assert(#sent == 0 and row.sales == 2 and row.sold == 6 and row.revenue == 1100)
+    assert(row.matched == 5 and row.cost == 600 and row.matchedRevenue == 900)
+    assert(row.realized == 300 and row.saleRank == 1 and row.saleCount == 2)
+    assert(row.purchases == 0 and row.spent == 0)
+    local loss = peer.Reports:summary(current)
+    assert(loss.realized == -40 and loss.saleRank == 2 and loss.matched == 2)
+    now = current + 3605
+    first.Timer.run()
+    drain()
+    assert(#sent == 1 and sent[1].Url == routesOnly[summary] .. "&wait=true")
+    local card = http:JSONDecode(sent[1].Body).embeds[1]
+    assert(card.description:find("+300 gems", 1, true) and card.description:find("+50.00%", 1, true))
+    assert(field(card, "Net gem flow"):find("+1.1K", 1, true))
+    assert(field(card, "Unknown cost"):find("200 gems", 1, true))
+    assert(field(card, "Sold"):find("6 items") and field(card, "Realized profit rank"):find("#1", 1, true))
+    assert(not sent[1].Body:find("Seller502"))
+    first:Sale(egg(3, 150))
+    drain()
+    local rest = first.Reports:summary(current + 3600)
+    assert(rest.matched == 2 and rest.sold == 3 and rest.realized == 0)
+    assert(first.Reports.lotCount == 0)
+    first:Stop()
+    peer:Stop()
+end
+
+do
+    local client = hooks.new(503, send, "Seller503")
+    assert(client:Save({ ["Hourly summary"] = prefix .. "totals" }, true))
+    local hour = now - now % 3600
+    local function pet(finish, tier, price)
+        return { className = "Pet", id = "Cat", finish = finish, tier = tier, amount = 1, diamondCost = price }
+    end
+    local item = hooks.item("Bought", nil, pet("Golden", 1, 100))
+    client:Emit("Purchases", "Bought", { item })
+    client:Sale(pet("Shiny Golden", 1, 600))
+    client:Sale(pet("Golden", 2, 500))
+    client:Sale({ id = "Cat", amount = 1, diamondCost = 200 })
+    while #threads > 0 do table.remove(threads, 1)() end
+    local report = client.Reports:summary(hour)
+    assert(report.realized == nil and report.revenue == 1300 and report.matched == 0)
+    local card = modules["src/core/DiscordCards.lua"].render({ report = report, key = "Hourly summary" }).embeds[1]
+    assert(card.description:find("unavailable"))
+    client:Sale(pet("Golden", 1, 80))
+    while #threads > 0 do table.remove(threads, 1)() end
+    assert(client.Reports:summary(hour).realized == -20)
+    client:Stop()
+end
+-- Legacy hours keep their purchase totals without inventing costs.
+-- Enabling both individual routes must not double count or include test posts.
+do
+    local client = hooks.new(504, send, "Seller504")
+    local hour = now - now % 3600
+    local key = tostring(hour)
+    local legacy = { purchases = 1, units = 2, spent = 250, priced = 250, rap = 260, missing = 0 }
+    files[client.ReportPath] = http:JSONEncode({ group = "123-0", nextHour = hour, hours = { [key] = legacy } })
+    assert(client:Save({ ["Hourly summary"] = prefix .. "totals", Purchases = prefix .. "buy",
+        ["Auto sell"] = prefix .. "sell" }, true))
+    assert(client:Test("Auto sell") and client:Test("Purchases"))
+    while #threads > 0 do table.remove(threads, 1)() end
+    local report = client.Reports:summary(hour)
+    assert(report.purchases == 1 and report.spent == 250 and report.sold == 0 and not report.realized)
+    local offer = { className = "Misc", id = "Hot Cocoa", amount = 2, diamondCost = 25 }
+    assert(client:Emit("Purchases", "Bought", { hooks.item("Bought", nil, offer) }))
+    offer.amount, offer.diamondCost = 3, 40
+    assert(client:Sale(offer))
+    while #threads > 0 do table.remove(threads, 1)() end
+    report = client.Reports:summary(hour)
+    assert(report.purchases == 2 and report.spent == 300 and report.revenue == 120)
+    assert(report.sales == 1 and report.sold == 3 and report.matched == 2 and report.realized == 30)
+    client:Stop()
+end
+print("Hourly booth sales, FIFO, realized P&L, unmatched units and per-account persistence passed")
 
 do
     local history = modules["src/core/HourlyReports.lua"].new(nil, prefix .. "a", now)

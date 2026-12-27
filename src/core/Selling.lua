@@ -630,10 +630,11 @@ local function tick(self)
     if changed then self.refreshPending = true end
     if reason then self:notify("Cycle paused. " .. reason) end
     local state = self.state
-    local routes = self.services.Webhooks and self.services.Webhooks.Routes
+    local hooks = self.services.Webhooks
+    local reporting = hooks and (hooks.Reports or (hooks.Routes and hooks.Routes["Auto sell"]))
     -- Manual listings can sell with no active sell rules or automation.
     if self.receipts and not self.receipts.connection and RS.FindFirstChild
-        and ((state and state.SellEnabled) or (routes and routes["Auto sell"])) then
+        and ((state and state.SellEnabled) or reporting) then
         pcall(self.receipts.connect, self.receipts, RS)
     end
     if not state or state.SellEnabled ~= true then
