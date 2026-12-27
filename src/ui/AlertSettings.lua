@@ -117,7 +117,7 @@ local function route(list, app, key)
         refresh()
     end)
     test.Position, test.Name = UDim2.new(1, -48, 0, 17), "Test_" .. key
-    if key == "Hourly summary" then
+    if key == "Hourly summary" or key == "Auto sell" then
         reuse = Layout.Action(card, "Use Purchases URL", 152, 48, function()
             if not hooks.Routes[key] and hooks.Routes.Purchases then save(true, hooks.Routes.Purchases) end
         end)
@@ -128,13 +128,8 @@ local function route(list, app, key)
     return { refresh = refresh, hide = hide }
 end
 
-local function editor(page, app)
+function AlertSettings.webhooks(list, app, reload)
     local hooks = app.Webhooks
-    page:ClearAllChildren()
-    local list = Layout.List(page, 0)
-    local heading = Layout.Row(list, 36)
-    Layout.Text(heading, "Discord webhooks", 18, nil, true)
-    Layout.Action(heading, "Back", 78, 0, function() app.Window:SelectTab("Settings") end)
     if hooks.Username then
         note(list, "Account  •  @" .. hooks.Username, 22)
         local mode = hooks.ShowUsername == "Hidden" and "Hidden" or hooks.ShowUsername and "Visible" or "Off"
@@ -143,10 +138,10 @@ local function editor(page, app)
             local ok, message = hooks:Save(hooks.Routes, hooks.Remember, policy)
             if not ok then
                 app.Toasts:Push(message)
-                editor(page, app)
+                reload()
             end
         end)
-        note(list, "Receipts and hourly reports only. Hidden sends a spoiler anyone can reveal.", app.Window.Compact and 44 or 26)
+        note(list, "Purchases, sales and hourly reports. Anyone can reveal a hidden name.", app.Window.Compact and 44 or 26)
     end
     if hooks.Path then
         Components.Toggle(list, "Remember on device", "Save URLs in plaintext for this account.",
@@ -168,15 +163,6 @@ local function editor(page, app)
     app.Window:Poll(list, function()
         for _, view in ipairs(views) do view.refresh() end
     end)
-end
-
-function AlertSettings.mount(list, page, app)
-    if app.Webhooks then
-        local state = if typeof(app.Webhooks.Send) ~= "function" then "HTTP unavailable"
-            elseif next(app.Webhooks.Routes) then "Enabled" else "Off"
-        Components.Button(list, "Discord webhooks", state,
-            "Configure", function() editor(page, app) end)
-    end
 end
 
 return AlertSettings

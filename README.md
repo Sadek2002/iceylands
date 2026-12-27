@@ -313,12 +313,12 @@ before resetting anything. A pause can happen before the first booth scan.
 
 Bottom-right notifications stay visible when the window is minimized. Tap
 the header bell for up to 40 recent updates in this plaza.
-In **Settings → Notifications**, choose **Ping 17** (default), **Ping 19** or **Ping 3**.
+In **Settings → Notifications → Alerts**, choose **Ping 17** (default), **Ping 19** or **Ping 3**.
 Select **Play sound** to listen even when **Alert sounds** is off. Clients
 without custom audio support use a built-in tone. The preview leaves the toggle and
 alert history unchanged and sends no webhook.
 
-**Settings → Discord webhooks → Configure** offers four independent routes.
+**Settings → Notifications → Webhooks** offers five independent routes.
 All start off. Paste a Discord webhook URL and enable the event. You can also
 turn it on first and then paste the URL. Paste over a saved destination even
 while the event is on. Invalid edits keep the previous URL. Disabling an
@@ -329,6 +329,13 @@ or minimizing the window conceals it immediately.
 The account selector controls the username on receipts and hourly reports.
 **Off** omits it, **Hidden** sends it under a Discord spoiler anyone can reveal,
 and **Visible** shows it in the heading. Warnings and item finds omit it.
+
+**Auto sell** reports the item, quantity, per-item price and gross sale total.
+Choose **Visible** to include the selling account in the heading. A receipt
+requires a tracked Auto Sell listing in this plaza and a matching increase
+in the booth sales counter. Removing a listing alone sends nothing. Missing
+or separate updates can leave a sale unreported. The hourly report still
+tracks purchases only.
 
 **Hourly summary** sends a separate report for each enabled account shortly
 after each clock hour while Iceylands is running. Paste a separate URL or

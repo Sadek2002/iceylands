@@ -11,7 +11,12 @@ local Wallet = Runtime.LoadModule("src/core/Wallet.lua")
 local Webhooks = {}
 Webhooks.__index = Webhooks
 local SUMMARY = "Hourly summary"
-Webhooks.Types = { "Item found", "Purchases", SUMMARY, "Warnings" }
+local SALE = "Auto sell"
+Webhooks.Types = { "Item found", "Purchases", SALE, SUMMARY, "Warnings" }
+
+local function includeAccount(key)
+    return key == "Purchases" or key == SALE or key == SUMMARY
+end
 
 local function destination(value)
     if type(value) ~= "string" or #value > 300 then return nil end
@@ -146,7 +151,7 @@ function Webhooks:Save(routes, remember, showUsername, urls)
     self.URLs, self.Remember = links, remember == true
     -- An edit only invalidates events for the route that changed.
     for _, key in ipairs(self.Types) do
-        local private = key == SUMMARY or key == "Purchases"
+        local private = includeAccount(key)
         if clean[key] ~= self.Routes[key] or (private and showUsername ~= self.ShowUsername)
             or (key == SUMMARY and reset) then
             self.Revision[key] = (self.Revision[key] or 0) + 1
@@ -293,7 +298,7 @@ function Webhooks:Emit(key, message, items, options)
     local test = options and options.test
     local now = os.clock()
     local last = self.Recent[key]
-    local throttle = not test and key ~= SUMMARY and key ~= "Purchases" and not (key == "Item found" and items)
+    local throttle = not test and not includeAccount(key) and not (key == "Item found" and items)
     if throttle and last and last.message == message and now - last.time < 20 then
         return false
     end
@@ -309,8 +314,8 @@ function Webhooks:Emit(key, message, items, options)
     local projected = Wallet.valid(ceiling) and (not balance or balance > ceiling)
     table.insert(self.Queue, {
         key = key, text = message, items = items, test = test,
-        hiddenBuyer = self.ShowUsername == "Hidden",
-        buyer = self.ShowUsername and (key == "Purchases" or key == SUMMARY) and self.Username or nil,
+        hiddenAccount = self.ShowUsername == "Hidden",
+        account = self.ShowUsername and includeAccount(key) and self.Username or nil,
         report = options and options.report,
         balance = projected and ceiling or balance, projected = projected,
         timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
@@ -368,6 +373,19 @@ function Webhooks:EmitFinds(matches, describe)
     return true
 end
 
+function Webhooks:Sale(offer, catalog)
+    if not self.Routes[SALE] or self.Stopped then return end
+    local entry = catalog and catalog.entry and catalog.entry(offer.id, offer.className)
+    local icon = entry and entry.icon
+    if entry and entry.goldenIcon and offer.finish and offer.finish:find("Golden", 1, true) then
+        icon = entry.goldenIcon
+    end
+    local item = Webhooks.item("Sold", icon, offer)
+    if not item.unit then return end
+    item.name = entry and entry.name or item.name
+    return self:Emit(SALE, "Sold", { item })
+end
+
 function Webhooks.sample(key, catalog)
     if key == SUMMARY then
         local hour = math.floor(os.time() / 3600) * 3600 - 3600
@@ -389,8 +407,10 @@ function Webhooks.sample(key, catalog)
         unit, quantity, sampleRap = 25e6, 1, 23e6
     end
     local text = ("%s x%d  /  %s"):format(name, quantity, Prices.describe(unit, quantity, unit * quantity))
+    if key == SALE then text = "Sold " .. text end
     if key == "Purchases" then text = "Bought " .. text end
     local item = { text = text, name = name, icon = icon, unit = unit, quantity = quantity, rap = sampleRap }
+    if key == SALE then return text, { item } end
     return Cards.sample(item), { item }
 end
 

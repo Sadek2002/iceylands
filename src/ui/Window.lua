@@ -16,6 +16,7 @@ local Constants = Runtime.LoadModule("src/shared/Constants.lua")
 local LowDetail = Runtime.LoadModule("src/core/LowDetail.lua")
 local Presets = Runtime.LoadModule("src/core/Presets.lua")
 local Targets = Runtime.LoadModule("src/core/Targets.lua")
+local TradeCycle = Runtime.LoadModule("src/core/TradeCycle.lua")
 local Window = {}
 Window.__index = Window
 
@@ -215,6 +216,15 @@ function Window:SetDirty(dirty)
     self.Save:FindFirstChild("SaveIcon").ImageColor3 = self.Save.TextColor3
 end
 
+function Window:SetAutomation(key, enabled, quick)
+    local app = self.Services
+    local reason = TradeCycle.change(app, key, enabled, os.time())
+    if reason then app.Toasts:Push(reason) return false end
+    if app.Selling then app.Selling:setState(app.State) end
+    self:RulesChanged(quick and key or nil)
+    return true
+end
+
 function Window:SellRulesChanged()
     local app = self.Services
     if app.Selling then app.Selling:setState(app.State) end
@@ -348,6 +358,7 @@ function Window:Refresh()
     self:_refreshSnow()
     if self.Services.Minimized and self.HideSecrets then self.HideSecrets() end
     self.SyncQuick()
+    if self.SyncAutomation then self.SyncAutomation() end
     self.Root:SetAttribute("MotionOff", self.Services.State.Motion == false)
     local active = self.Services.LowDetail and not self.Suspended
     self.Backdrop.Visible = active

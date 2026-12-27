@@ -76,6 +76,33 @@ do
     assert(client:Save({}, false, false, {}))
     assert(not hooks.new(77, send).Remember and next(hooks.new(77, send).URLs) == nil)
 end
+do
+    local client = hooks.new(78, send, "Local_Seller")
+    local sales = { ["Auto sell"] = prefix .. "sell" }
+    local offer = { id = "Egg", className = "Egg", amount = 4, diamondCost = 156e6 }
+    assert(not client:Sale(offer))
+    assert(client:Save(sales, true, true))
+    assert(client:Sale(offer) and client:Sale(offer))
+    table.remove(threads, 1)()
+    assert(#sent == 2 and sent[1].Url == sales["Auto sell"] .. "?wait=true")
+    local card = http:JSONDecode(sent[1].Body).embeds[1]
+    assert(card.title == "Egg  × 4" and card.author.name:find("@Local_Seller", 1, true))
+    assert(card.fields[1].value == "**624,000,000 gems**" and card.fields[2].value == "156M gems")
+    assert(client:Save(sales, true, "Hidden"))
+    assert(client:Test("Auto sell"))
+    table.remove(threads, 1)()
+    local sample = http:JSONDecode(sent[3].Body).embeds[1]
+    assert(sample.author.name:find("[TEST]",1,true) and not sample.author.name:find("Local_Seller"))
+    assert(sample.description:find("||@Local_Seller||", 1, true) and not sample.description:find("profit"))
+    assert(client:Sale(offer))
+    assert(client:Save(sales, true, false))
+    table.remove(threads, 1)()
+    assert(#sent == 3, "Changing privacy cancels queued receipts")
+    assert(client:Sale(offer))
+    table.remove(threads, 1)()
+    assert(not sent[4].Body:find("Local_Seller"))
+    table.clear(sent)
+end
 local store = files[instance.Path]
 assert(store and not files[constants.ConfigFile])
 assert(hooks.new(1, send).Routes.Purchases == routes.Purchases)

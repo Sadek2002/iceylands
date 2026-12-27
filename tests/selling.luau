@@ -95,6 +95,9 @@ do
     local offers = { abc = { uid = "abc", id = "Huge Cat", finish = "Normal", className = "Pet" } }
     local broad = { tier = "Huge", price = 100 }
     assert(#sell:planListings({ broad, row }, offers) == 1)
+    local hold = { name = "Huge Cat", class = "Pet", enabled = false }
+    assert(#sell:planListings({ broad, hold }, offers) == 0)
+    assert(#sell:planListings({ hold, broad }, offers) == 0)
     broad.price = 99
     local plan, conflict = sell:planListings({ row, broad }, offers)
     assert(conflict and #plan == 0 and #sell:planListings({ broad, row }, offers) == 0)
@@ -173,4 +176,129 @@ do
     sell:runOnce()
     assert(#calls == 1 and calls[1][1] == "a")
 end
+-- A request that completes after the sell deadline must end the current batch.
+do
+    local sell, app = setup()
+    app.State.CycleEnabled, app.CycleDeadline = true, os.time() + 60
+    onList = function()
+        app.CycleDeadline = os.time()
+        return true
+    end
+    sell:runOnce()
+    assert(#calls == 1)
+end
+
+-- Receipts require an accepted Auto Sell listing and matching sales proceeds.
+do
+    local sell, app = setup()
+    local sent = {}
+    app.Webhooks = { Sale = function(_, offer) table.insert(sent, offer) end }
+    local receipts = load("src/core/SaleReceipts.lua").new(app)
+    local broadcast
+    local event = {
+        IsA = function(_, kind) return kind == "RemoteEvent" end,
+        OnClientEvent = { Connect = function(_, listener)
+            assert(not broadcast)
+            broadcast = listener
+            return { Disconnect = function() broadcast = nil end }
+        end },
+    }
+    local mockStorage = { FindFirstChild = function(_, key)
+        assert(key == "Network")
+        return { FindFirstChild = function(_, name)
+            assert(name == "Booths_Broadcast")
+            return event
+        end }
+    end }
+    receipts:connect(mockStorage)
+    receipts:connect(mockStorage)
+    sell.receipts = receipts
+    sell:runOnce()
+    assert(#calls == 3 and #sent == 0)
+    local function entry(uid, quantity)
+        return { DiamondCost = 100, ItemData = { uid = uid, class = "Pet", data = { id = "Huge Cat", _am = quantity } } }
+    end
+    local rows = { a1 = entry("a", 2), b1 = entry("b", 2), c1 = entry("c", 2), manual = entry("d", 3) }
+    local function update(gems, owner, boothId)
+        broadcast(app.Player, { PlayerID = owner or 7, LifetimeSales = gems, BoothID = boothId or "1", Listings = rows })
+    end
+    update(1000)
+    rows.a1.ItemData.data._am = 1
+    update(1100, 8)
+    assert(#sent == 0)
+    update(1100)
+    update(1100)
+    assert(#sent == 1 and sent[1].amount == 1 and sent[1].diamondCost == 100)
+    rows.a1, rows.b1, rows.manual = nil, nil, nil
+    update(1700)
+    assert(#sent == 3 and sent[2].amount + sent[3].amount == 3)
+    rows.c1 = nil
+    update(1700)
+    update(1900)
+    assert(#sent == 3, "Delisting or unrelated balance changes must not generate sales")
+    rows.e1 = entry("e", 2)
+    receipts:listed({uid = "e", id = "Huge Cat", tier = 0, finish = "Normal", amount = 2}, 100)
+    update(2000)
+    rows.e1 = nil
+    update(2100)
+    assert(#sent == 3, "An unexplained change must not generate a receipt")
+    update(2400, 7, "2")
+    receipts:stop()
+    assert(not broadcast and not receipts.last and not next(receipts.tracked))
+end
+
+do
+    local Presets = load("src/core/Presets.lua")
+    local state = Presets.Defaults()
+    state.SellItems = { row }
+    state.Items = {
+        { name = "Huge Cat", class = "Pet", maxGems = 50 },
+        { name = "Egg", class = "Egg", enabled = false, maxGems = 50 },
+        { name = "Cat", class = "Pet", partial = true, maxGems = 50 },
+        { tier = "Titanic", class = "Pet", variants = { "Shiny", "Golden" }, maxGems = 100 },
+    }
+    local added, skipped = Presets.copyToSell(state)
+    assert(added == 1 and skipped == 2 and state.SellItems[1].price == 100)
+    local held = state.SellItems[2]
+    assert(held.tier == "Titanic" and held.variants[1] == "Shiny" and held.variants ~= state.Items[4].variants)
+    assert(held.enabled == false and not held.price and not held.rapPercent and not held.maxGems)
+    assert(Presets.copyToSell(state) == 0 and #state.SellItems == 2 and #state.Items == 4)
+end
+
+for _, hop in ipairs({ true, false }) do
+    local cycle = load("src/core/TradeCycle.lua")
+    local state = load("src/core/Presets.lua").Defaults()
+    local app = { State = state, Scanner = { setState = function() end, sessionSpend = 42 },
+        Selling = { setState = function() end }, Toasts = { Push = function() end } }
+    state.Items = { { name = "Egg", class = "Egg", maxGems = 500 } }
+    state.HopEnabled = hop
+    assert(cycle.change(app, "CycleEnabled", true, 0) and not state.CycleEnabled)
+    state.SellItems = { { name = "Egg", class = "Egg", rapPercent = 0 } }
+    assert(not cycle.change(app, "CycleEnabled", true, 0))
+    cycle.advance(app, 3599)
+    assert(state.AutoBuy and not state.SellEnabled and state.HopEnabled == hop)
+    app.Scanner.inTransit = true
+    cycle.advance(app, 3600)
+    assert(state.AutoBuy)
+    app.Scanner.inTransit = false
+    cycle.advance(app, 3600)
+    assert(state.SellEnabled and not state.AutoBuy and not state.HopEnabled and state.ResumeHop == hop)
+    assert(cycle.change(app, "HopEnabled", true, 3601) and not state.HopEnabled)
+    cycle.advance(app, 7200)
+    assert(state.AutoBuy and not state.SellEnabled and state.HopEnabled == hop and app.Scanner.sessionSpend == 42)
+    cycle.advance(app, 10800)
+    assert(state.SellEnabled and not state.AutoBuy)
+    cycle.change(app, "AutoBuy", true, 10801)
+    assert(not state.CycleEnabled and not app.CycleDeadline and state.AutoBuy and not state.SellEnabled)
+    cycle.change(app, "SellEnabled", true, 10802)
+    assert(not state.AutoBuy and state.SellEnabled and not state.HopEnabled)
+    cycle.change(app, "SellEnabled", false, 10803)
+    assert(state.HopEnabled == hop)
+    state.BuyMinutes = 2
+    cycle.change(app, "CycleEnabled", true, 11000)
+    state.SellItems = {}
+    cycle.advance(app, 11120)
+    assert(not state.CycleEnabled and not state.AutoBuy and not state.SellEnabled and not state.HopEnabled)
+end
+
 print("Auto Sell pricing, overlap, capacity, cancellation and uncertain outcomes passed")

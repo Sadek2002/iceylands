@@ -11,6 +11,7 @@ local Window = Runtime.LoadModule("src/ui/Window.lua")
 local Notifications = Runtime.LoadModule("src/core/Notifications.lua")
 local Scanner = Runtime.LoadModule("src/core/Scanner.lua")
 local Selling = Runtime.LoadModule("src/core/Selling.lua")
+local TradeCycle = Runtime.LoadModule("src/core/TradeCycle.lua")
 local TravelState = Runtime.LoadModule("src/core/TravelState.lua")
 local Workspace = Runtime.LoadModule("src/ui/Workspace.lua")
 local Sniping = Runtime.LoadModule("src/tabs/Sniping.lua")
@@ -242,6 +243,8 @@ function Main.Start()
     if resumeWarning then toasts:Push(resumeWarning) end
     if config.Warning then toasts:Push(config.Warning) end
     if scanner.session.warning then toasts:Push(scanner.session.warning) end
+    -- A phase can expire while the destination is loading.
+    TradeCycle.advance(services, os.time())
     scanner:start()
     selling:start()
 

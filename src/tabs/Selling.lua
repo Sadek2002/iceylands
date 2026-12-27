@@ -8,6 +8,7 @@ local Frost = Runtime.LoadModule("src/ui/Frost.lua")
 local ItemsTab = Runtime.LoadModule("src/tabs/Items.lua")
 local colors = Theme.Colors
 
+local Presets = Runtime.LoadModule("src/core/Presets.lua")
 local SellTab = {}
 
 -- Sell list management: enable switch, searchable rows with per-row price and
@@ -19,10 +20,10 @@ function SellTab.Mount(page, app)
     local state = app.State
     local heading = Layout.Row(page, 42)
     Frost.heading(heading, "Auto sell", window.Compact).Size = UDim2.new(1, -172, 0, 42)
-    local enable = Components.Switch(heading, state.SellEnabled == true, function(value)
-        state.SellEnabled = value
-        window:SellRulesChanged()
+    local enable, setSell = Components.Switch(heading, state.SellEnabled == true, function(value)
+        return window:SetAutomation("SellEnabled", value)
     end, app)
+    window.SyncAutomation = function() setSell(state.SellEnabled) end
     enable.Name = "SellEnabled"
     enable.Position = UDim2.new(1, 0, 0.5, 0)
     local add = Layout.Action(heading, "Add item", compact and 108 or 115, 52, function()
@@ -35,9 +36,33 @@ function SellTab.Mount(page, app)
     search.Name = "SellSearch"
     search.BackgroundColor3 = colors.Chrome
     search.Size = UDim2.new(1, 0, 0, 38)
-    local hint = Layout.Text(page, "Lists every matching stack at the price per item.", 12, colors.Muted)
-    hint.Size, hint.Position = UDim2.new(1, 0, 0, 24), UDim2.fromOffset(0, 44)
-    search.Position = UDim2.fromOffset(0, 76)
+    local actions = Layout.Row(page, 38)
+    actions.Position = UDim2.fromOffset(0, 48)
+    local heldCount = 0
+    for _, item in ipairs(state.SellItems) do
+        if not item.price and item.rapPercent == nil then heldCount += 1 end
+    end
+    local filter
+    local heldOnly = false
+    local only
+    only = Layout.Action(actions, "Needs price (" .. heldCount .. ")", 1, 0, function()
+        if heldCount == 0 then return end
+        heldOnly = not heldOnly
+        only.Text = heldOnly and "Show all" or "Needs price (" .. heldCount .. ")"
+        filter()
+    end)
+    only.Size = UDim2.new(0.45, -4, 0, 34)
+    local copy = Layout.Action(actions, "Copy from Watchlist", 1, 0, function()
+        local count, skipped = Presets.copyToSell(state)
+        if not count then app.Toasts:Push(skipped) return end
+        if count == 0 then app.Toasts:Push("No new enabled rules to copy.") return end
+        window:SellRulesChanged()
+        window:SelectTab("Sell")
+        app.Toasts:Push(("%d copied on hold  •  %d skipped. Set prices before enabling."):format(count, skipped))
+    end)
+    copy.Position, copy.Size = UDim2.new(0.55, -4, 0.5, 0), UDim2.new(0.55, -4, 0, 34)
+    if compact then copy.TextSize, only.TextSize = 12, 12 end
+    search.Position = UDim2.fromOffset(0, 94)
     search.Text, search.ClearTextOnFocus = "", false
     search.Font, search.TextSize = Theme.FontBold, 13
     search.TextXAlignment = Enum.TextXAlignment.Left
@@ -54,7 +79,7 @@ function SellTab.Mount(page, app)
     main.Name = "SellTable"
     main.BackgroundColor3, main.BackgroundTransparency = Color3.fromRGB(19, 36, 57), 0
     Frost.border(main)
-    main.Size, main.Position = UDim2.new(1, 0, 1, -124), UDim2.fromOffset(0, 124)
+    main.Size, main.Position = UDim2.new(1, 0, 1, -142), UDim2.fromOffset(0, 142)
     local list = Layout.List(main, 0)
     list.Name = "SellRows"
 
@@ -69,12 +94,11 @@ function SellTab.Mount(page, app)
     message.Size = UDim2.new(1, 0, 0, 26)
 
     local rows = {}
-    local filter
     for i, item in ipairs(state.SellItems) do
         local row = Layout.Row(list, compact and 64 or 69)
         local titleText, icon = Picker.describe(app, item)
         local finish = Picker.finishLabel(item)
-        local priceText = item.price and (Layout.Amount(item.price) .. " gems each") or (item.rapPercent and ("%d%% of live RAP"):format(100 + item.rapPercent) or "Set price")
+        local priceText = item.price and (Layout.Amount(item.price) .. " gems each") or (item.rapPercent and ("%d%% of live RAP"):format(100 + item.rapPercent) or "On hold  •  Needs price")
         local tile = Picker.tile(row, titleText, icon, item.tier, compact and 38 or 46)
         tile.Position = UDim2.new(0, compact and 10 or 22, 0.5, compact and -19 or -23)
         local label = Layout.Text(row, titleText, compact and 13 or 15, colors.Text, true)
@@ -99,7 +123,8 @@ function SellTab.Mount(page, app)
             filter(false, true)
         end, app)
         switch.Position = UDim2.new(1, compact and -10 or -18, 0.5, 0)
-        rows[#rows + 1] = { row = row,
+        if not item.price and item.rapPercent == nil then meta.TextColor3 = colors.Warning end
+        rows[#rows + 1] = { row = row, held = not item.price and item.rapPercent == nil,
             text = (titleText .. " " .. (item.name or "") .. " " .. (item.uid or "") .. " " .. meta.Text):lower() }
     end
 
@@ -107,7 +132,7 @@ function SellTab.Mount(page, app)
         local term = search.Text:lower()
         local visible = 0
         for _, record in ipairs(rows) do
-            local show = record.text:find(term, 1, true) ~= nil
+            local show = (not heldOnly or record.held) and record.text:find(term, 1, true) ~= nil
             record.row.Visible = show
             if show then visible += 1 end
         end

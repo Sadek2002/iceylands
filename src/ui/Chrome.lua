@@ -39,13 +39,7 @@ local function quickControls(rail, window, app)
         local text = Layout.Text(row, title, 13, colors.Text, true)
         text.Position, text.Size = UDim2.fromOffset(36, 0), UDim2.new(1, -92, 1, 0)
         local button, set = Components.Switch(row, app.State[key], function(value)
-            if value and key == "HopEnabled" then
-                local reason = Targets.blockReason(app.State)
-                if reason then app.Toasts:Push(reason) return false end
-            end
-            app.State[key] = value
-            window:RulesChanged(key)
-            if window.SyncAutomation then window.SyncAutomation() end
+            window:SetAutomation(key, value, true)
             return false
         end, app)
         button.Name = "Quick" .. key
@@ -99,6 +93,12 @@ function Chrome.mount(window, frame, name, onAlerts)
     local progress = Layout.Text(scan, "", 13, colors.Muted, true)
     progress.Position, progress.Size = UDim2.fromOffset(108, 0), UDim2.new(1, -108, 1, 0)
     window.DrawScan = function(coverage, message, warning)
+        if app.State.SellEnabled then
+            status.Text = "Selling"
+            status.TextColor3, dot.BackgroundColor3 = colors.Accent, colors.Accent
+            progress.Text = app.State.ResumeHop and "Auto hop paused" or "Auto sell active"
+            return
+        end
         local loading = not coverage or coverage.unreadable or coverage.missingFolder
         local matches = window.Matches and #window.Matches or 0
         local idle = not app.Scanner or Targets.blockReason(app.State) ~= nil

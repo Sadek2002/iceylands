@@ -575,6 +575,18 @@ do
     assert(#app.State.SellItems == 1 and app.State.SellItems[1].name == "Dog")
     local imported = assert(config.Import(assert(config.Export(app.State)), app.State))
     assert(imported.SellEnabled and #imported.SellItems == 1 and imported.SellItems[1].name == "Dog")
+    click("Copy from Watchlist")
+    delayed[#delayed].run()
+    assert(#app.State.SellItems == 2 and app.State.SellItems[2].enabled == false)
+    click("Needs price (1)")
+    assert(not label("Dog").Parent.Visible)
+    click("Show all")
+    window:SelectTab("Sniping")
+    click("", label("Repeat cycle").Parent)
+    assert(app.State.AutoBuy and app.State.CycleEnabled and not app.State.SellEnabled)
+    click("", label("Repeat cycle").Parent)
+    assert(not app.State.AutoBuy and not app.State.CycleEnabled)
+    window:SelectTab("Sell")
     app.State.SellItems, app.State.SellEnabled = {}, false
     window:SelectTab("Items")
     print("Sell tab switch, priced rows, explicit RAP pricing, toggles, search and removal passed")
@@ -718,8 +730,12 @@ do
         return "rbxassetid://8844"
     end
     local picker = assert(gui:FindFirstChild("ToneDropdown", true))
+    local arrow = assert(picker:FindFirstChild("Chevron"))
+    assert(picker.Text == "Ping 17" and arrow.Rotation == 0)
     picker.Activated.fire()
+    assert(arrow.Rotation == 180)
     click("Ping 19")
+    assert(picker.Text == "Ping 19" and arrow.Rotation == 0)
     assert(app.State.AlertTone == "Ping 19" and app.Config.Profiles[app.Config.Active].AlertTone == "Ping 19")
     assert(not pcall(label, "Alert history"))
     local alerts = #notifications.History
@@ -1395,7 +1411,8 @@ do
         if index == 1 then
             local root = active.Window.Root
             click("Settings", root)
-            click("Configure", root)
+            click("Webhooks", root)
+            assert(root:FindFirstChild("URL_Auto sell", true) and not root:FindFirstChild("ToneDropdown", true))
             find("TextLabel", "Account  •  @Example_Buyer", root)
             click("Visible", root)
             click("", find("TextLabel", "Item found", root).Parent)
@@ -1432,7 +1449,14 @@ do
             assert(active.Webhooks.Routes.Purchases == hook .. "2" and purchases.Text == "")
             typeText(purchases, hook)
             purchases.FocusLost.fire()
-            click(active.Window.Compact and "Reuse URL" or "Use Purchases URL", root)
+            local reuse = active.Window.Compact and "Reuse URL" or "Use Purchases URL"
+            local sales = root:FindFirstChild("URL_Auto sell", true)
+            click(reuse, sales.Parent)
+            assert(active.Webhooks.Routes["Auto sell"] == hook and sales.TextEditable)
+            typeText(sales, hook .. "3")
+            sales.FocusLost.fire()
+            assert(active.Webhooks.Routes["Auto sell"] == hook .. "3" and active.Webhooks.Routes.Purchases == hook)
+            click(reuse, root:FindFirstChild("URL_Hourly summary", true).Parent)
             assert(active.Webhooks.Routes["Hourly summary"] == hook)
             click("", find("TextLabel", "Hourly summary", root).Parent)
             active.Catalog.entry = function()
@@ -1464,7 +1488,8 @@ do
             assert(active.Webhooks.Status["Item found"] == "Delivered")
             assert(coroutine.resume(latestThread))
             table.clear(sent)
-            click("Back", root)
+            click("Alerts", root)
+            assert(root:FindFirstChild("ToneDropdown", true) and not root:FindFirstChild("URL_Auto sell", true))
             assert(not active.Config.ExportPreset("Test", active.State):find("fake-token", 1, true))
             click("Watchlist", root)
         end

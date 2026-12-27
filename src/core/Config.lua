@@ -150,6 +150,7 @@ function Config.new(userId)
             self.Profiles = data.profiles
             if self.Warning then
                 for _, profile in pairs(self.Profiles) do
+                    profile.CycleEnabled, profile.ResumeHop = false, false
                     profile.AutoBuy, profile.HopEnabled, profile.SellEnabled = false, false, false
                 end
             end
@@ -201,6 +202,7 @@ function Config:SaveField(state, key)
     if not instant[key] then return false, "Use Save preset for this change." end
     local saved = table.clone(self.Profiles[self.Active])
     saved[key] = state[key]
+    if key == "AutoBuy" then saved.CycleEnabled = false end
     return self:Save(self.Active, saved)
 end
 
@@ -226,6 +228,7 @@ function Config:Create(name, source, mode)
         return nil, "Select a starting point."
     end
     state.AutoBuy, state.HopEnabled, state.SellEnabled = false, false, false
+    state.CycleEnabled, state.ResumeHop = false, false
     local ok, message = self:Save(name, state)
     if not ok then return nil, message end
     return state

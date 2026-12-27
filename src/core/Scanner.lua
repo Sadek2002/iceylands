@@ -521,7 +521,7 @@ local function run(self, version)
     local state = self.state
     local result = { scanned = 0, purchases = 0, sessionSpend = self.session.spent,
         exhausted = 0, budgetDenied = 0, eligible = 0, invalid = 0 }
-    if not state or Targets.blockReason(state) then
+    if not state or state.SellEnabled or Targets.blockReason(state) then
         showMatches(self, nil)
         clearWait(self)
         return result
