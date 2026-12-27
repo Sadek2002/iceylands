@@ -207,7 +207,7 @@ function Main.Start()
     local dirty, resumeWarning = TravelState.restore(services)
     scanner:setState(services.State)
     selling:setState(services.State)
-    -- Only a validated resume can leave Auto hop on. Start at the icon without
+    -- A saved launch or validated transfer can resume Auto hop. Start at the icon without
     -- playing a minimize animation or changing visibility on later edits.
     services.Minimized = services.State.HopEnabled == true
     local app = Window.new(root, services)
@@ -215,7 +215,10 @@ function Main.Start()
     local leaving = players.PlayerRemoving:Connect(function(leavingPlayer)
         if leavingPlayer == player then app:SuspendGraphics(true) end
     end)
-    root.Destroying:Once(function() leaving:Disconnect() end)
+    root.Destroying:Once(function()
+        leaving:Disconnect()
+        selling:stop()
+    end)
     app:SetDirty(dirty)
     local disconnect = TravelState.bind(services)
 
@@ -223,7 +226,6 @@ function Main.Start()
         app:Destroy()
         disconnect()
         scanner:stop()
-        selling:stop()
         if getgenv then
             getgenv().IceylandsDestroy = nil
         end

@@ -36,6 +36,9 @@ end
 function Editor.Mount(parent, app)
     local draft, index, source = app.ItemDraft, app.ItemIndex, app.ItemSource
     local sell, tab = app.ItemSell, editorTab(app)
+    local function rulesChanged()
+        if sell then app.Window:SellRulesChanged() else app.Window:RulesChanged() end
+    end
     local header = Layout.Row(parent, 36)
     Layout.Text(header, index and (sell and "Edit sell item" or "Edit item") or (sell and "Add sell item" or "Add item"), 23, nil, true)
     local dismiss = Layout.Action(header, "Close", 44, 0, function() close(app) end)
@@ -113,7 +116,7 @@ function Editor.Mount(parent, app)
             end)
         end
     end
-    local cap = sell and field("price", "Price per unit", "Gems") or field("maxGems", "Max per item", "Gems")
+    local cap = sell and field("price", "Price per unit", "Blank uses live RAP") or field("maxGems", "Max per item", "Gems")
     local rap = field("rap", "RAP", "Optional")
     local alert = Layout.Row(list, 36)
     Layout.Round(alert, 6)
@@ -135,10 +138,11 @@ function Editor.Mount(parent, app)
         elseif not average then
             comparison.Text = draft.rap and "Invalid RAP" or "No RAP for this variant"
         elseif not maximum then
-            comparison.Text = sell and "Enter a selling price" or "Enter a maximum price"
+            comparison.Text = sell and "Blank uses live RAP" or "Enter a maximum price"
         else
             local diff = (maximum / average - 1) * 100
-            comparison.TextColor3 = diff > 0 and colors.Warning or colors.Success
+            local adverse = if sell then diff < 0 else diff > 0
+            comparison.TextColor3 = adverse and colors.Warning or colors.Success
             comparison.Text = diff == 0 and "Matches RAP" or ("%.1f%% %s RAP"):format(math.abs(diff), diff > 0 and "above" or "below")
         end
         alert.BackgroundColor3 = comparison.TextColor3
@@ -201,14 +205,19 @@ function Editor.Mount(parent, app)
             confirm("Remove item?", "Remove this entry from the " .. (sell and "sell list" or "watchlist") .. "?", "Remove item", function()
                 if not current() then return end
                 table.remove(app.State[listKey(app)], index)
-                app.Window:RulesChanged()
+                rulesChanged()
                 close(app)
             end)
         end, "danger")
     end
     local function validateEdit()
         if not current() then return end
-        if not Presets.Gems(sell and draft.price or draft.maxGems) then
+        if sell and draft.price == nil then
+            if not readRap then
+                app.Toasts:Push("Set a unit price for this item or group.")
+                return
+            end
+        elseif not Presets.Gems(if sell then draft.price else draft.maxGems) then
             app.Toasts:Push("Enter a positive whole gem amount, like 20.3M.")
             return
         end
@@ -217,7 +226,8 @@ function Editor.Mount(parent, app)
         local edited = Presets.Draft(draft)
         if source then edited.enabled = source.enabled end
         rows[slot] = edited
-        local checked, err = sell and Presets.SellItems(rows) or Presets.Items(rows)
+        local validate = if sell then Presets.SellItems else Presets.Items
+        local checked, err = validate(rows)
         if not checked then
             app.Toasts:Push(err .. ". Check the name and prices.")
             return
@@ -227,8 +237,8 @@ function Editor.Mount(parent, app)
     local function commit(item, slot)
         if not item then return end
         app.State[listKey(app)][slot] = item
-        app.ItemQuery, app.ItemFilter = "", "All"
-        app.Window:RulesChanged()
+        if not sell then app.ItemQuery, app.ItemFilter = "", "All" end
+        rulesChanged()
         close(app)
     end
     Layout.Action(actions, index and "Save changes" or (sell and "Add sell item" or "Add item"), 145, 0, function()
@@ -238,12 +248,19 @@ function Editor.Mount(parent, app)
             -- Split view keeps switches active while the confirmation is open.
             commit(validateEdit())
         end
-        local amount = sell and item.price or item.maxGems
+        if sell and not item.price then
+            confirm("Use live RAP?", "The unit price follows live RAP at listing time. If unavailable, this item is skipped.", "Use live RAP", save)
+            return
+        end
+        local amount = if sell then item.price else item.maxGems
         local question = "Is " .. Layout.Amount(amount) .. " gems correct?"
         local reference = item.rap or liveRap
         if not reference then
             confirm("No RAP available", "No RAP for this variant. " .. question, "Save anyway", save)
-        elseif amount > reference then
+        elseif sell and amount < reference then
+            confirm("Price below RAP", "Your selling price is " .. Layout.Amount(reference - amount)
+                .. " below RAP per item. " .. question, "Save anyway", save)
+        elseif not sell and amount > reference then
             confirm("Price above RAP", "Your price is " .. Layout.Amount(amount - reference)
                 .. " above RAP. " .. question, "Save anyway", save)
         else

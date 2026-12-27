@@ -191,6 +191,9 @@ do
     assert(sell[1].price == 20300000 and sell[2].price == 500 and sell[2].enabled == false)
     assert(sell[3].price == nil and sell[3].enabled == true)
     -- Sell rows drop maxGems; watchlist rows drop price.
+    assert(Presets.SellItems({{name="Cat", class="Pet", price=10, maxGems=90}})[1].maxGems == nil)
+    assert(not Presets.SellItems({{name="Cat", price=10}}))
+    assert(not Presets.SellItems({{name="Cat", class="Pet", partial=true, price=10}}))
     assert(sell[1].maxGems == nil and not Presets.Items({ { name = "Cat", maxGems = 10, price = 10 } })[1].price)
     assert(not Presets.SellItems({ { name = "Cat", price = "abc" } }))
     assert(not Presets.SellItems({ { name = "Cat", price = 0 } }))
@@ -209,13 +212,19 @@ do
     assert(loaded.Items[1] == nil)
     -- Sell list defaults stay off and empty.
     assert(Presets.Defaults().SellEnabled == false and #Presets.Defaults().SellItems == 0)
-    -- Sell rows count toward the shared rule limit.
+    local settings = assert(store:Create("Sell settings", state2, "Settings"))
+    assert(not settings.SellEnabled and #settings.SellItems == 0)
+    local setup = assert(store:Create("Sell setup", state2, "Full setup"))
+    assert(not setup.SellEnabled and #setup.SellItems == 3)
+    assert(store:Select("Selling"))
+    -- Each list has a separate rule limit.
     local many = Presets.Defaults()
     for i = 1, 1000 do
         many.SellItems[i] = { name = "Sell egg " .. i, class = "Egg", price = i }
     end
+    assert(Presets.SellItems(many.SellItems))
     local full, err = Config.Import(serde.encode("json", { Items = {}, SellItems = table.create(1001, { name = "x", price = 1 }) }), state2)
-    assert(not full and type(err) == "string" and err:find("Watchlist limit", 1, true))
+    assert(not full and type(err) == "string" and err:find("Sell list limit", 1, true))
     print("Sell list validation, RAP fallback and persistence passed")
 end
 

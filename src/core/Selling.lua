@@ -1,28 +1,9 @@
--- Sell coordinator: claims a booth in the Trading Plaza and lists every
--- item on the sell list. Runs as a state machine on a 1s tick while
--- SellEnabled.
---
--- Booth protocol (live-verified):
---   Claim: stand near a free booth, then
---     RS.Network.Booths_ClaimAnyBooth:InvokeServer() -> true when claimed.
---     Free booths are the models in workspace.__THINGS.Booths without an
---     Owner attribute; a claimed booth carries Owner = UserId.
---   Listing (confirmations are client-side prompts only; the RFs take the
---   final values, so call them directly):
---     Single stack:      Booths_CreateListing:InvokeServer(uid, pricePerUnit, amount)
---     Uniform-price set: Booths_CreateListings:InvokeServer({uid, ...}, pricePerUnit)
---   Inventory: require(RS.Library.Client.InventoryCmds).State().container._store
---     ._byType.<Class>._byStack.<stackKey>._byUID.<uid> -> item with _data/_uid.
---
--- Pricing: each sell row's own price; rows without a price fall back to live
--- RAP when the item identity supports it (Rap.reader). Rows with neither are
--- skipped, never listed at a guessed price.
---
--- Hopping: no free booth anywhere -> hop. Listings placed -> hop when
--- HopEnabled, so the next run starts on a fresh server.
+-- Auto Sell works on the current preset. The scanner owns travel decisions.
+-- Each listing needs an individual acknowledgement before it is counted.
 
 local Runtime = _G.IceylandsLoader
 local Booths = Runtime.LoadModule("src/core/Booths.lua")
+local Presets = Runtime.LoadModule("src/core/Presets.lua")
 local Rap = Runtime.LoadModule("src/core/Rap.lua")
 
 local Selling = {}
@@ -30,9 +11,7 @@ Selling.__index = Selling
 
 local RS = game:GetService("ReplicatedStorage")
 
--- The client caps a booth at min(BoothSlots, clamp(FFlags.BoothMaxSlots, 4, 100)
--- or 25). The flag is not readable from here, so cap a run at the documented
--- default; the server rejects anything past the real cap anyway.
+-- Conservative local ceiling when the booth does not expose a lower limit.
 local RUN_LISTING_CAP = 25
 
 local function remote(name)
@@ -43,7 +22,7 @@ local function remote(name)
 end
 
 local function inventoryStore()
-    local ok, cmds = pcall(require, RS.Library.Client.InventoryCmds)
+    local ok, cmds = pcall(function() return require(RS.Library.Client.InventoryCmds) end)
     if not ok or type(cmds) ~= "table" or type(cmds.State) ~= "function" then
         return nil
     end
@@ -53,26 +32,6 @@ local function inventoryStore()
     if type(container) ~= "table" then return nil end
     local store = container._store
     return type(store) == "table" and store or nil
-end
-
--- Inventory item -> the offer shape Booths.itemMatch and normalizeItem use.
-local function offerOf(item)
-    if type(item) ~= "table" then return nil end
-    local data = item._data
-    if type(data) ~= "table" then return nil end
-    local uid = item._uid
-    if type(uid) ~= "string" or uid == "" then return nil end
-    local offer = {
-        uid = uid,
-        id = data.id,
-        amount = tonumber(data._am) or 1,
-        tier = tonumber(data.tn),
-        pt = data.pt,
-        sh = data.sh == true,
-        finish = Booths.finishOf(data),
-        name = type(data.name) == "string" and data.name or nil,
-    }
-    return offer
 end
 
 -- Every inventory item, keyed by uid, with its class label attached.
@@ -87,8 +46,10 @@ local function collectOffers(store)
                 local byUid = type(group) == "table" and group._byUID
                 if type(byUid) == "table" then
                     for uid, item in pairs(byUid) do
-                        local offer = offerOf(item)
-                        if offer then
+                        local offer = Booths.normalizeItem(item)
+                        if offer and type(uid) == "string" and uid ~= "" and offer.uid == uid
+                            and type(offer.id) == "string" and offer.id ~= "" and type(className) == "string"
+                            and type(offer.amount) == "number" and Presets.Gems(offer.amount) then
                             offer.className = className
                             offers[uid] = offer
                         end
@@ -113,6 +74,7 @@ function Selling.new(services)
         running = false,
         worker = nil,
         phase = "idle",
+        revision = 0,
         listedUids = {},
         rapReaders = {},
     }, Selling)
@@ -120,12 +82,17 @@ end
 
 function Selling:setState(state)
     self.state = state
-    self.listedUids = {}
+    self.revision += 1
+    self.lastNotice = nil
+    self.retryAt = 0
     self.rapReaders = {}
     self.phase = "idle"
 end
 
 function Selling:notify(text)
+    local now = os.clock()
+    if self.lastNotice == text and now - self.noticeAt < 30 then return end
+    self.lastNotice, self.noticeAt = text, now
     local toasts = self.services and self.services.Toasts
     if toasts then toasts:Push(text) end
 end
@@ -146,14 +113,14 @@ function Selling:ownBooth(userId)
 end
 
 -- Closest booth without an owner, with the spot to stand for ClaimAnyBooth.
-function Selling:freeBoothSpot(userId)
+function Selling:freeBoothSpot()
     local folder = boothFolder()
     if not folder then return nil end
     local character = self.services.Player.Character
     local origin = character and character:FindFirstChild("HumanoidRootPart")
     local best, bestDistance
     for _, model in ipairs(folder:GetChildren()) do
-        if model:IsA("Model") and tonumber(model:GetAttribute("Owner")) ~= userId then
+        if model:IsA("Model") and model:GetAttribute("Owner") == nil then
             local interact = model:FindFirstChild("Interact")
             if interact and interact:IsA("BasePart") then
                 local distance = origin and (origin.Position - interact.Position).Magnitude or math.huge
@@ -169,9 +136,8 @@ end
 -- Price for a row: its own price first, then live RAP when the identity
 -- supports a reference price. Cached per row identity.
 function Selling:priceFor(row)
-    local price = tonumber(row.price)
-    if price and price >= 1 then return price end
-    local key = row.uid or table.concat({ row.name or "", row.class or "", row.finish or "", row.tier or "" }, "|")
+    if row.price ~= nil then return Presets.Gems(row.price) end
+    local key = Presets.RuleKey(row)
     local reader = self.rapReaders[key]
     if reader == nil then
         reader = Rap.reader(row) or false
@@ -179,149 +145,136 @@ function Selling:priceFor(row)
     end
     if reader == false then return nil end
     local ok, value = pcall(reader)
-    if ok and type(value) == "number" and value >= 1 then
-        return math.floor(value)
-    end
+    if ok then return Presets.Gems(value) end
     return nil
 end
 
--- Match the enabled sell rows against the inventory and group the matches by
--- price. Returns { { price, offers = {...} }, ... } in row order.
+-- Only compare named rules to their own class and directory ID. A broad
+-- tier and an exact rule can overlap. Conflicting prices require review.
 function Selling:planListings(rows, offers)
-    local groups, order = {}, {}
+    local pets, byName = {}, {}
+    for _, offer in pairs(offers) do
+        local class = offer.className:lower()
+        if class == "pet" then table.insert(pets, offer) end
+        local key = class .. "\0" .. offer.id:lower()
+        byName[key] = byName[key] or {}
+        table.insert(byName[key], offer)
+    end
+    local prices, order, conflicts = {}, {}, false
     for _, row in ipairs(rows) do
-        if row.enabled ~= false then
-            local price = self:priceFor(row)
-            if price then
-                for uid, offer in pairs(offers) do
-                    if not self.listedUids[uid] and Booths.itemMatch(row, offer) then
-                        local group = groups[price]
-                        if not group then
-                            group = { price = price, offers = {} }
-                            groups[price] = group
-                            order[#order + 1] = group
-                        end
-                        group.offers[#group + 1] = offer
-                    end
-                end
+        if row.enabled == false or row.partial then continue end
+        local candidates
+        if row.uid then
+            candidates = { offers[row.uid] }
+        elseif row.name and row.class then
+            candidates = byName[row.class:lower() .. "\0" .. row.name:lower()]
+        elseif row.tier then
+            candidates = pets
+        end
+        if not candidates or #candidates == 0 then continue end
+        local price = self:priceFor(row)
+        for _, offer in ipairs(candidates) do
+            local uid = offer.uid
+            if self.listedUids[uid] or not Booths.itemMatch(row, offer) then continue end
+            if prices[uid] == nil then
+                table.insert(order, uid)
+                prices[uid] = price or false
+            elseif prices[uid] ~= (price or false) then
+                conflicts, prices[uid] = true, false
             end
         end
     end
-    return order
+    local plan = {}
+    for _, uid in ipairs(order) do
+        if prices[uid] then table.insert(plan, { offer = offers[uid], price = prices[uid] }) end
+    end
+    return plan, conflicts
 end
 
-function Selling:placeListing(group)
-    local rf = remote("Booths_CreateListing")
-    local rfs = remote("Booths_CreateListings")
-    if not rf then return 0, "no listing remote" end
-    if #group.offers == 1 then
-        local offer = group.offers[1]
-        local ok, success, err = pcall(rf.InvokeServer, rf, offer.uid, group.price, offer.amount)
-        if not ok then return 0, tostring(success) end
-        if success == true then
-            self.listedUids[offer.uid] = true
-            return 1
-        end
-        return 0, type(err) == "string" and err or "server refused the listing"
+-- Don't interpret a missing panel as an empty booth. Include newly accepted
+-- listings in the count while waiting for the visible rows to catch up.
+function Selling:room(booth)
+    local scroll = booth:FindFirstChild("PetScroll", true)
+    if not scroll then return 0 end
+    local cap = math.min(RUN_LISTING_CAP, tonumber(booth:GetAttribute("BoothSlots")) or RUN_LISTING_CAP)
+    local used = 0
+    for _, row in ipairs(scroll:GetChildren()) do
+        if row:IsA("Frame") or row:FindFirstChild("Buy") then used += 1 end
     end
-    if not rfs then
-        -- Fallback: one call per stack.
-        local placed = 0
-        for _, offer in ipairs(group.offers) do
-            local ok, success = pcall(rf.InvokeServer, rf, offer.uid, group.price, offer.amount)
-            if ok and success == true then
-                self.listedUids[offer.uid] = true
-                placed += 1
-            end
-        end
-        return placed
+    if self.booth ~= booth then
+        self.booth, self.pendingCount = booth, nil
     end
-    local uids = {}
-    for _, offer in ipairs(group.offers) do uids[#uids + 1] = offer.uid end
-    local ok, count = pcall(rfs.InvokeServer, rfs, uids, group.price)
-    if not ok then return 0, tostring(count) end
-    local placed = tonumber(count) or 0
-    for _, offer in ipairs(group.offers) do
-        -- The server lists stacks in call order; mark the first `placed` uids.
-        if placed <= 0 then break end
-        self.listedUids[offer.uid] = true
-        placed -= 1
-    end
-    return tonumber(count) or 0
+    if self.pendingCount and used >= self.pendingCount then self.pendingCount = nil end
+    local occupied = math.max(used, self.pendingCount or 0)
+    return math.max(0, math.floor(cap) - occupied), occupied
 end
 
-function Selling:hop()
-    local scanner = self.services and self.services.Scanner
-    if not scanner or not scanner.hopNow then
-        self:notify("Sell: Auto hop is off, staying on this server.")
-        return
-    end
-    local ok, err = pcall(scanner.hopNow, scanner)
-    if not ok then
-        self:notify("Sell hop failed: " .. tostring(err))
-    end
+function Selling:current(revision)
+    local scanner = self.services.Scanner
+    return self.running and self.revision == revision and self.state == self.services.State
+        and self.state.SellEnabled == true and not scanner.inTransit and not scanner.stopped
 end
 
 function Selling:runOnce()
-    local state = self.state
-    local player = self.services.Player
-    local character = player.Character
-    local hrp = character and character:FindFirstChild("HumanoidRootPart")
-    if not hrp then return end
+    local revision, player = self.revision, self.services.Player
+    local scanner = self.services.Scanner
+    if not self:current(revision) or scanner.busy or os.clock() < self.retryAt then return end
+    local booth = self:ownBooth(player.UserId)
+    if booth and self:room(booth) == 0 then return end
+    local store = inventoryStore()
+    if not store or not self:current(revision) then return end
+    local plan, conflicts = self:planListings(self.state.SellItems, collectOffers(store))
+    if not self:current(revision) then return end
+    if conflicts then self:notify("Sell skipped items with conflicting prices. Review overlapping rules.") end
+    if #plan == 0 then return end
 
-    -- Reuse a booth this player already owns, otherwise claim the nearest
-    -- free one by standing at its Interact part.
-    if not self:ownBooth(player.UserId) then
-        local interact = self:freeBoothSpot(player.UserId)
-        if not interact then
-            self:notify("Sell: no free booths. Hopping to find one.")
-            self:hop()
-            return
-        end
+    if not booth then
+        local character = player.Character
+        local hrp = character and character:FindFirstChild("HumanoidRootPart")
+        local interact = hrp and self:freeBoothSpot()
+        if not interact then return end
+        self.retryAt = os.clock() + 5
         hrp.CFrame = interact.CFrame + interact.CFrame.LookVector * -2 + Vector3.new(0, 3, 0)
         task.wait(0.3)
+        if not self:current(revision) or player.Character ~= character or not interact.Parent
+            or interact.Parent:GetAttribute("Owner") ~= nil or self:ownBooth(player.UserId) then return end
         local claim = remote("Booths_ClaimAnyBooth")
-        if not claim then
-            self:notify("Sell: claim remote missing.")
-            return
-        end
-        local ok, claimed = pcall(claim.InvokeServer, claim)
-        if not ok or claimed ~= true then
-            -- Another player may have taken it between the scan and the call;
-            -- the next tick retries the next nearest free booth.
-            return
-        end
-        self:notify("Sell: booth claimed.")
+        if not claim then return end
+        local claimed = scanner:withListingLock(function() return claim:InvokeServer() end)
+        if self:current(revision) and claimed == true then self:notify("Sell: booth claimed.") end
+        -- Verify ownership, inventory and prices again on the next pass.
+        return
     end
 
-    local store = inventoryStore()
-    if not store then return end
-    local offers = collectOffers(store)
-    local groups = self:planListings(state.SellItems or {}, offers)
-    if #groups == 0 then return end
-
-    local placed, failures = 0, nil
-    for _, group in ipairs(groups) do
-        if placed >= RUN_LISTING_CAP then
-            self:notify(("Sell: listed %d items; booth slot cap reached."):format(placed))
-            return
+    local rf = remote("Booths_CreateListing")
+    if not rf then return end
+    local placed = 0
+    for _, entry in ipairs(plan) do
+        if not self:current(revision) or self:ownBooth(player.UserId) ~= booth then break end
+        local room, occupied = self:room(booth)
+        if room == 0 or scanner.busy then break end
+        local offer = entry.offer
+        -- A partial batch count cannot identify which UIDs actually succeeded.
+        -- Never replay an ambiguous request automatically after a transport error.
+        local success, reason = scanner:withListingLock(function()
+            self.listedUids[offer.uid] = true
+            self.pendingCount = occupied + 1
+            return rf:InvokeServer(offer.uid, entry.price, offer.amount)
+        end)
+        if success == false then
+            self.listedUids[offer.uid] = nil
+            self.pendingCount = occupied
         end
-        local room = RUN_LISTING_CAP - placed
-        if #group.offers > room then
-            group.offers = { table.unpack(group.offers, 1, room) }
+        if not self:current(revision) then return end
+        if success ~= true then
+            self.retryAt = os.clock() + 10
+            self:notify("Sell: " .. (type(reason) == "string" and reason or "Listing not confirmed. Check your booth."))
+            break
         end
-        local count, err = self:placeListing(group)
-        placed += count
-        if err then failures = err end
+        placed += 1
     end
-    if placed > 0 then
-        self:notify(("Sell: listed %d item%s."):format(placed, placed == 1 and "" or "s"))
-    end
-    if failures then
-        self:notify("Sell: " .. tostring(failures))
-    end
-    if placed > 0 and state.HopEnabled then
-        self:hop()
+    if placed > 0 and self:current(revision) then
+        self:notify(("Sell: listed %d stack%s."):format(placed, placed == 1 and "" or "s"))
     end
 end
 
@@ -333,6 +286,17 @@ local function tick(self)
     end
     local rows = state.SellItems
     if type(rows) ~= "table" or #rows == 0 then
+        self.phase = "idle"
+        return
+    end
+    local enabled = false
+    for _, row in ipairs(rows) do
+        if row.enabled ~= false then
+            enabled = true
+            break
+        end
+    end
+    if not enabled then
         self.phase = "idle"
         return
     end
@@ -349,6 +313,7 @@ function Selling:start()
             local ok, err = pcall(tick, self)
             if not ok and self.worker == worker then
                 self.phase = "idle"
+                self.retryAt = os.clock() + 10
                 self:notify("Sell interrupted: " .. tostring(err))
             end
             task.wait(1)
@@ -359,7 +324,7 @@ end
 function Selling:stop()
     self.running, self.worker = false, nil
     self.phase = "idle"
-    self.listedUids = {}
+    self.revision += 1
 end
 
 return Selling

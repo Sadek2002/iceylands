@@ -18,25 +18,27 @@ function SellTab.Mount(page, app)
     local compact = window.InnerWidth < 730
     local state = app.State
     local heading = Layout.Row(page, 42)
-    Frost.heading(heading, "Sell", window.Compact)
+    Frost.heading(heading, "Auto sell", window.Compact).Size = UDim2.new(1, -172, 0, 42)
     local enable = Components.Switch(heading, state.SellEnabled == true, function(value)
         state.SellEnabled = value
-        window:RulesChanged()
+        window:SellRulesChanged()
     end, app)
     enable.Name = "SellEnabled"
-    enable.Position = UDim2.new(1, compact and -52 or -61, 0.5, 0)
-    local add = Layout.Action(heading, "Add item", compact and 100 or 115, compact and -116 or -127, function()
+    enable.Position = UDim2.new(1, 0, 0.5, 0)
+    local add = Layout.Action(heading, "Add item", compact and 108 or 115, 52, function()
         Editor.Open(app, nil, true)
     end, "primary")
     add.Name = "NewSellItem"
     Frost.action(add, "Plus", compact and 12 or 14)
-    add.Position = UDim2.new(1, compact and -222 or -248, 0.5, 0)
 
     local search = Instance.new("TextBox")
     search.Name = "SellSearch"
     search.BackgroundColor3 = colors.Chrome
-    search.Size = UDim2.new(1, compact and -20 or -225, 0, 38)
-    search.Position = UDim2.fromOffset(compact and 10 or 18, 8)
+    search.Size = UDim2.new(1, 0, 0, 38)
+    local hint = Layout.Text(page, "Lists every matching stack at the price per item.", 12, colors.Muted)
+    hint.Size, hint.Position = UDim2.new(1, 0, 0, 24), UDim2.fromOffset(0, 44)
+    search.Position = UDim2.fromOffset(0, 76)
+    search.Text, search.ClearTextOnFocus = "", false
     search.Font, search.TextSize = Theme.FontBold, 13
     search.TextXAlignment = Enum.TextXAlignment.Left
     search.PlaceholderText = "Search sell list"
@@ -52,12 +54,12 @@ function SellTab.Mount(page, app)
     main.Name = "SellTable"
     main.BackgroundColor3, main.BackgroundTransparency = Color3.fromRGB(19, 36, 57), 0
     Frost.border(main)
-    main.Size, main.Position = UDim2.new(1, 0, 1, -54), UDim2.fromOffset(0, 54)
+    main.Size, main.Position = UDim2.new(1, 0, 1, -124), UDim2.fromOffset(0, 124)
     local list = Layout.List(main, 0)
     list.Name = "SellRows"
 
     local empty = Layout.Row(main, 64)
-    empty.Position = UDim2.new(0, 0, 0.5, 16)
+    empty.Position = UDim2.new(0, 0, 0.5, -32)
     local symbol = Layout.Text(empty, utf8.char(0x2744), 28, colors.AccentSoft)
     symbol.TextXAlignment = Enum.TextXAlignment.Center
     symbol.Size = UDim2.new(1, 0, 0, 32)
@@ -82,18 +84,18 @@ function SellTab.Mount(page, app)
         local meta = Layout.Text(row, (item.class or item.tier or "Item") .. "  •  " .. (finish or "Standard") .. "  •  " .. priceText, 11, colors.Muted, true)
         meta.Position = UDim2.new(0, compact and 58 or 76, 0, compact and 34 or 38)
         meta.Size = UDim2.new(1, compact and -120 or -170, 0, 16)
-        local edit = Layout.Action(row, "", 1, 80, function() Editor.Open(app, i, true) end)
+        local edit = Layout.Action(row, "", 1, compact and 56 or 68, function() Editor.Open(app, i, true) end)
         edit.Name = "EditSellItem"
         edit.BackgroundTransparency = 1
-        edit.Size = UDim2.new(1, compact and -50 or -95, 1, 0)
+        edit.Size = UDim2.new(1, compact and -56 or -68, 1, 0)
         local switch = Components.Switch(row, item.enabled ~= false, function(value)
             item.enabled = value
-            window:RulesChanged()
+            window:SellRulesChanged()
             filter(false, true)
         end, app)
-        switch.Position = UDim2.new(1, compact and -10 or -59, 0.5, 0)
-        rows[#rows + 1] = { row = row, item = item, name = label,
-            text = (titleText .. " " .. (item.name or "") .. " " .. (item.uid or "") .. " " .. priceText):lower() }
+        switch.Position = UDim2.new(1, compact and -10 or -18, 0.5, 0)
+        rows[#rows + 1] = { row = row,
+            text = (titleText .. " " .. (item.name or "") .. " " .. (item.uid or "") .. " " .. meta.Text):lower() }
     end
 
     filter = function(_, keepScroll)

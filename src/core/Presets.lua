@@ -209,7 +209,7 @@ local function normalizeRows(rows, identityOnly, sell)
         return nil, "Expected an item array"
     end
     if #rows > MAX_RULES then
-        return nil, ("Watchlist limit is %d rules. Remove %d to continue."):format(MAX_RULES, #rows - MAX_RULES)
+        return nil, ("%s limit is %d rules. Remove %d to continue."):format(sell and "Sell list" or "Watchlist", MAX_RULES, #rows - MAX_RULES)
     end
     local result, seen = {}, {}
     for key in pairs(rows) do
@@ -225,7 +225,7 @@ local function normalizeRows(rows, identityOnly, sell)
         local name = clean(row.name, 80)
         local class = clean(row.class, 32)
         local uid = uuid(row.uid) or uuid(row.uuid)
-        local gems = Presets.Gems(row.maxGems)
+        local gems = if sell then nil else Presets.Gems(row.maxGems)
         local price = Presets.Gems(row.price)
         local tier, okTier = tierOf(row)
         local finish, okFinish = finishOf(row)
@@ -235,7 +235,8 @@ local function normalizeRows(rows, identityOnly, sell)
             or (row.name ~= nil and not name) or (row.class ~= nil and not class)
             or (row.uid ~= nil and (not uid or uuid(row.uid) ~= uid))
             or (row.uuid ~= nil and (not uid or uuid(row.uuid) ~= uid))
-            or (row.price ~= nil and not price)
+            or (sell and row.price ~= nil and not price)
+            or (sell and (row.partial == true or (not class and not uid and not tier)))
             or (tier and class and class:lower() ~= "pet")
             or (row.partial == true and (not name or uid ~= nil))
             or not okTier or not okFinish or not okVariants

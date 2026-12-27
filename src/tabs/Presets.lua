@@ -13,12 +13,14 @@ function PresetTab.Mount(page, services)
     local window = services.Window
     local colors = Theme.Colors
     local function apply(state, message, dirty)
-        state.AutoBuy, state.HopEnabled = false, false
+        state.AutoBuy, state.HopEnabled, state.SellEnabled = false, false, false
         if services.Scanner then
             services.Scanner:setState(state)
-            message ..= " Auto buy and auto hop paused."
+            message ..= " Auto buy, sell and hop paused."
         end
         services.State = state
+        if services.Selling then services.Selling:setState(state) end
+        services.ItemSell = nil
         services.TierDraft = nil
         services.ItemDraft, services.ItemIndex, services.ItemSource = nil, nil, nil
         window:SetLowDetail(state.LowDetail, true)
@@ -71,14 +73,14 @@ function PresetTab.Mount(page, services)
                 preview = result
                 preview.text = json.Text
                 local cap = result.state.SessionCap
-                summary.Text = ("%s  /  %d items  /  Session limit: %s"):format(
-                    result.name, #result.state.Items, cap == 0 and "None" or Layout.Amount(cap))
+                summary.Text = ("%s  /  %d buy  /  %d sell  /  Session limit: %s"):format(
+                    result.name, #result.state.Items, #result.state.SellItems, cap == 0 and "None" or Layout.Amount(cap))
                 button.Text = "Import"
                 return
             end
             if config.Profiles[preview.name] then reset() return end
             local state = preview.state
-            state.AutoBuy, state.HopEnabled = false, false
+            state.AutoBuy, state.HopEnabled, state.SellEnabled = false, false, false
             local ok, message = config:Save(preview.name, state, true)
             if not ok then services.Toasts:Push(message) return end
             refresh()
@@ -159,7 +161,7 @@ function PresetTab.Mount(page, services)
     local heading = Layout.Text(activeCard, config.Active, 27, colors.Text, true)
     heading.Position, heading.Size = UDim2.fromOffset(pad, pad+38), UDim2.new(1, -2*pad, 0, 38)
     local state = services.State
-    local description = ("%d rules  ·  %s  ·  %ss hop delay"):format(#state.Items, state.Mode == "List" and "Item list" or "Single item", state.HopDelay)
+    local description = ("%d buy  ·  %d sell  ·  %s  ·  %ss hop delay"):format(#state.Items, #state.SellItems, state.Mode == "List" and "Item list" or "Single item", state.HopDelay)
     local details = Layout.Text(activeCard, description, 13, colors.Muted, true)
     details.Position, details.Size = UDim2.fromOffset(pad, pad+80), UDim2.new(1, -2*pad, 0, 22)
     local actions = Layout.Row(activeCard, 42)
@@ -266,7 +268,7 @@ function PresetTab.Mount(page, services)
             local title = Layout.Text(card, key, 14, colors.Text, true)
             title.Position = UDim2.fromOffset(14, 8)
             title.Size = UDim2.new(1, -inset, 0, 20)
-            local hint = Layout.Text(card, ("%d items"):format(#config.Profiles[key].Items), 12, colors.Muted)
+            local hint = Layout.Text(card, ("%d buy  ·  %d sell"):format(#config.Profiles[key].Items, #config.Profiles[key].SellItems), 12, colors.Muted)
             hint.Position = UDim2.fromOffset(14, 30)
             hint.Size = UDim2.new(1, -inset, 0, 18)
             local function load()

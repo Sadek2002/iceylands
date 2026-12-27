@@ -126,9 +126,12 @@ beside search to see those rows. The default table only shows individual items.
 Notifications pop up in the bottom right for matches, purchases and hop events.
 They close after the configured duration or when you select **×**.
 
-New installations start with an empty list. Cold starts, loading a preset and
-importing JSON all pause Auto buy and Auto hop. Review the current rules and
-budget before enabling either setting.
+See [Auto Sell](docs/sell-feature-plan.md) for per-item pricing, full stacks and listing safeguards.
+
+New installations start with an empty list. To keep Auto buy or Auto hop
+after restarting Roblox, turn on the desired switches and save the active
+preset. Save again after switching them off to keep them off on restart.
+Manually loading a preset pauses automation. Importing creates a paused copy.
 
 In **Single Item**, click **Select item** or **Change** to choose an enabled
 watchlist item or tier. Search by name, ID, category or finish. Selecting a
@@ -258,7 +261,7 @@ if another launcher already runs Iceylands. It only applies to server switches
 in the current session. Reopening Roblox starts with it off, and importing or
 switching presets cannot enable it.
 
-A verified transfer between supported servers keeps Auto buy and Auto hop
+A verified transfer between supported servers keeps Auto buy, Auto sell and Auto hop
 as you set them, including when you use the in-game server menu. You can
 switch without saving the preset first. The transfer carries the active
 preset name, applied edits, watchlist, Single Item target, limits and session
@@ -270,11 +273,11 @@ opens the window or reads the saved session. The destination consumes a
 local transfer once for the same account within five minutes. If a regular
 hop returns to the original server, Auto hop rechecks listings and retries
 after the delay and cooldown. It prefers a different destination on retry.
-Unrelated same-server reloads stay paused. An invalid transfer, conflicting
-spending history or unresolved charge prevents automatic resumption. A fresh
-launch starts quietly with Auto hop and Auto buy off, even if the preset
-has them enabled. If transfer data is present but fails validation, a
-notification explains that automatic actions are paused.
+A cleared transfer marker keeps automation paused on reload. Invalid transfer
+data, conflicting spending history or an unresolved charge prevent resumption.
+On a fresh launch, the active account's saved Auto buy and Auto hop switches
+are restored only with usable rules and a valid spending session below its cap.
+Auto sell and automatic execution on transfer start off on a fresh launch.
 
 If a teleport fails and you stay in the current server, Auto hop resumes
 checking listings. It waits for the normal empty interval and cooldown before
@@ -382,7 +385,7 @@ URLs are excluded from presets, JSON exports and travel state.
 ## Presets
 
 **New preset** defaults to **Empty**. Choose **Settings** to retain preferences
-and spending limits without the watchlist or target. **Save as** starts with
+and spending limits without buy rules, sell rules or a target. **Save as** starts with
 **Full setup**, including your current edits. **Duplicate** copies the last
 saved version and leaves the active preset open. To replace another preset,
 use **Overwrite with current setup** on its row and confirm.
@@ -438,6 +441,8 @@ Run `lune run tests/webhooks.luau` for isolated webhook and storage tests.
 
 Run `lune run tests/lowdetail.luau` for restoration, failure handling and camera swaps.
 Run `lune run tests/performance.luau` to check the sampler with synthetic frame data.
+
+Run `lune run tests/selling.luau` for offline pricing, capacity and cancellation tests.
 
 Run `lune run tests/presets.luau` for JSON, persistence and validation tests.
 Run `lune run tests/ui.luau` to exercise the UI with simulated input and local

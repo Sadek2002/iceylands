@@ -65,7 +65,7 @@ function Chrome.mount(window, frame, name, onAlerts)
     local wash = light(frame, Color3.fromRGB(32, 59, 89), 0.14)
     wash.ImageRectOffset, wash.ImageRectSize = Vector2.new(0, 157), Vector2.new(256, 99)
     local rail = surface(frame, "Sidebar")
-    local quick = quickControls(rail, window, app)
+    window.QuickControls = quickControls(rail, window, app)
     local cap = Layout.Row(rail, 20)
     cap.Name = "RailCap"
     cap.BackgroundColor3, cap.BackgroundTransparency = colors.Chrome, 0
@@ -203,10 +203,8 @@ function Chrome.mount(window, frame, name, onAlerts)
         edge.Size = wide and UDim2.new(0, 1, 1, 0) or UDim2.new(1, 0, 0, 1)
         edge.Position = wide and UDim2.new(1, -1, 0, 0) or UDim2.fromOffset(0, 0)
         presets.Visible = wide
-        quick.Visible = wide and app.SnipingTab ~= nil and height >= 560
-        quick.Position = UDim2.fromOffset(15, short and 226 or 308)
         tabArea.Position = wide and UDim2.fromOffset(15, short and 8 or 25) or UDim2.fromOffset(4, 6)
-        tabArea.Size = wide and UDim2.new(1, -30, 0, short and 212 or 268) or UDim2.new(1, -8, 0, 53)
+        tabArea.Size = UDim2.new(1, -8, 0, 53)
         tabs.Padding = UDim.new(0, wide and not short and 6 or 2)
         tabs.FillDirection = wide and Enum.FillDirection.Vertical or Enum.FillDirection.Horizontal
         window.Origin = UDim2.fromOffset(left + pad, y)

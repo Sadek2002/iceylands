@@ -215,6 +215,13 @@ function Window:SetDirty(dirty)
     self.Save:FindFirstChild("SaveIcon").ImageColor3 = self.Save.TextColor3
 end
 
+function Window:SellRulesChanged()
+    local app = self.Services
+    if app.Selling then app.Selling:setState(app.State) end
+    self:SetDirty(true)
+    self:Refresh()
+end
+
 function Window:RulesChanged()
     local app = self.Services
     Presets.linkSingle(app.State)
@@ -364,9 +371,19 @@ end
 function Window:Arrange()
     local count = 0
     for _ in pairs(self.Tabs) do count += 1 end
+    local tabHeight = self.Short and 40 or 46
+    local quick = self.QuickControls
+    quick.Visible = false
+    if self.Wide then
+        local height = count * tabHeight + math.max(0, count - 1) * self.Navigation.Padding.Offset
+        self.TabArea.Size = UDim2.new(1, -30, 0, height)
+        local y = self.TabArea.Position.Y.Offset + height + 10
+        quick.Position = UDim2.fromOffset(15, y)
+        quick.Visible = self.Services.SnipingTab ~= nil and y + quick.Size.Y.Offset + 121 <= self.Height + self.Rail.Size.Y.Offset
+    end
     for _, tab in pairs(self.Tabs) do
         local side = self.Wide
-        tab.Button.Size = side and UDim2.new(1, 0, 0, self.Short and 40 or 46) or UDim2.new(1 / count, -2, 0, 53)
+        tab.Button.Size = side and UDim2.new(1, 0, 0, tabHeight) or UDim2.new(1 / count, -2, 0, 53)
         tab.Button.TextSize = side and 14 or self.Compact and 11 or 13
         tab.Button.TextXAlignment = side and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center
         tab.Padding.PaddingLeft = UDim.new(0, side and 49 or 0)
@@ -430,6 +447,12 @@ function Window:SelectTab(name)
     local tab = assert(self.Tabs[name], name)
     local switching = self.Selected and self.Selected ~= name
     self.OnHopStopped, self.ScanLabel = nil, nil
+    local app = self.Services
+    if (name == "Sell" or name == "Items") and app.ItemDraft and (app.ItemSell == true) ~= (name == "Sell") then
+        app.ItemDraft, app.ItemSource, app.ItemIndex, app.ItemSell = nil, nil, nil, nil
+        app.MultiFinish, app.Picking, app.PickerQuery = nil, nil, nil
+    end
+    if name == "Sell" then app.TierDraft = nil end
     self.Selected = name
     self.SyncAutomation = nil
     local editing = (name == "Items" or name == "Sell") and (self.Services.ItemDraft or self.Services.TierDraft)

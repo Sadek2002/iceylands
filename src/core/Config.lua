@@ -149,7 +149,7 @@ function Config.new(userId)
             self.Profiles = data.profiles
             if self.Warning then
                 for _, profile in pairs(self.Profiles) do
-                    profile.AutoBuy, profile.HopEnabled = false, false
+                    profile.AutoBuy, profile.HopEnabled, profile.SellEnabled = false, false, false
                 end
             end
         end
@@ -198,11 +198,11 @@ function Config:Create(name, source, mode)
         local copy, err = validate(source)
         if not copy then return nil, err end
         state = copy
-        if mode == "Settings" then state.Items, state.Single = {}, nil end
+        if mode == "Settings" then state.Items, state.SellItems, state.Single = {}, {}, nil end
     elseif mode ~= "Empty" then
         return nil, "Select a starting point."
     end
-    state.AutoBuy, state.HopEnabled = false, false
+    state.AutoBuy, state.HopEnabled, state.SellEnabled = false, false, false
     local ok, message = self:Save(name, state)
     if not ok then return nil, message end
     return state
