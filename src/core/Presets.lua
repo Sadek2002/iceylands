@@ -9,10 +9,18 @@ Presets.Plazas = {
     Pro = tostring(Constants.PlaceIds.Pro),
 }
 
-Presets.Limits = {
-    ScanInterval = { 0.5, 30, 0.1 },
+Presets.AlertTones = { "Ping 17", "Ping 19", "Ping 3" }
+local previousTones = { Frost = "Ping 17", Ripple = "Ping 19", Glimmer = "Ping 3" }
+
+local legacyLimits = {
+    ScanInterval = { 0.1, 30, 0.1 },
     HopCooldown = { 0, 120, 1 },
     HopDelay = { 0.5, 630, 0.5 },
+}
+Presets.Limits = {
+    ScanInterval = { 0.5, 5, 0.1 },
+    HopCooldown = { 0.5, 10, 0.5 },
+    HopDelay = { 0.5, 60, 0.5 },
     MaxTriesPerListing = { 1, 10, 1 },
     ToastDuration = { 2, 20, 1 },
     Reserve = { 0, 1e12, 1000 },
@@ -30,6 +38,7 @@ function Presets.Defaults()
         MaxTriesPerListing = 6,
         ToastDuration = 6,
         ToastSounds = false,
+        AlertTone = Presets.AlertTones[1],
         LowDetail = false,
         Motion = true,
         Mode = "List",
@@ -38,6 +47,8 @@ function Presets.Defaults()
         Reserve = 0,
         SessionCap = 0,
         Items = {},
+        SellEnabled = false,
+        SellItems = {},
     }
 end
 
@@ -184,6 +195,17 @@ local function tierOf(row)
     return row.tier, true
 end
 
+function Presets.RapOffset(value)
+    if type(value) == "string" then value = tonumber(value:match("^%s*([+-]?%d+)%%?%s*$") or "") end
+    if type(value) == "number" and value % 1 == 0 and value >= -99 and value <= 100 then return value end
+end
+
+function Presets.RapPrice(average, adjustment)
+    local rap, percent = Presets.Gems(average), Presets.RapOffset(adjustment)
+    if not rap or not percent then return nil end
+    return Presets.Gems(math.round(rap * (100 + percent) / 100))
+end
+
 function Presets.Draft(item)
     local draft = table.clone(item)
     if item.variants then draft.variants = table.clone(item.variants) end
@@ -202,12 +224,12 @@ function Presets.RuleKey(row)
     return itemKey(row.uid, row.tier, row.class, row.name, row.partial, row.finish, row.variants)
 end
 
-local function normalizeRows(rows, identityOnly)
+local function normalizeRows(rows, identityOnly, sell)
     if type(rows) ~= "table" then
         return nil, "Expected an item array"
     end
     if #rows > MAX_RULES then
-        return nil, ("Watchlist limit is %d rules. Remove %d to continue."):format(MAX_RULES, #rows - MAX_RULES)
+        return nil, ("%s limit is %d rules. Remove %d to continue."):format(sell and "Sell list" or "Watchlist", MAX_RULES, #rows - MAX_RULES)
     end
     local result, seen = {}, {}
     for key in pairs(rows) do
@@ -223,15 +245,20 @@ local function normalizeRows(rows, identityOnly)
         local name = clean(row.name, 80)
         local class = clean(row.class, 32)
         local uid = uuid(row.uid) or uuid(row.uuid)
-        local gems = Presets.Gems(row.maxGems)
+        local gems = if sell then nil else Presets.Gems(row.maxGems)
+        local price = Presets.Gems(row.price)
+        local offset = sell and Presets.RapOffset(row.rapPercent) or nil
         local tier, okTier = tierOf(row)
         local finish, okFinish = finishOf(row)
         local variants, okVariants = variantsOf(row)
-        if (not identityOnly and not gems) or not (uid or name or tier) or (row.partial ~= nil and type(row.partial) ~= "boolean")
+        if (not identityOnly and not sell and not gems) or not (uid or name or tier) or (row.partial ~= nil and type(row.partial) ~= "boolean")
             or (row.enabled ~= nil and type(row.enabled) ~= "boolean")
             or (row.name ~= nil and not name) or (row.class ~= nil and not class)
             or (row.uid ~= nil and (not uid or uuid(row.uid) ~= uid))
             or (row.uuid ~= nil and (not uid or uuid(row.uuid) ~= uid))
+            or (sell and row.price ~= nil and not price)
+            or (sell and row.rapPercent ~= nil and (not offset or price or row.rap ~= nil))
+            or (sell and (row.partial == true or (not class and not uid and not tier)))
             or (tier and class and class:lower() ~= "pet")
             or (row.partial == true and (not name or uid ~= nil))
             or not okTier or not okFinish or not okVariants
@@ -253,15 +280,19 @@ local function normalizeRows(rows, identityOnly)
             return nil, "Invalid RAP for item " .. i
         end
         result[i] = { name = name, uid = uid, class = class, tier = tier, finish = finish, rap = rap,
-            variants = variants, maxGems = gems, partial = row.partial or nil,
-            enabled = row.enabled ~= false,
+            variants = variants, maxGems = gems, price = sell and price or nil, rapPercent = offset, partial = row.partial or nil,
+            enabled = row.enabled ~= false and (not sell or price ~= nil or offset ~= nil),
             groupPaused = (tier and row.enabled == false and row.groupPaused == true) or nil }
     end
     return result
 end
 
 function Presets.Items(rows)
-    return normalizeRows(rows, false)
+    return normalizeRows(rows, false, false)
+end
+
+function Presets.SellItems(rows)
+    return normalizeRows(rows, false, true)
 end
 
 function Presets.selectable(rule)
@@ -350,7 +381,7 @@ function Presets.Validate(data)
     end
     -- Old profiles had a separate 45s idle gate and a 3s countdown.
     -- Keep an explicitly adjusted delay when the gate was left at its default.
-    -- Otherwise preserve the old total, including custom long waits.
+    -- Otherwise migrate the combined wait within the current slider range.
     if data.HopScanInterval ~= nil then
         local idle, delay = data.HopScanInterval, data.HopDelay
         if type(idle) ~= "number" or idle < 1 or idle > 600 or idle % 1 ~= 0 then
@@ -372,6 +403,12 @@ function Presets.Validate(data)
                 return nil, err
             end
             state.Items = items
+        elseif key == "SellItems" then
+            local items, err = Presets.SellItems(value)
+            if not items then
+                return nil, err
+            end
+            state.SellItems = items
         elseif key == "Mode" then
             if value ~= "Single" and value ~= "List" then
                 return nil, "Invalid mode"
@@ -393,16 +430,21 @@ function Presets.Validate(data)
             if not state.PlaceId then
                 return nil, "Invalid place ID"
             end
+        elseif key == "AlertTone" then
+            value = previousTones[value] or value
+            if not table.find(Presets.AlertTones, value) then return nil, "Invalid alert tone" end
+            state.AlertTone = value
         elseif key == "ToggleKey" then
             if type(value) ~= "string" or not value:match("^%w+$") or #value > 40 then
                 return nil, "Invalid key"
             end
             state.ToggleKey = value
         elseif range then
-            -- Migrate legacy intervals that already ran at the half-second floor.
-            if key == "ScanInterval" and type(value) == "number" and value >= 0.1 and value < 0.5
-                and math.abs(value * 10 - math.round(value * 10)) < 1e-6 then
-                value = 0.5
+            -- Preserve existing presets while migrating old slider endpoints.
+            local old = legacyLimits[key]
+            if old and type(value) == "number" and value >= old[1] and value <= old[2]
+                and math.abs(value / old[3] - math.round(value / old[3])) < 1e-6 then
+                value = math.clamp(value, range[1], range[2])
             end
             if type(value) ~= "number" or not (value >= range[1] and value <= range[2])
                 or math.abs(value / range[3] - math.round(value / range[3])) > 1e-6 then

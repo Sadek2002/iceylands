@@ -1,0 +1,23 @@
+[
+  {
+    "name": "Ping 17",
+    "take": 17,
+    "generation_id": "fJWZ8wMiPCF7gsDr7Frb",
+    "model": "eleven_text_to_sound_v2",
+    "file": "alert-ping-17-v1.mp3"
+  },
+  {
+    "name": "Ping 19",
+    "take": 19,
+    "generation_id": "foEbyVZ5kErXGKaCXF3z",
+    "model": "eleven_text_to_sound_v2",
+    "file": "alert-ping-19-v1.mp3"
+  },
+  {
+    "name": "Ping 3",
+    "take": 3,
+    "generation_id": "SV1OuGfEFC2QNyhHBSxv",
+    "model": "eleven_text_to_sound_v2",
+    "file": "alert-ping-3-v1.mp3"
+  }
+]

@@ -126,6 +126,7 @@ assert(a.launches == 0)
 -- Exercise the previous UI transfer format on the first change.
 local legacy = serde.decode("json", transfer)
 legacy.autoExecute = nil
+legacy.state.SellEnabled, legacy.state.SellItems = nil, nil
 assert(not legacy.state.Single.maxGems)
 legacy.state.Single.maxGems = 50000
 legacy.state.LowDetail = nil
@@ -133,25 +134,27 @@ legacy.state.IncludeWatchlist = nil
 legacy.state.HopScanInterval = 45
 transfer = serde.encode("json", legacy)
 local b = open("b", pro)
-assert(not b.AutoExecute)
+assert(not b.AutoExecute and not b.State.SellEnabled and #b.State.SellItems == 0)
 assert(not b.warning and b.State.AutoBuy and b.State.HopEnabled)
 assert(b.Config.Active == "Watch" and b.Window.Dirty and b.LowDetail and b.State.LowDetail)
 assert(b.State.Mode == "Single" and b.State.Single.maxGems == 25000 and b.State.Single == b.State.Items[2])
 assert(b.State.IncludeWatchlist == false, "legacy sessions retain their target-only scope")
 assert(b.State.Items[1].name == "Egg" and not b.State.Items[1].enabled)
 assert(b.State.Reserve == 100000 and b.State.SessionCap == 50000)
-assert(b.State.HopCooldown == 17 and b.State.HopDelay == 7 and b.State.HopScanInterval == nil)
+assert(b.State.HopCooldown == 10 and b.State.HopDelay == 7 and b.State.HopScanInterval == nil)
 assert(b.Scanner.sessionSpend == 20000 and b.Scanner.session:balance(150000) == 130000)
 assert(b.Scanner.state == b.State and disk[b.Config.Path] == saved)
 assert(b.Scanner.session:reserve(10000) and b.Scanner.session:settle(true, 130000))
 b.State.AutoBuy = false
 b.State.IncludeWatchlist = true
 b.AutoExecute = true
+b.State.SellEnabled = true
+b.State.SellItems = { { class = "Egg", name = "Egg", price = 123 } }
 depart(b, pro)
 b.Player.OnTeleport.fire(phases.InProgress, pro)
 assert(b.launches == 1, "duplicate phase must not relaunch twice")
 local c = open("c", pro)
-assert(c.AutoExecute)
+assert(c.AutoExecute and c.State.SellEnabled and c.State.SellItems[1].price == 123)
 assert(c.State.LowDetail and not c.State.AutoBuy and c.State.HopEnabled and c.Scanner.sessionSpend == 30000)
 assert(c.State.IncludeWatchlist)
 c.State.IncludeWatchlist = false
@@ -250,8 +253,33 @@ local invalid = open("invalid", normal, 77)
 paused(invalid)
 assert(invalid.warning and transfer == "", "invalid transfer data should warn once and be cleared")
 transfer = nil
+do
+    local restart = open("before-restart", normal, 97)
+    restart.State.Mode = "List"
+    restart.State.Items = { { class = "Egg", name = "Egg", maxGems = 50 } }
+    restart.State.AutoBuy, restart.State.HopEnabled, restart.State.SellEnabled = true, true, true
+    assert(restart.Config:Save("Restart", restart.State))
+    local nextLaunch = open("restart", normal, 97)
+    assert(nextLaunch.State.AutoBuy and nextLaunch.State.HopEnabled and not nextLaunch.State.SellEnabled)
+    assert(not nextLaunch.warning and not nextLaunch.AutoExecute)
+    assert(nextLaunch.Config:SaveStartup(true))
+    assert(open("remember-setting", normal, 97).AutoExecute)
+    assert(not open("other-setting", normal, 98).AutoExecute)
+    assert(nextLaunch.Scanner.session:reserve(10))
+    paused(open("pending-restart", normal, 97))
+    paused(open("other-account", normal, 98))
+    assert(nextLaunch.Scanner.session:settle(true, 100))
+    nextLaunch.State.SessionCap = 1000
+    assert(nextLaunch.Config:Save("Restart", nextLaunch.State))
+    assert(nextLaunch.Scanner.session:reserve(990) and nextLaunch.Scanner.session:settle(true, 2000))
+    paused(open("at-cap", normal, 97))
+    nextLaunch.State.SessionCap = 0
+    nextLaunch.State.Items = {}
+    assert(nextLaunch.Config:Save("Restart", nextLaunch.State))
+    paused(open("empty-restart", normal, 97))
+end
 local fresh = open("fresh", normal, 77)
-paused(fresh)
+assert(fresh.State.HopEnabled and not fresh.State.AutoBuy and not fresh.State.SellEnabled)
 assert(fresh.Config.Profiles.Menu.HopEnabled, "startup should preserve the saved preset")
 assert(not fresh.warning and not fresh.Window.Dirty, "a fresh launch should be quiet")
 fresh.State.HopEnabled = true

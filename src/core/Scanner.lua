@@ -84,6 +84,11 @@ local function exclusive(self, fn)
     return value, reason
 end
 
+-- Keep a listing request and a purchase or departure mutually exclusive.
+function Scanner:withListingLock(callback)
+    return exclusive(self, callback)
+end
+
 function Scanner:resetSession()
     return exclusive(self, function()
         if self.state and self.state.AutoBuy then return false, "Switch to Manual first." end

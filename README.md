@@ -118,17 +118,21 @@ beside search to see those rows. The default table only shows individual items.
   become available later without a restart.
 - Select a row to edit it. Wide windows open a side panel. Phones open the editor full screen.
   Apply or cancel your changes, or confirm removal to delete an item.
-- **Save preset** in the sidebar saves the current list and settings to the active
-  preset. Unapplied drafts are excluded.
+- **Save preset** stores applied Watchlist, Sniping and Sell edits. Settings,
+  Budget and Quick controls save immediately without including pending rule
+  changes. Text fields commit on Enter or when you leave the field.
 
 ## Sniping
 
 Notifications pop up in the bottom right for matches, purchases and hop events.
-They close after the configured duration or when you select **×**.
+They close after the configured duration.
 
-New installations start with an empty list. Cold starts, loading a preset and
-importing JSON all pause Auto buy and Auto hop. Review the current rules and
-budget before enabling either setting.
+See [Auto Sell](docs/sell-feature-plan.md) for per-item pricing, full stacks and listing safeguards.
+
+New installations start with an empty list. To keep Auto buy or Auto hop
+after restarting Roblox, turn on the desired switches and save the active
+preset. Quick controls save just the switch you change.
+Manually loading a preset pauses automation. Importing creates a paused copy.
 
 In **Single Item**, click **Select item** or **Change** to choose an enabled
 watchlist item or tier. Search by name, ID, category or finish. Selecting a
@@ -162,16 +166,18 @@ rule in Item List, depending on the active mode. Partial rules count only in
 Manual mode. Clearing the last usable target or switching to a mode without
 one turns Auto hop off and cancels its countdown. Enable it again when ready.
 
+**Timing** allows a 0.5–5 second scan interval, 0.5–60 second hop delay,
+0.5–10 second retry cooldown and 1–10 attempts per listing. Older settings
+outside these ranges move to the nearest endpoint.
 **Hop delay** defaults to seven seconds when all visible booths are ready.
 Auto hop checks every 0.5 seconds, even while
 a server lookup or purchase is waiting for a response. These extra checks
 are read-only. Only one purchase or hop can be in flight. A busy client can
 still delay an individual check.
 
-**Booth coverage** appears in Sniping and below the minimized stop button.
+**Booth coverage** appears in the header and below the minimized stop button.
 The count includes booths with at least one readable listing and completely
 loaded empty booths. A partial read shows the number of offers checked.
-Sniping shows the first loading issue seen in that pass.
 
 When a listing lacks a category, the scanner waits for the Pet and Egg
 directories and checks the exact item ID against the loaded catalog.
@@ -236,7 +242,7 @@ Both automatic routes recheck coverage and matches after looking up a
 destination. A new match or a change between complete and partial coverage
 cancels departure and starts a fresh wait on the next empty scan. The countdown
 warning fits inside the delay. Cooldown runs concurrently with the empty
-wait. **Hop now** remains a manual override if a booth never finishes loading.
+wait.
 
 Drag the slider or type seconds in half-second steps. When loading older
 profiles with the original 45-second idle setting and an edited, positive
@@ -255,10 +261,10 @@ terminal first and uses the regular route on a miss.
 
 **Settings → Server changes → Auto-execute** is off by default. Leave it off
 if another launcher already runs Iceylands. It only applies to server switches
-in the current session. Reopening Roblox starts with it off, and importing or
-switching presets cannot enable it.
+and never starts Iceylands on launch. This account preference is saved
+separately from shared presets and cannot be enabled by importing one.
 
-A verified transfer between supported servers keeps Auto buy and Auto hop
+A verified transfer between supported servers keeps Auto buy, Auto sell and Auto hop
 as you set them, including when you use the in-game server menu. You can
 switch without saving the preset first. The transfer carries the active
 preset name, applied edits, watchlist, Single Item target, limits and session
@@ -270,11 +276,11 @@ opens the window or reads the saved session. The destination consumes a
 local transfer once for the same account within five minutes. If a regular
 hop returns to the original server, Auto hop rechecks listings and retries
 after the delay and cooldown. It prefers a different destination on retry.
-Unrelated same-server reloads stay paused. An invalid transfer, conflicting
-spending history or unresolved charge prevents automatic resumption. A fresh
-launch starts quietly with Auto hop and Auto buy off, even if the preset
-has them enabled. If transfer data is present but fails validation, a
-notification explains that automatic actions are paused.
+A cleared transfer marker keeps automation paused on reload. Invalid transfer
+data, conflicting spending history or an unresolved charge prevent resumption.
+On a fresh launch, the active account's saved Auto buy and Auto hop switches
+are restored only with usable rules and a valid spending session below its cap.
+Auto sell and automatic execution on transfer start off on a fresh launch.
 
 If a teleport fails and you stay in the current server, Auto hop resumes
 checking listings. It waits for the normal empty interval and cooldown before
@@ -283,8 +289,7 @@ trying again.
 ## Budget
 
 **Minimum gem reserve** sets the minimum remaining balance. **Maximum session spending** caps spending
-across the session. Enter **0** to remove the cap. Select **Apply limits** to
-commit both values.
+across the session. Enter **0** to remove the cap. Each field saves when you leave it.
 Budget denials do not count as attempts. Switching presets does not clear
 confirmed spending. Only an explicit positive confirmation counts as success.
 
@@ -306,21 +311,24 @@ before resetting anything. A pause can happen before the first booth scan.
 
 ## Notifications and Discord webhooks
 
-Bottom-right notifications stay visible when the window is minimized. Tap the bell or open
-**Settings → View alerts** for up to 40 recent updates in this plaza.
-Use **Settings → Notifications → Play sound** to hear the built-in Roblox
-tone even when **Alert sounds** is off. The preview leaves the toggle and
+Bottom-right notifications stay visible when the window is minimized. Tap
+the header bell for up to 40 recent updates in this plaza.
+In **Settings → Notifications**, choose **Ping 17** (default), **Ping 19** or **Ping 3**.
+Select **Play sound** to listen even when **Alert sounds** is off. Clients
+without custom audio support use a built-in tone. The preview leaves the toggle and
 alert history unchanged and sends no webhook.
 
 **Settings → Discord webhooks → Configure** offers four independent routes.
 All start off. Paste a Discord webhook URL and enable the event. You can also
-turn it on first and then paste the URL. Changes apply immediately. Switch the
-event off to replace its destination. **Show** reveals the current URL for 15
-seconds. **Hide** or minimizing the window conceals it immediately.
+turn it on first and then paste the URL. Paste over a saved destination even
+while the event is on. Invalid edits keep the previous URL. Disabling an
+event keeps the URL for reuse. To remove it, select **Show**, clear the text
+and leave the field. **Show** reveals a saved URL for 15 seconds. **Hide**
+or minimizing the window conceals it immediately.
 
-Check the account shown at the top. **Show Roblox username** adds the
-full @username to purchase receipts and hourly reports for this account.
-It starts off. Warnings and item finds stay anonymous.
+The account selector controls the username on receipts and hourly reports.
+**Off** omits it, **Hidden** sends it under a Discord spoiler anyone can reveal,
+and **Visible** shows it in the heading. Warnings and item finds omit it.
 
 **Hourly summary** sends a separate report for each enabled account shortly
 after each clock hour while Iceylands is running. Paste a separate URL or
@@ -341,7 +349,7 @@ workspace with priced purchases that hour. Ties share a rank. Each report
 omits other accounts' names. Changing the summary destination starts a new
 history. Reports are best effort and do not replay a backlog after downtime.
 
-**Send test** posts the displayed sample to the configured channel with a
+**Send test** posts a sample to the configured channel with a
 `[TEST]` label. It never triggers a purchase or changes a setting. **Delivered**
 means Discord returned a message ID. The status shows rejected URLs and
 connection errors. Delivery requires a client with HTTP request support.
@@ -374,15 +382,16 @@ Only public asset IDs go to Roblox's thumbnail service. If the lookup fails,
 the card still goes to Discord without its thumbnail. Warnings cover hop notices,
 budget issues and failures. No seller, server or numeric account IDs are sent.
 
-URLs are secrets. By default they last only until leaving the server. With
-file support, **Remember on device** stores URLs in plaintext in an account-specific
-file under `Iceylands/`. Turn it off to clear that file's contents.
+URLs are secrets. On a new setup with file support, **Remember on device**
+defaults on and stores enabled and disabled URLs in plaintext in an
+account-specific file under `Iceylands/`. Turn it off to clear the file's
+contents and keep URLs only in the current session.
 URLs are excluded from presets, JSON exports and travel state.
 
 ## Presets
 
 **New preset** defaults to **Empty**. Choose **Settings** to retain preferences
-and spending limits without the watchlist or target. **Save as** starts with
+and spending limits without buy rules, sell rules or a target. **Save as** starts with
 **Full setup**, including your current edits. **Duplicate** copies the last
 saved version and leaves the active preset open. To replace another preset,
 use **Overwrite with current setup** on its row and confirm.
@@ -438,6 +447,8 @@ Run `lune run tests/webhooks.luau` for isolated webhook and storage tests.
 
 Run `lune run tests/lowdetail.luau` for restoration, failure handling and camera swaps.
 Run `lune run tests/performance.luau` to check the sampler with synthetic frame data.
+
+Run `lune run tests/selling.luau` for offline pricing, capacity and cancellation tests.
 
 Run `lune run tests/presets.luau` for JSON, persistence and validation tests.
 Run `lune run tests/ui.luau` to exercise the UI with simulated input and local

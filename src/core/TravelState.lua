@@ -42,9 +42,27 @@ end
 
 local function take(services)
     local text = Teleport:GetTeleportSetting(KEY)
-    if text == nil or text == "" then
+    if text == nil then
+        -- A new client has no transfer marker. Only resume the active
+        -- account's saved switches after checking its rules and ledger.
+        local config, state = services.Config, services.State
+        local saved = config.Profiles[config.Active]
+        if config.Warning or not saved or not (saved.AutoBuy or saved.HopEnabled) then return false end
+        local session = services.Scanner.session
+        if session:blocked(state.SessionCap) or (state.SessionCap > 0 and session.spent >= state.SessionCap) then
+            return false, "Automatic actions paused. Check session spending."
+        end
+        state.AutoBuy = saved.AutoBuy == true
+        local reason = Targets.blockReason(state)
+        if reason then
+            state.AutoBuy = false
+            return false, "Automatic actions paused. " .. reason
+        end
+        state.HopEnabled = saved.HopEnabled == true
         return false
     end
+    -- A consumed or deliberately cleared transfer is a same-client reload.
+    if text == "" then return false end
     clear()
     local data = Http:JSONDecode(text)
     assert(type(data.source) == "string" and data.source ~= "")
@@ -65,6 +83,11 @@ local function take(services)
     if data.state.IncludeWatchlist == nil then
         data.state.IncludeWatchlist = data.state.Mode ~= "Single"
     end
+    -- Pre-Sell transfers have neither field. Reject incomplete new transfers.
+    if data.state.SellEnabled == nil and data.state.SellItems == nil then
+        data.state.SellEnabled, data.state.SellItems = false, {}
+    end
+    if data.state.AlertTone == nil then data.state.AlertTone = Presets.AlertTones[1] end
     -- A partial copy must never silently inherit zero spending limits.
     for key in pairs(Presets.Defaults()) do
         assert(data.state[key] ~= nil)
@@ -97,10 +120,13 @@ local function take(services)
 end
 
 function TravelState.restore(services)
-    services.AutoExecute = false
-    services.State.AutoBuy, services.State.HopEnabled = false, false
+    services.AutoExecute = services.Config.AutoExecute == true and services.QueueRelaunch ~= nil
+    services.State.AutoBuy, services.State.HopEnabled, services.State.SellEnabled = false, false, false
     local ok, dirty, warning = pcall(take, services)
-    if not ok then return false, PAUSED end
+    if not ok then
+        services.State.AutoBuy, services.State.HopEnabled, services.State.SellEnabled = false, false, false
+        return false, PAUSED
+    end
     return dirty, warning
 end
 

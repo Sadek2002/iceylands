@@ -47,7 +47,7 @@ roblox.implementMethod("Instance", "GetPropertyChangedSignal", signal)
 local input = roblox.Instance.new("Folder")
 local plays = 0
 roblox.implementMethod("Sound", "Play", function(sound)
-    assert(sound.SoundId == "rbxasset://sounds/volume_slider.ogg")
+    assert(sound.SoundId == "rbxasset://sounds/electronicpingshort.wav" or sound.SoundId == "rbxassetid://8844")
     assert(math.abs(sound.Volume - 0.35) < 0.001 and sound.TimePosition == 0)
     plays += 1
 end)
@@ -361,6 +361,11 @@ do
         assert(cap.BorderSizePixel == 0, "the rail cap must not draw a line through the tab icons")
         assert(window.Tabs.Items.Button.Text == "Watchlist")
         assert(window.Tabs.Items.Icon:IsA("ImageLabel"))
+        if window.Wide and window.QuickControls.Visible then
+            local quick = window.QuickControls
+            assert(quick.Position.Y.Offset >= window.TabArea.Position.Y.Offset + window.TabArea.Size.Y.Offset)
+            assert(quick.Position.Y.Offset + quick.Size.Y.Offset <= window.Height + window.Rail.Size.Y.Offset - 113)
+        end
         if size[1] == 1440 then
             assert(window.Width == 1160 and window.Height == 790)
             assert(window.Origin == roblox.UDim2.fromOffset(240,100))
@@ -410,6 +415,8 @@ do
     local quickBuy = window.Frame:FindFirstChild("QuickAutoBuy", true)
     quickHop.Activated.fire()
     quickBuy.Activated.fire()
+    assert(config.Profiles.Default.AutoBuy and config.Profiles.Default.HopEnabled)
+    assert(#config.Profiles.Default.Items == 0, "Quick controls cannot store pending rules")
     assert(app.State.AutoBuy and app.State.HopEnabled)
     for _, title in ipairs({ "Auto hop", "Auto buy" }) do
         local row = find("TextLabel", title, window.Content).Parent
@@ -418,6 +425,7 @@ do
         button.Activated.fire()
     end
     assert(not app.State.AutoBuy and not app.State.HopEnabled)
+    assert(config.Profiles.Default.AutoBuy and config.Profiles.Default.HopEnabled, "Sniping changes need Save preset")
     assert(quickBuy:FindFirstChildOfClass("Frame").Position.X.Scale == 0)
     assert(quickHop:FindFirstChildOfClass("Frame").Position.X.Scale == 0)
     click("Settings")
@@ -446,33 +454,9 @@ do
     click("Watchlist")
 end
 
--- Keep rows across display refreshes, skip minimized work and abandon stale reads.
-do
-    local previous = cache["src/core/Booths.lua"]
-    local calls, suspend = 0, false
-    cache["src/core/Booths.lua"] = { readyListings = function()
-        calls += 1
-        if suspend then coroutine.yield() end
-        return { { name = "Mock", diamondCost = calls * 1000, amount = 1 } }
-    end }
-    click("Sniping")
-    local thread = latestThread
-    local first = label("Mock  •  1K")
-    window:Toggle()
-    assert(coroutine.resume(thread) and calls == 1)
-    window:Toggle()
-    assert(coroutine.resume(thread) and calls == 2)
-    assert(first == label("Mock  •  2K"))
-    app.Scanner = { preview = { { name = "Glitter Egg", diamondCost = 156e6, amount = 4 } } }
-    assert(coroutine.resume(thread) and calls == 2 and first == label("Glitter Egg x4  •  156M each  /  624M total"))
-    app.Scanner = nil
-    suspend = true
-    assert(coroutine.resume(thread))
-    click("Watchlist")
-    assert(coroutine.resume(thread))
-    assert(coroutine.resume(thread) and coroutine.status(thread) == "dead")
-    cache["src/core/Booths.lua"] = previous
-end
+click("Sniping")
+assert(not pcall(label, "Current plaza"))
+click("Watchlist")
 find("TextButton", "RAP")
 label("No RAP")
 do
@@ -524,6 +508,76 @@ do
     table.remove(app.State.Items, 2)
     table.clear(rapPrices)
     window:SelectTab("Items")
+end
+-- Sell tab: enable switch, a priced row through the shared editor, a RAP
+-- adjustment row, per-row toggles, search filtering and removal.
+do
+    window:SelectTab("Sell")
+    assert(not app.State.SellEnabled and #app.State.SellItems == 0)
+    assert(label("No sell items yet. Add one to list it automatically."))
+    local search = assert(gui:FindFirstChild("SellSearch", true))
+    local add = assert(gui:FindFirstChild("NewSellItem", true))
+    assert(search.Position.Y.Offset >= add.Parent.Size.Y.Offset)
+    assert(search.Position.Y.Offset + search.Size.Y.Offset <= gui:FindFirstChild("SellTable", true).Position.Y.Offset)
+    gui:FindFirstChild("SellEnabled", true).Activated.fire()
+    assert(app.State.SellEnabled)
+    gui:FindFirstChild("NewSellItem", true).Activated.fire()
+    typeText(assert(gui:FindFirstChild("CatalogSearch", true)), "robot")
+    assert(delayed[#delayed].seconds == 0.12)
+    delayed[#delayed].run()
+    find("TextLabel", "Robot", gui:FindFirstChild("Inspector", true)).Parent.Activated.fire()
+    label("Add sell item")
+    assert(label("Price per unit").Parent.Visible and not label("RAP adjustment (%)   •   −5 below, +5 above").Parent.Visible)
+    click("Live RAP")
+    assert(not label("Price per unit").Parent.Visible and label("RAP adjustment (%)   •   −5 below, +5 above").Parent.Visible)
+    click("Fixed price")
+    window:SelectTab("Sell")
+    assert(label("Price per unit").Parent.Visible)
+    fill("Price per unit", "22M")
+    fill("RAP", "24M")
+    click("Add sell item", gui:FindFirstChild("EditorSheet", true))
+    label("Price below RAP")
+    assert(#app.State.SellItems == 0)
+    click("Save anyway")
+    assert(#app.State.SellItems == 1 and app.State.SellItems[1].price == 22e6)
+    assert(app.State.SellItems[1].name == "Robot" and label("Robot"))
+    label("Robot").Parent:FindFirstChild("EditSellItem").Activated.fire()
+    fill("Price per unit", "")
+    click("Live RAP")
+    fill("RAP adjustment (%)   •   −5 below, +5 above", "-5")
+    click("Save changes")
+    label("Use live RAP?")
+    click("Use live RAP")
+    assert(app.State.SellItems[1].price == nil and app.State.SellItems[1].rapPercent == -5)
+    gui:FindFirstChild("NewSellItem", true).Activated.fire()
+    assert(app.ItemDraft and app.ItemSell)
+    window:SelectTab("Items")
+    assert(not app.ItemDraft and not app.ItemSell)
+    window:SelectTab("Sell")
+    -- A row with zero adjustment lists at live RAP and stays toggleable per row.
+    app.State.SellItems[2] = { rapPercent = 0, name = "Dog", class = "Pet", finish = "Normal", enabled = false }
+    window:SelectTab("Sell")
+    assert(label("Pet  •  Normal  •  100% of live RAP"))
+    for _, button in ipairs(label("Dog").Parent:GetChildren()) do
+        if button:IsA("TextButton") and button.Name ~= "EditSellItem" then
+            button.Activated.fire()
+            break
+        end
+    end
+    assert(app.State.SellItems[2].enabled)
+    typeText(assert(gui:FindFirstChild("SellSearch", true)), "dog")
+    assert(label("Dog").Parent.Visible and not label("Robot").Parent.Visible)
+    typeText(assert(gui:FindFirstChild("SellSearch", true)), "")
+    assert(label("Dog").Parent.Visible and label("Robot").Parent.Visible)
+    label("Robot").Parent:FindFirstChild("EditSellItem").Activated.fire()
+    click("Remove")
+    click("Remove item")
+    assert(#app.State.SellItems == 1 and app.State.SellItems[1].name == "Dog")
+    local imported = assert(config.Import(assert(config.Export(app.State)), app.State))
+    assert(imported.SellEnabled and #imported.SellItems == 1 and imported.SellItems[1].name == "Dog")
+    app.State.SellItems, app.State.SellEnabled = {}, false
+    window:SelectTab("Items")
+    print("Sell tab switch, priced rows, explicit RAP pricing, toggles, search and removal passed")
 end
 do
     gui:FindFirstChild("NewWatchItem", true).Activated.fire()
@@ -631,13 +685,14 @@ assert(#app.State.Items == 2)
 typeText(find("TextBox"), "missing")
 assert(label("No matching items.").Parent.Visible)
 click("Sniping")
--- The harness has no Scanner, so both buttons report it via a toast.
+-- Scan now still reports a missing scanner.
 assert(#notifications.Visible == 0)
 click("Scan now")
 assert(#notifications.Visible == 1)
 find("TextLabel", "Scanner unavailable", notifications.Visible[1])
 local first = delayed[#delayed]
-click("Hop now")
+assert(not pcall(find, "TextButton", "Hop now"))
+click("Scan now")
 assert(#notifications.Visible == 2)
 find("TextLabel", "Scanner unavailable", notifications.Visible[2])
 first.run()
@@ -655,6 +710,18 @@ end
 assert(#notifications.Visible == 0)
 click("Settings")
 do
+    local assets = loadModule("src/shared/Assets.lua")
+    local original, reads = assets.Get, 0
+    assets.Get = function(key)
+        if key ~= "AlertPing 19" then return original(key) end
+        reads += 1
+        return "rbxassetid://8844"
+    end
+    local picker = assert(gui:FindFirstChild("ToneDropdown", true))
+    picker.Activated.fire()
+    click("Ping 19")
+    assert(app.State.AlertTone == "Ping 19" and app.Config.Profiles[app.Config.Active].AlertTone == "Ping 19")
+    assert(not pcall(label, "Alert history"))
     local alerts = #notifications.History
     assert(not app.State.ToastSounds and plays == 0)
     click("Play sound")
@@ -662,6 +729,8 @@ do
     local tone = assert(notifications.Holder:FindFirstChild("AlertTone"))
     click("Play sound")
     assert(plays == 2 and notifications.Sound == tone and #notifications.Visible == 0)
+    assert(reads == 1 and tone.SoundId == "rbxassetid://8844")
+    assets.Get = original
 end
 click("", label("Alert sounds").Parent)
 click("Sniping")
@@ -794,7 +863,6 @@ do
     label("All 95% Exclusives").Parent.Activated.fire()
     assert(app.State.Single == app.State.Items[6] and not app.State.Single.finish and app.State.HopEnabled)
     click("Item List")
-    label("Plaza hop • checks a different server in this plaza (Item List mode)")
     assert(app.State.HopEnabled)
     click("Single Item")
     click("Clear")
@@ -817,7 +885,7 @@ assert(app.State.HopEnabled and label("Hop delay (s)").Parent.Parent.Visible)
 assert(window.Frame.Visible and not app.Minimized, "Enabling Auto hop must leave the editor open")
 assert(not pcall(label, "Idle time (s)"))
 local delayBox = find("TextBox", nil, label("Hop delay (s)").Parent)
-for _, value in ipairs({ "7,5", "7", "0", "7.1", "invalid" }) do
+for _, value in ipairs({ "7,5", "7", "0", "7.1", "60.5", "invalid" }) do
     typeText(delayBox, value)
     delayBox.FocusLost.fire()
     local expected = if value == "7,5" then 7.5 else 7
@@ -878,15 +946,19 @@ end
 click("Presets")
 app.Scanner = loadModule("src/core/Scanner.lua").new()
 app.Scanner:setState(app.State)
+app.Selling = loadModule("src/core/Selling.lua").new(app)
+app.Selling:setState(app.State)
+config.Profiles.Default.SellEnabled = true
 config.Profiles.Default.Reserve = 100000000
 click("...")
 click("Reload")
 click("Discard edits")
 assert(app.Scanner.state == app.State and not app.State.AutoBuy and app.State.Reserve == 100000000)
+assert(app.Selling.state == app.State and not app.State.SellEnabled)
 click("Import")
 fill("JSON", [[{"Name":"Default","Items":[],"Settings":{"AutoBuy":true,"HopEnabled":true,"Reserve":50000000}}]])
 click("Review")
-label("Default (2)  /  0 items  /  Session limit: None")
+label("Default (2)  /  0 buy  /  0 sell  /  Session limit: None")
 assert(config.Active == "Default")
 click("Import")
 assert(config.Active == "Default" and config.Profiles.Default.Reserve == 100000000)
@@ -1003,16 +1075,15 @@ do
     app.Scanner.session.warning = "Legacy spending history. Check your balance and start a new session."
     window:ShowCoverage(nil)
     assert(status.Text == "Paused  •  Check Budget")
-    assert(window.ScanLabel.Text == app.Scanner.session.warning)
     find("TextLabel", "Paused", window.Frame:FindFirstChild("WindowHeader"))
     app.Scanner.session.warning = nil
     window:ShowCoverage(nil)
     assert(status.Text == "Waiting for booths...")
     assert(window.Restore.Position.Y.Offset >= status.Position.Y.Offset + status.Size.Y.Offset)
     window:ShowCoverage({ ready = 0, readable = 3, total = 3, complete = false, offers = 19, hopIn = 10, reason = "Row loading" })
-    assert(status.Text == "3/3 read  •  19 offers  •  10s" and window.ScanLabel.Text:find("Row loading", 1, true))
+    assert(status.Text == "3/3 read  •  19 offers  •  10s")
     window:ShowCoverage({ ready = 0, total = 3, unreadable = true, reason = "Panel missing", offers = 0 })
-    assert(status.Text == "0/3 read  •  Panel missing" and window.ScanLabel.Text:find("0 offers, retrying", 1, true))
+    assert(status.Text == "0/3 read  •  Panel missing")
     window:ShowCoverage({ ready = 0, total = 0, complete = false, offers = 0, hopIn = 0 })
     assert(status.Text == "No booths  •  Finding server")
     window:ShowCoverage({ ready = 0, total = 0, missingFolder = true, hopIn = 22 })
@@ -1020,9 +1091,9 @@ do
     window:ShowCoverage({ ready = 14, total = 15, offers = 230, hopIn = 0 })
     assert(status.Text == "Finding server")
     window:ShowCoverage({ ready = 4, total = 4, complete = true, offers = 21 })
-    assert(status.Text == "4/4 booths  •  21 offers" and status.Text == window.ScanLabel.Text)
+    assert(status.Text == "4/4 booths  •  21 offers")
     stop.Activated.fire()
-    assert(app.Minimized and not stop.Visible and not status.Visible and not app.State.HopEnabled and window.Dirty)
+    assert(app.Minimized and not stop.Visible and not status.Visible and not app.State.HopEnabled and not window.Dirty)
     assert(not app.Scanner.pendingHop and not app.Scanner.idleSince and app.Scanner.generation > before)
     assert(app.State.AutoBuy == autoBuy and app.Scanner.sessionSpend == spent and app.State.Reserve == reserve)
     local after = app.Scanner.generation
@@ -1326,9 +1397,9 @@ do
             click("Settings", root)
             click("Configure", root)
             find("TextLabel", "Account  •  @Example_Buyer", root)
-            click("", find("TextLabel", "Show Roblox username", root).Parent)
+            click("Visible", root)
             click("", find("TextLabel", "Item found", root).Parent)
-            local input = find("TextBox", nil, find("TextLabel", "Item found URL", root).Parent)
+            local input = root:FindFirstChild("URL_Item found", true)
             typeText(input, hook)
             input.FocusLost.fire()
             assert(input.Text == "")
@@ -1347,13 +1418,21 @@ do
             active.Window:Toggle()
             assert(input.Text == "" and show.Text == "Show")
             active.Window:Toggle()
-            local purchases = find("TextBox", nil, find("TextLabel", "Purchases URL", root).Parent)
+            local purchases = root:FindFirstChild("URL_Purchases", true)
             typeText(purchases, hook)
             purchases.FocusLost.fire()
             assert(not active.Webhooks.Routes.Purchases)
             click("", find("TextLabel", "Purchases", root).Parent)
-            assert(active.Webhooks.Routes.Purchases == hook and not purchases.TextEditable)
-            click("Use Purchases URL", root)
+            assert(active.Webhooks.Routes.Purchases == hook and purchases.TextEditable)
+            typeText(purchases, "invalid")
+            purchases.FocusLost.fire()
+            assert(active.Webhooks.Routes.Purchases == hook and purchases.Text == "")
+            typeText(purchases, hook .. "2")
+            purchases.FocusLost.fire()
+            assert(active.Webhooks.Routes.Purchases == hook .. "2" and purchases.Text == "")
+            typeText(purchases, hook)
+            purchases.FocusLost.fire()
+            click(active.Window.Compact and "Reuse URL" or "Use Purchases URL", root)
             assert(active.Webhooks.Routes["Hourly summary"] == hook)
             click("", find("TextLabel", "Hourly summary", root).Parent)
             active.Catalog.entry = function()
@@ -1385,7 +1464,7 @@ do
             assert(active.Webhooks.Status["Item found"] == "Delivered")
             assert(coroutine.resume(latestThread))
             table.clear(sent)
-            click("Done", root)
+            click("Back", root)
             assert(not active.Config.ExportPreset("Test", active.State):find("fake-token", 1, true))
             click("Watchlist", root)
         end
@@ -1408,7 +1487,6 @@ do
         assert(not banner.Visible, "hide the banner while expanded or Auto hop is off")
         if active.State.HopEnabled then
             active.Window:SelectTab("Sniping")
-            assert(active.Window.ScanLabel.Text:find("Hop paused  •  10 matches", 1, true))
             active.Window:Toggle()
             assert(banner.Visible and stop.Visible and active.Minimized)
             find("TextLabel", "Hop paused  •  10 matches", banner)
@@ -1588,7 +1666,9 @@ end
 click("Budget")
 editField("Maximum session spending", "500M")
 editField("Minimum gem reserve", "100M")
-click("Apply limits")
+for _, key in ipairs({ "Maximum session spending", "Minimum gem reserve" }) do
+    find("TextBox", nil, label(key).Parent).FocusLost.fire()
+end
 assert(studio.State.SessionCap == 500e6 and studio.State.Reserve == 100e6)
 click("Save preset")
 assert(studio.Config.Profiles.Default.Items[1].rap == 105e6)
@@ -1659,8 +1739,8 @@ click("Close")
 click("Presets")
 click("...")
 click("Reload")
-click("Discard edits")
-assert(not studio.LowDetail and not studio.Window.Backdrop.Visible)
+assert(studio.LowDetail and studio.Window.Backdrop.Visible and not studio.Window.Dirty)
+studio.Window:SetLowDetail(false)
 click("Watchlist")
 assert(#studio.State.Items == 1 and studio.State.Items[1].rap == 105e6)
 print("Glacier empty state, editor, confirmations, search, budget, motion, resizing and reload passed")

@@ -121,9 +121,12 @@ function Cards.render(event, urls)
         embeds[1] = { description = event.text, color = event.key == "Warnings" and 0xFFBD63 or BLUE }
     end
     local label = #embeds > 1 and "Matching listings" or labels[event.key]
+    if event.buyer and event.hiddenBuyer then
+        embeds[1].description ..= "\n**Account**  ||@" .. event.buyer .. "||"
+    end
     embeds[1].author = {
         name = (event.test and "[TEST] " or "") .. "Iceylands   •   " .. label
-            .. (event.buyer and "   •   @" .. event.buyer or ""),
+            .. (event.buyer and not event.hiddenBuyer and "   •   @" .. event.buyer or ""),
         icon_url = ASSETS .. "frost-snowflake-v1.png",
     }
     local balance = event.balance and grouped(event.balance) or "Unavailable"

@@ -60,6 +60,22 @@ local routes = { ["Item found"] = prefix .. "a", Purchases = prefix .. "b", Warn
 assert(not instance:Save({ Warnings = "https://example.com/abc" }))
 assert(not instance:Save({ Purchases = prefix .. "token?other=1" }))
 assert(instance:Save(routes, true))
+do
+    local client = hooks.new(77, send, "Example_Buyer")
+    assert(client.Remember)
+    assert(client:Save({}, true, "Hidden", routes))
+    client = hooks.new(77, send, "Example_Buyer")
+    assert(client.ShowUsername == "Hidden" and client.URLs.Purchases == routes.Purchases)
+    assert(not client.Routes.Purchases and not client:Save({}, true, nil, { Purchases = "bad" }))
+    assert(client:Save({ Purchases = client.URLs.Purchases }, true))
+    client:Emit("Purchases", "Bought")
+    table.remove(threads, 1)()
+    local receipt = http:JSONDecode(sent[1].Body).embeds[1]
+    assert(not receipt.author.name:find("Example_Buyer") and receipt.description:find("||@Example_Buyer||", 1, true))
+    table.clear(sent)
+    assert(client:Save({}, false, false, {}))
+    assert(not hooks.new(77, send).Remember and next(hooks.new(77, send).URLs) == nil)
+end
 local store = files[instance.Path]
 assert(store and not files[constants.ConfigFile])
 assert(hooks.new(1, send).Routes.Purchases == routes.Purchases)

@@ -83,19 +83,41 @@ imported.HopCooldown = 0
 imported.ToggleKey = "Insert"
 assert(store:Save("Second", imported))
 imported.Items[1].maxGems = 1
+do
+    assert(table.concat(Presets.AlertTones, ",") == "Ping 17,Ping 19,Ping 3")
+    assert(Presets.Defaults().AlertTone == "Ping 17")
+    for index, old in ipairs({ "Frost", "Ripple", "Glimmer" }) do
+        assert(Presets.Validate({ AlertTone = old }).AlertTone == Presets.AlertTones[index])
+    end
+    assert(not Presets.Validate({ AlertTone = "Ping 4" }))
+    local account = Config.new(777)
+    local live = assert(account:Load("Default"))
+    live.Items, live.SellItems, live.SellEnabled, live.HopDelay = imported.Items, {{class="Egg", name="Egg", price=5}}, true, 12
+    live.AutoBuy, live.Motion, live.AlertTone = true, false, "Ping 3"
+    assert(account:SaveField(live, "Motion"))
+    assert(account:SaveField(live, "AlertTone"))
+    assert(account:SaveField(live, "AutoBuy"))
+    assert(account:SaveStartup(true))
+    assert(not account:SaveField(live, "SellEnabled") and not account:SaveField(live, "Items"))
+    local fresh = Config.new(777)
+    local saved = fresh:Load("Default")
+    assert(fresh.AutoExecute and not saved.Motion and saved.AlertTone == "Ping 3" and saved.AutoBuy)
+    assert(#saved.Items == 0 and #saved.SellItems == 0 and not saved.SellEnabled and saved.HopDelay == 7)
+    assert(not Config.Export(saved):find("AutoExecute", 1, true))
+end
 local reopened = Config.new(111)
 assert(reopened.Active == "Second")
 local restored = assert(reopened:Load("Second"))
 assert(restored.Items[1].maxGems == 160000000 and not restored.HopEnabled)
 assert(restored.PlaceId == imported.PlaceId and restored.ToggleKey == "Insert")
-assert(restored.HopCooldown == 0 and restored.ScanInterval == 2.4)
+assert(restored.HopCooldown == 0.5 and restored.ScanInterval == 2.4)
 assert(#assert(reopened:Load("Default")).Items == 0)
 assert(not reopened:Load("Missing") and reopened.Active == "Default")
 local exported, copied = Config.Export(restored)
 assert(not copied and #assert(Config.Import(exported, state)).Items == 3)
 local legacy = assert(Config.Import([[{"Filters":[{"Match":"Egg","Class":"Egg","MaxPrice":180000000}],"HopInterval":67,"HopEnabled":false}]], state))
 assert(legacy.Items[1].partial and legacy.Items[1].maxGems == 180000000)
-assert(not legacy.HopEnabled and legacy.HopDelay == 67)
+assert(not legacy.HopEnabled and legacy.HopDelay == 60)
 for _, bad in ipairs({
     "{", "{}", "false", '[{"name":"a","maxGems":0}]', '[{"uid":"not-valid","maxGems":1}]',
     '[{"name":"a","maxGems":1},{"name":" A ","maxGems":2}]',
@@ -172,13 +194,67 @@ assert(converted.HopDelay == 7 and converted.HopScanInterval == nil and previous
 assert(Presets.Validate(converted).HopDelay == 7)
 assert(Presets.Validate({ HopScanInterval = 45, HopDelay = 3 }).HopDelay == 48)
 assert(Presets.Validate({ HopScanInterval = 45, HopDelay = 0 }).HopDelay == 45)
-assert(Presets.Validate({ HopScanInterval = 600, HopDelay = 30 }).HopDelay == 630)
+assert(Presets.Validate({ HopScanInterval = 600, HopDelay = 30 }).HopDelay == 60)
 assert(Presets.Validate({ HopScanInterval = 20, HopDelay = 4 }).HopDelay == 24)
 assert(not Presets.Validate({ HopScanInterval = -1, HopDelay = 7 }))
 assert(not Presets.Validate({ HopScanInterval = 45, HopDelay = 31 }))
 assert(not Presets.Validate({ HopDelay = 631 }))
 assert(not Presets.Validate({ HopDelay = 7.1 }))
 print("Item enabled flags, toast and hop preference validation passed")
+
+-- Sell list: independent items with per-row price, explicit RAP rows without
+-- price, SellEnabled toggle, and round-trip through save/load and import/export.
+do
+    local sell = assert(Presets.SellItems({
+        { name = "Huge Robot", class = "Pet", price = "20.3M" },
+        { name = "Dog", class = "Pet", price = 500, enabled = false },
+        { name = "Cat", class = "Pet", rapPercent = -5 },
+    }))
+    assert(sell[1].price == 20300000 and sell[2].price == 500 and sell[2].enabled == false)
+    assert(sell[3].price == nil and sell[3].enabled == true and sell[3].rapPercent == -5)
+    assert(not Presets.SellItems({{name="Cat", class="Pet"}})[1].enabled)
+    assert(not Presets.SellItems({{name="Cat", class="Pet", price=10, rapPercent=0}}))
+    assert(not Presets.SellItems({{name="Cat", class="Pet", rapPercent=-100}}))
+    assert(not Presets.SellItems({{name="Cat", class="Pet", rapPercent=1.5}}))
+    assert(Presets.RapPrice(100, "+5%") == 105 and Presets.RapPrice(100, "-5") == 95)
+    assert(Presets.RapPrice(100, 0) == 100 and not Presets.RapPrice(nil, 0))
+    -- Sell rows drop maxGems; watchlist rows drop price.
+    assert(Presets.SellItems({{name="Cat", class="Pet", price=10, maxGems=90}})[1].maxGems == nil)
+    assert(not Presets.SellItems({{name="Cat", price=10}}))
+    assert(not Presets.SellItems({{name="Cat", class="Pet", partial=true, price=10}}))
+    assert(sell[1].maxGems == nil and not Presets.Items({ { name = "Cat", maxGems = 10, price = 10 } })[1].price)
+    assert(not Presets.SellItems({ { name = "Cat", price = "abc" } }))
+    assert(not Presets.SellItems({ { name = "Cat", price = 0 } }))
+
+    local state2 = Presets.Defaults()
+    state2.SellEnabled = true
+    state2.SellItems = sell
+    local exported = assert(Config.Export(state2))
+    local imported = assert(Config.Import(exported, state2))
+    assert(imported.SellEnabled and #imported.SellItems == 3 and imported.SellItems[1].price == 20300000)
+    assert(imported.SellItems[2].enabled == false and imported.SellItems[3].price == nil)
+    assert(store:Save("Selling", state2))
+    local reopenedSelling = loadModule("src/core/Config.lua", files).new(111)
+    local loaded = assert(reopenedSelling:Load("Selling"))
+    assert(loaded.SellEnabled and loaded.SellItems[1].price == 20300000)
+    assert(loaded.Items[1] == nil and loaded.SellItems[3].rapPercent == -5)
+    -- Sell list defaults stay off and empty.
+    assert(Presets.Defaults().SellEnabled == false and #Presets.Defaults().SellItems == 0)
+    local settings = assert(store:Create("Sell settings", state2, "Settings"))
+    assert(not settings.SellEnabled and #settings.SellItems == 0)
+    local setup = assert(store:Create("Sell setup", state2, "Full setup"))
+    assert(not setup.SellEnabled and #setup.SellItems == 3)
+    assert(store:Select("Selling"))
+    -- Each list has a separate rule limit.
+    local many = Presets.Defaults()
+    for i = 1, 1000 do
+        many.SellItems[i] = { name = "Sell egg " .. i, class = "Egg", price = i }
+    end
+    assert(Presets.SellItems(many.SellItems))
+    local full, err = Config.Import(serde.encode("json", { Items = {}, SellItems = table.create(1001, { name = "x", price = 1 }) }), state2)
+    assert(not full and type(err) == "string" and err:find("Sell list limit", 1, true))
+    print("Sell list validation, RAP fallback and persistence passed")
+end
 
 local migrated = assert(Config.Import([[{"Items":[],"ExampleToggle":true,"ExampleSlider":75,
     "ForagingPreview":false,"ForagingRadius":120,"ForagingDelay":1.3,"ForagingStopDistance":7}]], state))

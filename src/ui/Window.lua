@@ -53,7 +53,7 @@ function Window.new(root, services)
     local stop = Layout.Action(root, "Stop auto hop", 150, 0, function()
         if self.Destroyed or not services.Minimized or not services.State.HopEnabled then return end
         services.State.HopEnabled = false
-        self:RulesChanged()
+        self:RulesChanged("HopEnabled")
         if self.OnHopStopped then self.OnHopStopped() end
         services.Toasts:Push("Auto hop stopped.")
     end, "floating")
@@ -215,13 +215,29 @@ function Window:SetDirty(dirty)
     self.Save:FindFirstChild("SaveIcon").ImageColor3 = self.Save.TextColor3
 end
 
-function Window:RulesChanged()
+function Window:SellRulesChanged()
+    local app = self.Services
+    if app.Selling then app.Selling:setState(app.State) end
+    self:SetDirty(true)
+    self:Refresh()
+end
+
+function Window:AutoSave(key)
+    local app = self.Services
+    local ok, message = app.Config:SaveField(app.State, key)
+    if not ok then
+        self:SetDirty(true)
+        app.Toasts:Push(message)
+    end
+end
+
+function Window:RulesChanged(instantKey)
     local app = self.Services
     Presets.linkSingle(app.State)
     local reason = Targets.pauseIfInvalid(app.State)
     if app.Scanner then app.Scanner:setState(app.State) end
     if reason then app.Toasts:Push("Auto hop turned off. " .. reason) end
-    self:SetDirty(true)
+    if instantKey then self:AutoSave(instantKey) else self:SetDirty(true) end
     self:Refresh()
 end
 
@@ -250,7 +266,7 @@ function Window:SetLowDetail(value, loading)
     end
     self.Services.LowDetail = value
     self.Services.State.LowDetail = value
-    if not loading then self:SetDirty(true) end
+    if not loading then self:AutoSave("LowDetail") end
     self:Refresh()
     if not loading and not self.Suspended then
         if value then
@@ -279,7 +295,6 @@ end
 
 function Window:ShowCoverage(coverage)
     local text = "Waiting for booths..."
-    local detail
     local scanner = self.Services.Scanner
     local warning = scanner and (scanner.lastWarning or (scanner.session and scanner.session.warning))
     if warning then
@@ -287,14 +302,12 @@ function Window:ShowCoverage(coverage)
     elseif coverage and coverage.unreadable then
         local count = coverage.total > 0 and ("%d/%d read  •  "):format(coverage.readable or coverage.ready, coverage.total) or ""
         text = count .. (coverage.reason or "No listing data")
-        detail = "0 offers, retrying"
     elseif coverage and coverage.complete then
         text = ("%d/%d booths  •  %d offers"):format(coverage.ready, coverage.total, coverage.offers)
     elseif coverage then
         text = coverage.missingFolder and "Loading" or "No booths"
         if coverage.total > 0 then
             text = ("%d/%d read  •  %d offers"):format(coverage.readable or coverage.ready, coverage.total, coverage.offers)
-            detail = coverage.reason or "Partial scan"
         end
         if coverage.hopIn == 0 then
             text = coverage.total > 0 and "Finding server" or text .. "  •  Finding server"
@@ -306,12 +319,6 @@ function Window:ShowCoverage(coverage)
         or coverage and coverage.complete and colors.AccentSoft or colors.Text
     if self.DrawScan then self.DrawScan(coverage, text, warning) end
     self.ScanStatus.Text, self.ScanStatus.TextColor3 = text, color
-    if self.ScanLabel then
-        local line = detail and text .. "  /  " .. detail or text
-        if self.MatchSummary then line = self.MatchSummary .. "  /  " .. line end
-        self.ScanLabel.Text = warning or Targets.blockReason(self.Services.State) or line
-        self.ScanLabel.TextColor3 = color
-    end
 end
 
 function Window:_refreshHopStatus()
@@ -364,9 +371,19 @@ end
 function Window:Arrange()
     local count = 0
     for _ in pairs(self.Tabs) do count += 1 end
+    local tabHeight = self.Short and 40 or 46
+    local quick = self.QuickControls
+    quick.Visible = false
+    if self.Wide then
+        local height = count * tabHeight + math.max(0, count - 1) * self.Navigation.Padding.Offset
+        self.TabArea.Size = UDim2.new(1, -30, 0, height)
+        local y = self.TabArea.Position.Y.Offset + height + 10
+        quick.Position = UDim2.fromOffset(15, y)
+        quick.Visible = self.Services.SnipingTab ~= nil and y + quick.Size.Y.Offset + 121 <= self.Height + self.Rail.Size.Y.Offset
+    end
     for _, tab in pairs(self.Tabs) do
         local side = self.Wide
-        tab.Button.Size = side and UDim2.new(1, 0, 0, self.Short and 40 or 46) or UDim2.new(1 / count, -2, 0, 53)
+        tab.Button.Size = side and UDim2.new(1, 0, 0, tabHeight) or UDim2.new(1 / count, -2, 0, 53)
         tab.Button.TextSize = side and 14 or self.Compact and 11 or 13
         tab.Button.TextXAlignment = side and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center
         tab.Padding.PaddingLeft = UDim.new(0, side and 49 or 0)
@@ -387,7 +404,8 @@ function Window:AddTab(name, _, mount)
     button.Parent = self.TabArea
     local padding = Instance.new("UIPadding", button)
     Layout.Round(button, 11)
-    local icon = Frost.icon(button, name, 20, 0)
+    -- The icon atlas has no dedicated Sell glyph; Cart is the closest match.
+    local icon = Frost.icon(button, name == "Sell" and "Cart" or name, 20, 0)
     local line = Layout.Row(button, 3)
     line.Size = UDim2.new(0, 3, 1, -24)
     line.Position = UDim2.fromOffset(0, 8)
@@ -428,10 +446,16 @@ function Window:SelectTab(name)
     self.HideSecrets = nil
     local tab = assert(self.Tabs[name], name)
     local switching = self.Selected and self.Selected ~= name
-    self.OnHopStopped, self.ScanLabel = nil, nil
+    self.OnHopStopped = nil
+    local app = self.Services
+    if (name == "Sell" or name == "Items") and app.ItemDraft and (app.ItemSell == true) ~= (name == "Sell") then
+        app.ItemDraft, app.ItemSource, app.ItemIndex, app.ItemSell = nil, nil, nil, nil
+        app.MultiFinish, app.Picking, app.PickerQuery = nil, nil, nil
+    end
+    if name == "Sell" then app.TierDraft = nil end
     self.Selected = name
     self.SyncAutomation = nil
-    local editing = name == "Items" and (self.Services.ItemDraft or self.Services.TierDraft)
+    local editing = (name == "Items" or name == "Sell") and (self.Services.ItemDraft or self.Services.TierDraft)
     self.Save.Visible = not editing
     for tabName, item in pairs(self.Tabs) do
         local selected = tabName == name
