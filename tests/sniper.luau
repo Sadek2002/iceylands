@@ -444,7 +444,7 @@ do
     scanner:setState({
         Mode = "Single", Single = target, Items = { target },
         MaxTriesPerListing = 6, Reserve = 500_000, SessionCap = 5_000_000,
-        AutoBuy = true, HopEnabled = false,
+        AutoBuy = true, HopEnabled = false, SellEnabled = true,
     })
     scanner:cycle()
     assert(displayed and #displayed == 2, "Auto buy shows both matching offers")

@@ -3,6 +3,7 @@ local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local roblox = require("@lune/roblox")
 local inventory, panels, calls, onList = {}, {}, {}, nil
+local classIndex, claimResult, claimCount, onWait
 local fakeList = {
     IsA = function(_, name) return name == "RemoteFunction" end,
     InvokeServer = function(_, uid, price, amount)
@@ -12,6 +13,15 @@ local fakeList = {
     end,
 }
 local network = { FindFirstChild = function(_, name)
+    if name == "Booths_ClaimAnyBooth" then
+        return {
+            IsA = fakeList.IsA,
+            InvokeServer = function()
+                claimCount += 1
+                return claimResult
+            end,
+        }
+    end
     assert(name == "Booths_CreateListing")
     return fakeList
 end }
@@ -33,7 +43,7 @@ end }
 local function mockRequire(key)
     assert(key == storage.Library.Client.InventoryCmds)
     return { State = function()
-        local store = { _byType = { Pet = { _byStack = { cat = { _byUID = inventory } } } } }
+        local store = { _byType = classIndex or { Pet = { _byStack = { cat = { _byUID = inventory } } } } }
         return { container = { _store = store } }
     end }
 end
@@ -53,6 +63,7 @@ local function load(path)
         local env = {
             _G = { IceylandsLoader = { LoadModule = load } },
             game = game, workspace = world, require = mockRequire, Enum = roblox.Enum,
+            Vector3 = roblox.Vector3, task = { wait = function() if onWait then onWait() end end },
         }
         modules[path] = luau.load(fs.readFile(path), { environment = env, debugName = path })()
     end
@@ -78,6 +89,7 @@ end
 local row = { class = "Pet", name = "Huge Cat", price = 100 }
 local function setup()
     calls, inventory, onList = {}, {}, nil
+    classIndex, claimResult, claimCount, onWait = nil, false, 0, nil
     for _, uid in ipairs({ "a", "b", "c" }) do
         inventory[uid] = { _uid = uid, _data = { id = "Huge Cat", _am = 2 } }
     end
@@ -136,6 +148,13 @@ do
     local existing = { IsA = function() return true end }
     local slots = { existing }
     panels = { booth(7, 2, slots) }
+    app.State.AutoBuy, app.State.HopEnabled = true, false
+    app.Scanner.session = { spent = 0 }
+    local blocked
+    onList = function()
+        blocked = app.Scanner:cycle().blocked
+        return true
+    end
     app.Scanner.inTransit = true
     sell:runOnce()
     assert(#calls == 0)
@@ -143,6 +162,7 @@ do
     sell:runOnce()
     sell:runOnce()
     assert(#calls == 1 and calls[1][2] == 100 and calls[1][3] == 2)
+    assert(blocked == "Already in progress", "A listing must finish before the next purchase")
     assert(not app.Scanner.busy and sell:room(panels[1]) == 0)
     -- One sale and one confirmation in the same refresh.
     slots[1] = { Name = calls[1][1], IsA = existing.IsA }
@@ -159,6 +179,39 @@ do
     panels = { booth(7, 5, nil) }
     sell:runOnce()
     assert(#calls == 3)
+end
+
+-- Start without a booth and use a class-level item index. A claim alone
+-- must never allow listing before the booth and its panel are visible.
+do
+    local sell, app = setup()
+    app.State.SellItems = { { class = "Egg", name = "Exclusive Egg 75", price = 158e6 } }
+    local root = { Position = roblox.Vector3.zero }
+    app.Player.Character = { FindFirstChild = function() return root end }
+    local empty = booth(0)
+    local spot = empty:FindFirstChild("Interact")
+    spot.Position, spot.CFrame, spot.Parent = roblox.Vector3.new(3, 0, 0), roblox.CFrame.new(3, 0, 0), empty
+    panels = { booth(9), empty }
+    sell:runOnce()
+    assert(claimCount == 0 and sell.status == "No unlisted items match enabled prices")
+    classIndex = { Egg = { _byUID = { egg = { _data = { id = "Exclusive Egg 75", _am = 3 }, _uid = "egg" } } } }
+    onWait = function() spot.Parent = booth(9) end
+    sell:runOnce()
+    assert(claimCount == 0 and #calls == 0, "A booth can be taken while approaching")
+    spot.Parent, onWait, sell.retryAt = empty, nil, 0
+    sell:runOnce()
+    assert(claimCount == 1 and #calls == 0 and sell.status:find("Retrying"))
+    sell:runOnce()
+    assert(claimCount == 1, "Respect the claim retry delay")
+    sell.retryAt, claimResult = 0, true
+    sell:runOnce()
+    assert(claimCount == 2 and #calls == 0 and sell.status == "Checking booth ownership")
+    panels, sell.retryAt = { booth(7, 5, nil) }, 0
+    sell:runOnce()
+    assert(#calls == 0 and sell.status == "Waiting for the booth panel")
+    panels = { booth(7, 5, {}) }
+    sell:runOnce()
+    assert(#calls == 1 and calls[1][1] == "egg" and calls[1][2] == 158e6 and calls[1][3] == 3)
 end
 
 for _, reason in ipairs({ "stop", "preset", "disabled", "transit", "refused", "uncertain" }) do
@@ -307,8 +360,10 @@ for _, hop in ipairs({ true, false }) do
     cycle.advance(app, 10800)
     assert(state.SellEnabled and not state.AutoBuy)
     cycle.change(app, "AutoBuy", true, 10801)
-    assert(not state.CycleEnabled and not app.CycleDeadline and state.AutoBuy and not state.SellEnabled)
-    cycle.change(app, "SellEnabled", true, 10802)
+    assert(not state.CycleEnabled and not app.CycleDeadline and state.AutoBuy and state.SellEnabled)
+    assert(not state.HopEnabled and state.ResumeHop == hop)
+    assert(cycle.change(app, "HopEnabled", true, 10802) and not state.HopEnabled)
+    cycle.change(app, "AutoBuy", false, 10802)
     assert(not state.AutoBuy and state.SellEnabled and not state.HopEnabled)
     cycle.change(app, "SellEnabled", false, 10803)
     assert(state.HopEnabled == hop)

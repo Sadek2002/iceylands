@@ -95,7 +95,7 @@ function Chrome.mount(window, frame, name, onAlerts)
     local progress = Layout.Text(scan, "", 13, colors.Muted, true)
     progress.Position, progress.Size = UDim2.fromOffset(108, 0), UDim2.new(1, -108, 1, 0)
     window.DrawScan = function(coverage, message, warning)
-        if app.State.SellEnabled then
+        if app.State.SellEnabled and not app.State.AutoBuy then
             status.Text = "Selling"
             status.TextColor3, dot.BackgroundColor3 = colors.Accent, colors.Accent
             progress.Text = app.State.ResumeHop and "Auto hop paused" or "Auto sell active"
@@ -105,7 +105,7 @@ function Chrome.mount(window, frame, name, onAlerts)
         local matches = window.Matches and #window.Matches or 0
         local idle = not app.Scanner or Targets.blockReason(app.State) ~= nil
         status.Text = warning and "Paused" or idle and "Idle" or matches > 0 and ("%d found"):format(matches)
-            or loading and "Waiting" or "Scanning"
+            or app.State.SellEnabled and "Buy & sell" or loading and "Waiting" or "Scanning"
         status.TextColor3 = warning and colors.Warning or idle and colors.Muted
             or loading and colors.Warning or colors.Success
         dot.BackgroundColor3 = status.TextColor3

@@ -52,11 +52,18 @@ buying and alternates with 60 minutes of selling. Each duration accepts
 1–240 minutes. The countdown shows when the next phase begins. Changing
 the active duration adjusts the current deadline.
 
-Auto Sell suspends Auto Buy and Auto Hop. Returning to buying restores
+The sell phase suspends Auto Buy and Auto Hop. Returning to buying restores
 Auto Hop only if it was previously on and the target remains valid.
 Changing Auto Buy or Auto Sell manually ends the cycle. Switching off
 Repeat cycle stops both phases and hopping. Leaving the sell phase stops
 new listings and leaves existing listings in place. Spending carries over.
+
+## Buying while selling
+
+Turn on Auto Sell, then turn Auto Buy back on. Both use the current plaza,
+and Auto Hop stays paused until Auto Sell is off. Purchases and listings
+take turns so only one request can be in flight. Turning Auto Buy off
+leaves Auto Sell running.
 
 ## Prices and matching
 
@@ -79,6 +86,11 @@ copy excludes both lists. A manual preset load pauses automation. A fresh
 launch can restore saved Auto Buy and Auto Hop preferences, start a timed
 cycle with buying or resume a balance cycle based on the saved phase and wallet. Standalone Auto Sell requires a deliberate start.
 Verified transfers preserve the current phase and its original deadline.
+
+When Auto Sell is on, the Sell tab shows its current status under the search
+box. It looks for a free booth only after it finds inventory matching an
+enabled rule with a usable price. A claim must be confirmed by ownership
+and a loaded booth panel before any listing can start.
 
 The scanner controls travel. A full booth or a completed sale cannot trigger
 a manual hop. Auto Sell checks ownership again after a claim and waits for

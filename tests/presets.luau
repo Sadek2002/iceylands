@@ -109,6 +109,14 @@ do
     local selling = Config.new(777):Load("Default")
     assert(selling.SellEnabled and not selling.AutoBuy and not selling.HopEnabled and selling.ResumeHop)
     assert(#selling.SellItems == 0 and #selling.Items == 0)
+    live.AutoBuy = true
+    assert(account:SaveField(live, "AutoBuy"))
+    local both = Config.new(777):Load("Default")
+    assert(both.AutoBuy and both.SellEnabled and both.ResumeHop and not both.HopEnabled)
+    assert(#both.SellItems == 0 and #both.Items == 0)
+    both.HopEnabled = true
+    local normalized = assert(Presets.Validate(both))
+    assert(normalized.AutoBuy and normalized.SellEnabled and not normalized.HopEnabled)
 end
 local reopened = Config.new(111)
 assert(reopened.Active == "Second")

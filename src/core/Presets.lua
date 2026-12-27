@@ -518,9 +518,8 @@ function Presets.Validate(data)
         if state.CycleEnabled or state.BalanceCycle then state.AutoBuy, state.HopEnabled = false, false end
         state.CycleEnabled, state.BalanceCycle, state.SellEnabled = false, false, false
     end
-    -- Old profiles could enable all three switches together. Buying takes
-    -- precedence on load, and a standalone seller stays in its current plaza.
-    if state.AutoBuy then state.SellEnabled = false end
+    -- Only manual controls can run both workers. Cycles have one active phase.
+    if state.AutoBuy and (state.CycleEnabled or state.BalanceCycle) then state.SellEnabled = false end
     if state.SellEnabled then
         state.ResumeHop = state.ResumeHop or state.HopEnabled
         state.HopEnabled = false

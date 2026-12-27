@@ -409,7 +409,7 @@ end
 local WARNING_SECONDS = 3
 
 local function checkIdle(self, version, result)
-    if not self.state.HopEnabled or self.session.warning or result.present or result.blocked or result.invalid > 0
+    if self.state.SellEnabled or not self.state.HopEnabled or self.session.warning or result.present or result.blocked or result.invalid > 0
         or result.coverage.unreadable then
         if self.pendingHop and result.present and self.state.HopEnabled then
             notify(self, "Staying here while a matching listing is available.")
@@ -542,7 +542,7 @@ local function run(self, version)
     local state = self.state
     local result = { scanned = 0, purchases = 0, sessionSpend = self.session.spent,
         exhausted = 0, budgetDenied = 0, eligible = 0, invalid = 0 }
-    if not state or state.SellEnabled or Targets.blockReason(state) then
+    if not state or (state.SellEnabled and not state.AutoBuy) or Targets.blockReason(state) then
         showMatches(self, nil)
         clearWait(self)
         return result
