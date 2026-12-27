@@ -9,21 +9,27 @@ function SaleReceipts.new(app)
     return setmetatable({ app = app, tracked = {} }, SaleReceipts)
 end
 
-function SaleReceipts:listed(offer, price)
-    self.tracked[offer.uid] = { offer = offer, price = price }
+function SaleReceipts:listed(offer, price, booth)
+    local record = { offer = offer, price = price, booth = booth }
+    self.tracked[offer.uid] = record
+    return record
 end
 
 local function snapshot(state)
     if not state.BoothID or not Wallet.valid(state.LifetimeSales) or type(state.Listings) ~= "table" then return end
-    local items = {}
+    local items, byUid = {}, {}
     for key, listing in pairs(state.Listings) do
         if type(listing) ~= "table" then return end
         local item = Booths.normalizeItem(listing.ItemData or listing.Item)
         if not item or not item.id or not Wallet.cost(listing.DiamondCost, item.amount) then return end
         item.diamondCost = listing.DiamondCost
         items[key] = item
+        -- Multiple reservations for one stack cannot safely be replaced.
+        if item.uid then
+            byUid[item.uid] = if byUid[item.uid] == nil then key else false
+        end
     end
-    return { booth = state.BoothID, sales = state.LifetimeSales, items = items }
+    return { booth = state.BoothID, sales = state.LifetimeSales, items = items, byUid = byUid }
 end
 
 local function same(a, b)
@@ -31,11 +37,30 @@ local function same(a, b)
         and (not a.className or not b.className or a.className == b.className)
 end
 
+-- Only replace our own unchanged listing. A smaller row can be a partial
+-- sale, and a matching inventory UID alone does not establish ownership.
+function SaleReceipts:replacementKey(offer, price, booth)
+    local record, snapshot = self.tracked[offer.uid], self.last
+    if not record or not snapshot or record.booth ~= booth or record.price ~= price
+        or offer.amount <= record.offer.amount or not same(offer, record.offer) then return nil end
+    local key = snapshot.byUid[offer.uid]
+    if type(key) ~= "string" or key == "" then return nil end
+    local item = snapshot.items[key]
+    if item.amount == record.offer.amount and item.diamondCost == price and same(item, offer) then
+        return key
+    end
+    return nil
+end
+
 function SaleReceipts:observe(state)
     if type(state) ~= "table" or tostring(state.PlayerID) ~= tostring(self.app.Player.UserId) then return end
     local before, after = self.last, snapshot(state)
     self.last = after
-    if not after or not before or before.booth ~= after.booth then return end
+    if not after or (before and before.booth ~= after.booth) then
+        table.clear(self.tracked)
+        return
+    end
+    if not before then return end
     if after.sales < before.sales then
         self.last = before
         return
@@ -43,7 +68,7 @@ function SaleReceipts:observe(state)
     if after.sales > before.sales and self.app.LastSaleAt then
         self.app.LastSaleAt = os.time()
     end
-    local total, sold = 0, {}
+    local total, sold, changed = 0, {}, false
     for key, old in pairs(before.items) do
         local new = after.items[key]
         local uid = self.tracked[old.uid] and old.uid or key
@@ -51,9 +76,13 @@ function SaleReceipts:observe(state)
         if new and (not same(old, new) or old.uid ~= new.uid or old.diamondCost ~= new.diamondCost
             or new.amount > old.amount) then
             self.tracked[uid] = nil
-            return
+            changed = true
+            continue
         end
-        if not new then self.tracked[uid] = nil end
+        if not new then
+            if record then record.removed = true end
+            self.tracked[uid] = nil
+        end
         local quantity = old.amount - (new and new.amount or 0)
         if quantity > 0 then
             -- Include manual sales in reconciliation, but send only Auto Sell receipts.
@@ -66,7 +95,7 @@ function SaleReceipts:observe(state)
             end
         end
     end
-    if total == 0 or after.sales - before.sales ~= total then return end
+    if changed or total == 0 or after.sales - before.sales ~= total then return end
     for _, offer in ipairs(sold) do
         self.app.Webhooks:Sale(offer, self.app.Catalog)
     end
@@ -80,6 +109,7 @@ function SaleReceipts:connect(storage)
     self.connection = event.OnClientEvent:Connect(function(player, state)
         if state == nil and player == self.app.Player then
             self.last = nil
+            table.clear(self.tracked)
         else
             self:observe(state)
         end

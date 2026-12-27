@@ -3,7 +3,7 @@ local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local roblox = require("@lune/roblox")
 local inventory, panels, calls, removes, onList = {}, {}, {}, {}, nil
-local classIndex, claimResult, claimCount, onWait, workerThread
+local classIndex, claimResult, claimCount, onWait, workerThread, onRemove
 local fakeList = {
     IsA = function(_, name) return name == "RemoteFunction" end,
     InvokeServer = function(_, uid, price, amount)
@@ -27,6 +27,7 @@ local network = { FindFirstChild = function(_, name)
             IsA = fakeList.IsA,
             InvokeServer = function(_, listingKey)
                 table.insert(removes, listingKey)
+                if onRemove then return onRemove(listingKey) end
                 return true
             end,
         }
@@ -118,7 +119,7 @@ end
 local row = { class = "Pet", name = "Huge Cat", price = 100 }
 local function setup()
     calls, inventory, onList = {}, {}, nil
-    removes = {}
+    removes, onRemove = {}, nil
     classIndex, claimResult, claimCount, onWait = nil, false, 0, nil
     for _, uid in ipairs({ "a", "b", "c" }) do
         inventory[uid] = { _uid = uid, _data = { id = "Huge Cat", _am = 2 } }
@@ -428,59 +429,149 @@ do
     assert(not sell.receipts.tracked.cocoa)
 end
 
--- Relist: an already listed stack grows when Auto Buy adds more of the item.
--- Cancel the stale booth row and list the whole new amount in one offer.
-do
+-- Inventory includes reserved units. Exercise both sources of confirmation
+-- separately because panel and booth updates can arrive in either order.
+local function listedStock(amount, accepted)
     local sell, app = setup()
-    app.State.SellItems = { { class = "Misc", name = "Hot Cocoa", price = 32500 } }
-    classIndex = { Misc = { _byUID = { cocoa = { _uid = "cocoa", _data = { id = "Hot Cocoa", _am = 770 } } } } }
+    seasonalStock(app)
+    local slots = {}
+    panels = { booth(7, 5, slots) }
+    app.State.SellItems = { app.State.SellItems[2] }
+    local data = classIndex.Fruit._byUID.candy._data
+    data._am = amount
     sell.receipts = load("src/core/SaleReceipts.lua").new(app)
+    if accepted == false then onList = function() return nil end end
     sell:runOnce()
-    assert(#calls == 1 and calls[1][1] == "cocoa" and calls[1][3] == 770)
-    -- The booth now shows the listed row and Auto Buy adds 10 more cocoa.
-    sell.receipts:observe({ PlayerID = 7, BoothID = "7", LifetimeSales = 0, Listings = {
-        row1 = { DiamondCost = 32500, ItemData = { uid = "cocoa", class = "Misc", data = { id = "Hot Cocoa", _am = 770 } } },
-    } })
-    classIndex.Misc._byUID.cocoa._data._am = 780
-    sell:runOnce()
-    assert(#removes == 1 and removes[1] == "row1", "Stale row must be removed first")
-    assert(#calls == 2 and calls[2][1] == "cocoa" and calls[2][3] == 780,
-        "Relist must list the new total amount")
-    assert(not sell.relisting.cocoa, "Relist bookkeeping must be cleared")
+    onList, sell.retryAt = nil, 0
+    assert(#calls == 1 and calls[1][1] == "candy" and calls[1][2] == 27500)
+    local function update(quantity, extra, price)
+        local entry = quantity and { DiamondCost = price or 27500,
+            ItemData = { uid = "candy", class = "Fruit", data = { id = "Candycane", _am = quantity } } } or nil
+        sell.receipts:observe({ PlayerID = 7, BoothID = "7", LifetimeSales = 0,
+            Listings = { row1 = entry, other = extra and entry or nil } })
+    end
+    update(calls[1][3])
+    slots[1] = { Name = "row1", IsA = function() return true end }
+    return sell, app, data, slots, update
 end
 
--- A relist whose removal is rejected keeps the old row and retries later.
-do
-    local sell, app = setup()
-    app.State.SellItems = { { class = "Misc", name = "Hot Cocoa", price = 32500 } }
-    classIndex = { Misc = { _byUID = { cocoa = { _uid = "cocoa", _data = { id = "Hot Cocoa", _am = 770 } } } } }
-    sell.receipts = load("src/core/SaleReceipts.lua").new(app)
+for _, panelFirst in ipairs({ true, false }) do
+    local sell, app, data, slots, update = listedStock(1726)
+    assert(calls[1][3] == 1726)
+    data._am = 1736
     sell:runOnce()
-    sell.receipts:observe({ PlayerID = 7, BoothID = "7", LifetimeSales = 0, Listings = {
-        row1 = { DiamondCost = 32500, ItemData = { uid = "cocoa", class = "Misc", data = { id = "Hot Cocoa", _am = 770 } } },
-    } })
-    classIndex.Misc._byUID.cocoa._data._am = 780
-    local original = network.FindFirstChild
-    network.FindFirstChild = function(_, name)
-        if name == "Booths_RemoveListing" then
-            return {
-                IsA = fakeList.IsA,
-                InvokeServer = function(_, key)
-                    table.insert(removes, key)
-                    return false
-                end,
-            }
-        end
-        return original(_, name)
+    sell:runOnce()
+    assert(#removes == 1 and removes[1] == "row1" and #calls == 1, "Wait for removal confirmation")
+    if panelFirst then slots[1] = nil else update(nil) end
+    sell:runOnce()
+    assert(#calls == 1 and #removes == 1)
+    if panelFirst then update(nil) else slots[1] = nil end
+    data._am = 1741
+    sell:runOnce()
+    assert(#calls == 2 and calls[2][3] == 1741 and calls[2][2] == 27500)
+    assert(sell:room(panels[1]) == 4 and sell.receipts.tracked.candy.offer.amount == 1741)
+end
+
+for _, reason in ipairs({ "shrink", "partial", "duplicate", "stale", "price", "rule", "booth", "uncertain", "cap" }) do
+    local sell, app, data, slots, update = listedStock(reason == "cap" and 50001 or 770, reason ~= "uncertain")
+    data._am = 780
+    if reason == "shrink" then data._am = 769
+    elseif reason == "partial" then update(760)
+    elseif reason == "duplicate" then update(770, true)
+    elseif reason == "stale" then slots[1] = nil
+    elseif reason == "price" then update(770, false, 1)
+    elseif reason == "rule" then app.State.SellItems[1].price = 1
+    elseif reason == "booth" then panels = { booth(7, 5, slots) }
+    elseif reason == "cap" then
+        assert(calls[1][3] == 50000 and sell.receipts.tracked.candy.offer.amount == 50000)
+        data._am = 50100
     end
     sell:runOnce()
-    network.FindFirstChild = original
-    assert(#removes == 1 and removes[1] == "row1")
-    assert(#calls == 1, "Rejected removal must not create a duplicate listing")
-    assert(sell.status == "Relist not confirmed • Check alerts")
+    assert(#removes == 0 and #calls == 1, reason)
+end
+
+do
+    local sell, app, data = listedStock(770)
+    data._am = 780
+    onRemove = function() return false end
+    sell:runOnce()
+    assert(#removes == 1 and #calls == 1)
+    table.insert(app.State.SellItems, { class = "Misc", name = "Hot Cocoa", price = 32500 })
+    sell:runOnce()
+    assert(#removes == 1 and #calls == 2 and calls[2][1] == "cocoa")
+    sell.rejected.candy, onRemove = 0, nil
+    sell:runOnce()
+    assert(#removes == 2 and #calls == 2)
+end
+
+for _, reason in ipairs({ "lost", "missing", "stopped", "changed" }) do
+    local sell, app, data, slots, update = listedStock(770)
+    data._am = 780
+    onRemove = function()
+        if reason == "lost" then error("lost response") end
+        if reason == "missing" then return nil end
+        if reason == "stopped" then sell:stop() else app.State.SellItems[1].enabled = false end
+        return true
+    end
+    local ok = pcall(sell.runOnce, sell)
+    assert(ok == (reason ~= "lost"))
     sell.retryAt = 0
     sell:runOnce()
-    assert(#calls == 2 and calls[2][1] == "cocoa" and calls[2][3] == 780)
+    slots[1] = nil
+    update(nil)
+    sell:runOnce()
+    assert(#removes == 1 and #calls == 1, reason)
+end
+
+-- A sale can arrive between two panel draws. Do not lose that slot.
+do
+    local sell, app, _, slots, update = listedStock(770)
+    slots[1] = nil
+    update(nil)
+    assert(sell:room(panels[1]) == 5)
+end
+
+-- Losing the original booth snapshot invalidates replacement rights.
+do
+    local sell, app, data, _, update = listedStock(770)
+    sell.receipts:observe({ PlayerID = 7, BoothID = "another", LifetimeSales = 0, Listings = {} })
+    update(770)
+    data._am = 780
+    sell:runOnce()
+    assert(#calls == 1 and #removes == 0)
+end
+
+-- A manual row is not confirmation of a pending automatic listing.
+do
+    local sell, app = setup()
+    seasonalStock(app)
+    local slots = {}
+    panels = { booth(7, 2, slots) }
+    onList = function() return nil end
+    sell:runOnce()
+    slots[1] = { Name = "manual", IsA = function() return true end }
+    onList, sell.retryAt = nil, 0
+    sell:runOnce()
+    assert(#calls == 1 and sell:room(panels[1]) == 0)
+    slots[1] = { Name = "cocoa", IsA = function() return true end }
+    sell:runOnce()
+    assert(#calls == 2 and calls[2][1] == "candy")
+end
+
+-- A pending replacement cannot send a balance cycle back to buying early.
+do
+    local sell, app, data, slots, update = listedStock(770)
+    app.State.BalanceCycle, app.State.BuyAt = true, 10e9
+    app.Wallet = { read = function() return 300e6 end }
+    data._am = 780
+    sell:runOnce()
+    slots[1] = nil
+    sell:runOnce()
+    sell:runOnce()
+    assert(not sell.stockEmpty and #calls == 1 and #removes == 1)
+    update(nil)
+    sell:runOnce()
+    assert(#calls == 2 and calls[2][3] == 780)
 end
 
 -- Even when every stack is refused, check fresh stock before retrying.

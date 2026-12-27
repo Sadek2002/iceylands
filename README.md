@@ -127,7 +127,7 @@ beside search to see those rows. The default table only shows individual items.
 Notifications pop up in the bottom right for matches, purchases and hop events.
 They close after the configured duration.
 
-See [Auto Sell](docs/sell-feature-plan.md) for per-item pricing, full stacks and listing safeguards.
+See [Auto Sell](docs/sell-feature-plan.md) for per-item pricing, stack limits and listing safeguards.
 
 New installations start with an empty list. To keep Auto buy, Auto sell or Auto hop
 after restarting Roblox, turn on the desired switches and save the active
