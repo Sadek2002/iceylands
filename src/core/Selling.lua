@@ -409,6 +409,32 @@ function Selling:confirmRemovals(booth)
     end
 end
 
+-- Inventory includes reserved units. Wait for two clear passes in the same
+-- booth before allowing the ordinary price and capacity checks to run again.
+function Selling:confirmReturns(booth, offers)
+    local checking = false
+    local snapshot = self.receipts and self.receipts.last
+    for uid, record in pairs(self.listedUids) do
+        local departure = record.departure
+        if not departure or self.removals[uid] then continue end
+        local offer = offers[uid]
+        if record.booth ~= booth or not snapshot or snapshot.booth ~= departure.booth
+            or self.visibleRows[departure.key] or snapshot.items[departure.key] or self:reserved(uid) then
+            departure.clear = nil
+        elseif departure.waitForStockChange and offer and offer.amount == departure.amount then
+            -- Do not submit a sold stack while inventory still shows its old quantity.
+            departure.clear = nil
+        elseif departure.clear then
+            self.listedUids[uid] = nil
+        else
+            if not offer then departure.waitForStockChange = false end
+            departure.clear = true
+            checking = true
+        end
+    end
+    return checking
+end
+
 function Selling:current(revision)
     local scanner = self.services.Scanner
     return self.running and self.revision == revision and self.state == self.services.State
@@ -455,11 +481,12 @@ function Selling:runOnce()
         self.emptyChecks = 0
         return self:setStatus("No readable inventory items")
     end
+    local checkingReturns = booth and self:confirmReturns(booth, offers)
     local plan, conflicts, hasStock = self:planListings(self.state.SellItems, offers, booth)
     if not self:current(revision) then return end
     -- Require two readable, empty observations. Pending listings count as occupied.
-    if self.state.BalanceCycle and not hasStock and not next(self.removals) and occupied == 0 and boothFolder()
-        and (booth or not self.booth) and next(store._byType) then
+    if self.state.BalanceCycle and not hasStock and not checkingReturns and not next(self.removals)
+        and occupied == 0 and boothFolder() and (booth or not self.booth) and next(store._byType) then
         self.emptyChecks = (self.emptyChecks or 0) + 1
         self.stockEmpty = self.emptyChecks >= 2
     else
@@ -471,6 +498,7 @@ function Selling:runOnce()
             if not pending.confirmed then return self:setStatus("Relist on hold • Check alerts") end
         end
         if next(self.removals) then return self:setStatus("Waiting for booth update") end
+        if checkingReturns then return self:setStatus("Checking returned stock") end
         return self:setStatus(conflicts and "Check overlapping sell prices"
             or hasStock and "Check held items and RAP prices"
             or "No unlisted items match enabled prices")
@@ -559,12 +587,13 @@ function Selling:runOnce()
         -- A partial batch count cannot identify which UIDs actually succeeded.
         -- Never replay an ambiguous request automatically after a transport error.
         local success, reason = scanner:withListingLock(function()
-            self.listedUids[offer.uid] = true
-            self.pendingListings[offer.uid] = {}
+            local pending = {}
+            self.listedUids[offer.uid], self.pendingListings[offer.uid] = pending, pending
             return rf:InvokeServer(offer.uid, entry.price, offer.amount)
         end)
         if success == true and self.receipts then
-            self.pendingListings[offer.uid] = self.receipts:listed(offer, entry.price, booth)
+            local record = self.receipts:listed(offer, entry.price, booth)
+            self.listedUids[offer.uid], self.pendingListings[offer.uid] = record, record
         end
         if success == false then
             self.listedUids[offer.uid] = nil
