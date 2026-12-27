@@ -100,8 +100,12 @@ function SellTab.Mount(page, app)
     local status = Layout.Text(page, "", 12, colors.Accent)
     status.Name = "SellStatus"
     status.Size, status.Position = UDim2.new(1, 0, 0, 26), UDim2.fromOffset(0, 136)
+    local previous
     window.DrawSellStatus = function()
-        status.Text = app.Selling and app.Selling.status or "Checking sell rules"
+        local value = app.Selling and app.Selling.status or "Checking sell rules"
+        if value == previous then return end
+        status.Text = value
+        previous = value
     end
     window.SyncAutomation = function()
         setSell(state.SellEnabled)
