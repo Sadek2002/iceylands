@@ -262,6 +262,36 @@ do
     assert(combined.Config:Save("Combined", combined.State))
     local fresh = open("restart-combined", normal, 96)
     assert(fresh.State.AutoBuy and not fresh.State.HopEnabled and not fresh.State.SellEnabled)
+    combined.State.SellItems = { { class = "Misc", name = "Hot Cocoa", price = 32500 } }
+    assert(combined.Config:Save("Combined", combined.State))
+    local both = open("restart-both", normal, 96)
+    assert(both.State.AutoBuy and both.State.SellEnabled and both.State.ResumeHop and not both.State.HopEnabled)
+
+    combined.State.Items = {}
+    assert(combined.Config:Save("Combined", combined.State))
+    local missingBuy = open("missing-buy-rule", normal, 96)
+    assert(missingBuy.State.SellEnabled and not missingBuy.State.AutoBuy and not missingBuy.State.HopEnabled)
+    assert(missingBuy.warning:find("Auto buy paused"))
+
+    local seller = open("seller", normal, 99)
+    seller.State.Items = {}
+    seller.State.SellItems = combined.State.SellItems
+    seller.State.SellEnabled = true
+    assert(seller.Config:Save("Sell only", seller.State))
+    local resumed = open("seller-restart", normal, 99)
+    assert(resumed.State.SellEnabled and not resumed.State.AutoBuy and not resumed.State.HopEnabled)
+    assert(not resumed.warning and resumed.State.SellItems[1].price == 32500)
+    assert(not open("other-seller", normal, 100).State.SellEnabled)
+    transfer = ""
+    assert(not open("cleared-seller", normal, 99).State.SellEnabled)
+    transfer = nil
+    assert(resumed.Scanner.session:reserve(10))
+    assert(not open("pending-seller", normal, 99).State.SellEnabled)
+    assert(resumed.Scanner.session:settle(true, 100))
+    resumed.State.SellItems[1].enabled = false
+    assert(resumed.Config:Save("Sell only", resumed.State))
+    assert(not open("disabled-rule", normal, 99).State.SellEnabled)
+
     local restart = open("before-restart", normal, 97)
     restart.State.Mode = "List"
     restart.State.Items = { { class = "Egg", name = "Egg", maxGems = 50 } }

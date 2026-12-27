@@ -16,6 +16,9 @@ local RS = game:GetService("ReplicatedStorage")
 
 -- Conservative local ceiling when the booth does not expose a lower limit.
 local RUN_LISTING_CAP = 25
+local REJECTION_DELAY = 30
+-- Local per-row ceiling. Keep excess inventory out of additional slots.
+local MAX_LISTING_AMOUNT = 50000
 
 local function remote(name)
     local net = RS:FindFirstChild("Network")
@@ -53,6 +56,7 @@ local function collectOffers(store)
                 and (not offer.className or offer.className == className)
                 and type(offer.amount) == "number" and Presets.Gems(offer.amount) then
                 offer.className = className
+                offer.amount = math.min(offer.amount, MAX_LISTING_AMOUNT)
                 offers[uid] = offer
             end
         end
@@ -88,7 +92,9 @@ function Selling.new(services)
         revision = 0,
         notices = {},
         listedUids = {},
+        removals = {},
         signCache = {},
+        attemptedSpots = {},
         rapReaders = {},
     }, Selling)
 end
@@ -104,7 +110,9 @@ function Selling:setState(state)
     if not state.SellEnabled then table.clear(self.signCache) end
     self.revision += 1
     self.lastNotice = nil
-    self.retryAt = 0
+    self.retryAt, self.claimRetryAt = 0, 0
+    self.rejected = {}
+    table.clear(self.attemptedSpots)
     self.rapReaders = {}
     self.stockEmpty, self.emptyChecks = false, 0
     self.phase = "idle"
@@ -184,6 +192,7 @@ function Selling:freeBoothSpot()
                     occupied += 1
                     continue
                 end
+                if self.attemptedSpots[child] then continue end
                 local distance = origin and (origin.Position - child.Position).Magnitude or math.huge
                 if not bestDistance or distance < bestDistance then
                     best, bestDistance = child, distance
@@ -194,14 +203,23 @@ function Selling:freeBoothSpot()
     end
     inspect(folder)
     if best then return best end
+    local unresolved = 0
     if origin then
-        local spot, count, recheck = BoothSigns.nearest(self.signCache, workspace, origin, vacant, os.clock())
+        local spot, count, recheck = BoothSigns.nearest(self.signCache, workspace, origin, vacant, os.clock(), self.attemptedSpots)
         if spot then
             return spot, ("%d free • %d occupied • Claiming"):format(count, occupied), recheck
-        elseif count > 0 then
-            local noun = count == 1 and "sign" or "signs"
-            return nil, ("%d occupied • %d free %s without a location"):format(occupied, count, noun)
         end
+        unresolved = count
+    end
+    -- All remaining candidates have had a turn. Retry the nearest one,
+    -- including when only one free booth is visible.
+    if next(self.attemptedSpots) then
+        table.clear(self.attemptedSpots)
+        return self:freeBoothSpot()
+    end
+    if unresolved > 0 then
+        local noun = unresolved == 1 and "sign" or "signs"
+        return nil, ("%d occupied • %d free %s without a location"):format(occupied, unresolved, noun)
     end
     if missing > 0 then return nil, ("%d occupied • %d missing interaction points"):format(occupied, missing) end
     if occupied > 0 then return nil, ("%d occupied • No free signs detected"):format(occupied) end
@@ -229,7 +247,7 @@ function Selling:priceFor(row)
 end
 
 -- Match only a UID or a specific class and item ID, even for stale in-memory rules.
-function Selling:planListings(rows, offers)
+function Selling:planListings(rows, offers, booth)
     local byName = {}
     for _, offer in pairs(offers) do
         local class = offer.className:lower()
@@ -253,7 +271,7 @@ function Selling:planListings(rows, offers)
         local price = self:priceFor(row)
         for _, offer in ipairs(candidates) do
             local uid = offer.uid
-            if self.listedUids[uid] or not Booths.itemMatch(row, offer) then continue end
+            if not Booths.itemMatch(row, offer) then continue end
             if held then blocked[uid] = true continue end
             if prices[uid] == nil then
                 table.insert(order, uid)
@@ -263,11 +281,20 @@ function Selling:planListings(rows, offers)
             end
         end
     end
-    local plan = {}
+    local plan, hasStock = {}, false
     for _, uid in ipairs(order) do
-        if not blocked[uid] and prices[uid] then table.insert(plan, { offer = offers[uid], price = prices[uid] }) end
+        local offer, price = offers[uid], prices[uid]
+        local replace
+        if self.listedUids[uid] then
+            replace = booth and self:activeRelist(offer, price, booth)
+            if not replace then continue end
+        end
+        hasStock = true
+        if not blocked[uid] and price then
+            table.insert(plan, { offer = offer, price = price, replace = replace })
+        end
     end
-    return plan, conflicts, #order > 0
+    return plan, conflicts, hasStock
 end
 
 -- Don't interpret a missing panel as an empty booth. Include newly accepted
@@ -277,22 +304,79 @@ function Selling:room(booth)
     if not scroll then return 0 end
     local cap = math.min(RUN_LISTING_CAP, tonumber(booth:GetAttribute("BoothSlots")) or RUN_LISTING_CAP)
     if self.booth ~= booth then
-        self.booth, self.pendingCount, self.visibleRows = booth, 0, {}
+        self.booth, self.pendingListings = booth, {}
     end
     -- A sale and a new listing can arrive together without changing the count.
-    local used, added, visible = 0, 0, {}
+    local used, visible, listed = 0, {}, {}
+    local snapshot = self.receipts and self.receipts.last
     for _, row in ipairs(scroll:GetChildren()) do
         if row:IsA("Frame") or row:FindFirstChild("Buy") then
             used += 1
             local key = row.Name or row
             visible[key] = (visible[key] or 0) + 1
-            if visible[key] > (self.visibleRows[key] or 0) then added += 1 end
+            -- A visible listing can have a different ID from its inventory stack.
+            local item = snapshot and snapshot.items[key]
+            local uid = (item and item.uid) or key
+            listed[uid] = true
+            self.pendingListings[uid] = nil
         end
     end
-    self.visibleRows = visible
-    self.pendingCount = math.max(0, self.pendingCount - added)
-    local occupied = used + self.pendingCount
+    self.visibleRows, self.visibleUids = visible, listed
+    -- An unrelated manual row cannot confirm an outstanding submission.
+    local occupied = used
+    for uid, record in pairs(self.pendingListings) do
+        -- A confirmed stack can sell before the panel ever draws its row.
+        if record.removed then self.pendingListings[uid] = nil else occupied += 1 end
+    end
     return math.max(0, math.floor(cap) - occupied), occupied
+end
+
+-- Prefer untried stacks. If everything has been refused, retry only the
+-- oldest eligible one so a long list cannot starve the later rows.
+function Selling:queueListings(plan, now)
+    local ready, rejected, oldest = {}, {}, nil
+    for _, entry in ipairs(plan) do
+        local uid = entry.offer.uid
+        if not entry.replace and self:reserved(uid) then continue end
+        local retry = self.rejected[uid]
+        if not retry then
+            table.insert(ready, entry)
+        else
+            rejected[uid] = retry
+            if retry <= now and (not oldest or retry < rejected[oldest.offer.uid]) then
+                oldest = entry
+            end
+        end
+    end
+    self.rejected = rejected
+    if #ready == 0 and oldest then table.insert(ready, oldest) end
+    return ready
+end
+
+function Selling:reserved(uid)
+    local snapshot = self.receipts and self.receipts.last
+    return self.visibleUids[uid] or (snapshot and snapshot.byUid[uid] ~= nil)
+end
+
+function Selling:activeRelist(offer, price, booth)
+    if not self.receipts or self.removals[offer.uid] then return nil end
+    local key = self.receipts:replacementKey(offer, price, booth)
+    if key and self.visibleRows[key] == 1 then return key end
+    return nil
+end
+
+-- Never create a replacement from the pre-removal inventory. A later pass
+-- must see both the row and its reservation gone from the same booth.
+function Selling:confirmRemovals(booth)
+    local snapshot = self.receipts and self.receipts.last
+    if not snapshot then return end
+    for uid, pending in pairs(self.removals) do
+        if pending.confirmed and pending.booth == booth and pending.id == snapshot.booth
+            and not self.visibleRows[pending.key] and not snapshot.items[pending.key]
+            and not self:reserved(uid) then
+            self.listedUids[uid], self.removals[uid] = nil, nil
+        end
+    end
 end
 
 function Selling:current(revision)
@@ -315,11 +399,15 @@ function Selling:runOnce()
     if os.clock() < self.retryAt then return end
     if scanner.busy then return self:setStatus("Waiting for the scanner") end
     local booth = self:ownBooth(player.UserId)
+    -- Throttle repeated claims, not confirmation of a successful claim.
+    if not booth and os.clock() < self.claimRetryAt then return end
     self.stockEmpty = false
     local occupied = 0
     if booth then
+        if next(self.attemptedSpots) then table.clear(self.attemptedSpots) end
         local room
         room, occupied = self:room(booth)
+        if occupied then self:confirmRemovals(booth) end
         if room == 0 then
             self.emptyChecks = 0
             return self:setStatus(occupied and "Booth full • Waiting for a sale" or "Waiting for the booth panel")
@@ -336,10 +424,10 @@ function Selling:runOnce()
         self.emptyChecks = 0
         return self:setStatus("No readable inventory items")
     end
-    local plan, conflicts, hasStock = self:planListings(self.state.SellItems, offers)
+    local plan, conflicts, hasStock = self:planListings(self.state.SellItems, offers, booth)
     if not self:current(revision) then return end
     -- Require two readable, empty observations. Pending listings count as occupied.
-    if self.state.BalanceCycle and not hasStock and occupied == 0 and boothFolder()
+    if self.state.BalanceCycle and not hasStock and not next(self.removals) and occupied == 0 and boothFolder()
         and (booth or not self.booth) and next(store._byType) then
         self.emptyChecks = (self.emptyChecks or 0) + 1
         self.stockEmpty = self.emptyChecks >= 2
@@ -348,6 +436,10 @@ function Selling:runOnce()
     end
     if conflicts then self:notify("Sell skipped items with conflicting prices. Review overlapping rules.") end
     if #plan == 0 then
+        for _, pending in pairs(self.removals) do
+            if not pending.confirmed then return self:setStatus("Relist on hold • Check alerts") end
+        end
+        if next(self.removals) then return self:setStatus("Waiting for booth update") end
         return self:setStatus(conflicts and "Check overlapping sell prices"
             or hasStock and "Check held items and RAP prices"
             or "No unlisted items match enabled prices")
@@ -360,7 +452,6 @@ function Selling:runOnce()
         local interact, status, recheck = self:freeBoothSpot()
         if not interact then return self:setStatus(status) end
         self:setStatus(status or "Claiming a booth")
-        self.retryAt = os.clock() + 5
         hrp.CFrame = interact.CFrame + interact.CFrame.LookVector * -2 + Vector3.new(0, 3, 0)
         task.wait(0.3)
         if not self:current(revision) then return end
@@ -370,7 +461,11 @@ function Selling:runOnce()
         end
         local claim = remote("Booths_ClaimAnyBooth")
         if not claim then return self:setStatus("Booth claiming unavailable") end
-        local claimed = scanner:withListingLock(function() return claim:InvokeServer() end)
+        local claimed = scanner:withListingLock(function()
+            self.claimRetryAt = os.clock() + 5
+            self.attemptedSpots[interact] = true
+            return claim:InvokeServer()
+        end)
         if self:current(revision) then
             self:setStatus(claimed == true and "Checking booth ownership" or "Claim not confirmed • Retrying")
         end
@@ -378,38 +473,87 @@ function Selling:runOnce()
         return
     end
 
+    plan = self:queueListings(plan, os.clock())
+    if #plan == 0 then
+        return self:setStatus(next(self.rejected) and "Waiting to retry declined items" or "Matching stacks already listed")
+    end
     local rf = remote("Booths_CreateListing")
     if not rf then return self:setStatus("Listing unavailable") end
     self:setStatus("Listing items")
-    local placed = 0
+    local placed, failed = 0, false
     for _, entry in ipairs(plan) do
         if not self:current(revision) or self:ownBooth(player.UserId) ~= booth then break end
         local room = self:room(booth)
         if room == 0 or scanner.busy then break end
         local offer = entry.offer
+        if entry.replace then
+            -- Previous requests in this batch may have yielded.
+            local key = self:activeRelist(offer, entry.price, booth)
+            if key ~= entry.replace then continue end
+            local remove = remote("Booths_RemoveListing")
+            if not remove then return self:setStatus("Delisting unavailable") end
+            local pending = { key = key, booth = booth, id = self.receipts.last.booth }
+            local removed = scanner:withListingLock(function()
+                -- Keep uncertain outcomes on hold even if the request throws.
+                self.removals[offer.uid] = pending
+                return remove:InvokeServer(key)
+            end)
+            if removed == true then
+                pending.confirmed = true
+                self.rejected[offer.uid] = nil
+            elseif removed == false then
+                self.removals[offer.uid] = nil
+                self.rejected[offer.uid] = os.clock() + REJECTION_DELAY
+            end
+            if not self:current(revision) then return end
+            if removed ~= true then
+                failed = true
+                self:setStatus("Relist not confirmed • Check alerts")
+                self:notify(("Sell: %s — %s"):format(offer.id, removed == false
+                    and "Removal declined. Retrying later." or "Removal unconfirmed. Check your booth."))
+                break
+            end
+            -- Do not use any more of this plan after a successful removal.
+            self:setStatus("Waiting for booth update")
+            break
+        end
+        if self:reserved(offer.uid) then continue end
         -- A partial batch count cannot identify which UIDs actually succeeded.
         -- Never replay an ambiguous request automatically after a transport error.
         local success, reason = scanner:withListingLock(function()
             self.listedUids[offer.uid] = true
-            self.pendingCount += 1
+            self.pendingListings[offer.uid] = {}
             return rf:InvokeServer(offer.uid, entry.price, offer.amount)
         end)
-        if success == true and self.receipts then self.receipts:listed(offer, entry.price) end
+        if success == true and self.receipts then
+            self.pendingListings[offer.uid] = self.receipts:listed(offer, entry.price, booth)
+        end
         if success == false then
             self.listedUids[offer.uid] = nil
-            self.pendingCount -= 1
+            self.pendingListings[offer.uid] = nil
         end
         if not self:current(revision) then return end
         if success ~= true then
-            self.retryAt = os.clock() + 10
+            -- Only a definite refusal releases this stack. Uncertain submissions
+            -- stay reserved and must never be resubmitted automatically.
+            failed = true
+            local detail = "Listing not confirmed. Check your booth."
+            if success == false then
+                self.rejected[offer.uid] = os.clock() + REJECTION_DELAY
+                detail = "Listing declined. Check your booth."
+            else
+                self.retryAt = os.clock() + 10
+            end
+            if type(reason) == "string" and reason ~= "" then detail = reason end
             self:setStatus("Listing not confirmed • Check alerts")
-            self:notify("Sell: " .. (type(reason) == "string" and reason or "Listing not confirmed. Check your booth."))
+            self:notify(("Sell: %s ×%d — %s"):format(offer.id, offer.amount, detail))
             break
         end
+        self.rejected[offer.uid] = nil
         placed += 1
     end
     if placed > 0 and self:current(revision) then
-        if self.retryAt <= os.clock() then self:setStatus("Listed " .. placed .. " • Checking stock") end
+        if not failed and not next(self.removals) then self:setStatus("Listed " .. placed .. " • Checking stock") end
         self:notify(("Sell: listed %d stack%s."):format(placed, placed == 1 and "" or "s"))
     end
 end
@@ -457,6 +601,7 @@ function Selling:stop()
     if self.receipts then self.receipts:stop() end
     self.running, self.worker = false, nil
     table.clear(self.signCache)
+    table.clear(self.attemptedSpots)
     self.phase = "idle"
     self.revision += 1
 end

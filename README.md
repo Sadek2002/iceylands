@@ -127,9 +127,9 @@ beside search to see those rows. The default table only shows individual items.
 Notifications pop up in the bottom right for matches, purchases and hop events.
 They close after the configured duration.
 
-See [Auto Sell](docs/sell-feature-plan.md) for per-item pricing, full stacks and listing safeguards.
+See [Auto Sell](docs/sell-feature-plan.md) for per-item pricing, stack limits and listing safeguards.
 
-New installations start with an empty list. To keep Auto buy or Auto hop
+New installations start with an empty list. To keep Auto buy, Auto sell or Auto hop
 after restarting Roblox, turn on the desired switches and save the active
 preset. Quick controls save the switch and any linked automation changes.
 Turn on **Auto sell** in **Sniping → Automation**, **Quick controls** or **Sell**
@@ -283,9 +283,10 @@ hop returns to the original server, Auto hop rechecks listings and retries
 after the delay and cooldown. It prefers a different destination on retry.
 A cleared transfer marker keeps automation paused on reload. Invalid transfer
 data, conflicting spending history or an unresolved charge prevent resumption.
-On a fresh launch, the active account's saved Auto buy and Auto hop switches
-are restored only with usable rules and a valid spending session below its cap.
-Auto sell and automatic execution on transfer start off on a fresh launch.
+On a fresh launch, the active account's saved switches resume only with
+usable rules and a valid spending session below its cap. Auto sell requires
+an enabled, individually priced item. It can run without a buy watchlist.
+Buying can resume alongside selling, but hopping stays paused until selling stops.
 
 If a teleport fails and you stay in the current server, Auto hop resumes
 checking listings. It waits for the normal empty interval and cooldown before

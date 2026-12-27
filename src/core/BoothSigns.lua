@@ -54,7 +54,7 @@ local function stand(label, world, vacant)
     return nil, true
 end
 
-function BoothSigns.nearest(cache, world, origin, vacant, now)
+function BoothSigns.nearest(cache, world, origin, vacant, now, attempted)
     local best, distance, sign
     local seen, count, unmatched = {}, 0, 0
     for _, label in ipairs(signs(cache, world, now)) do
@@ -62,6 +62,7 @@ function BoothSigns.nearest(cache, world, origin, vacant, now)
         if unresolved then unmatched += 1 end
         if part and not seen[part] then
             seen[part], count = true, count + 1
+            if attempted and attempted[part] then continue end
             local d = (part.Position - origin.Position).Magnitude
             if not distance or d < distance then
                 best, distance, sign = part, d, label

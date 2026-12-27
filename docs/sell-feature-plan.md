@@ -4,8 +4,26 @@ Use **Sell → Add item** to choose an individual catalog item and, for pets,
 the finish. Tier-wide rules for Huges, Titanics, Gargantuans and all three
 Exclusive levels are available only on the buy watchlist. Loading an older
 preset drops those sell rules and preserves individual item prices. A price is per item. Enabling Auto Sell applies the enabled rules
-to **every matching stack**. The quantity is the full stack. Turning off a
-rule prevents future submissions and leaves existing listings in place.
+to **every matching stack**. Turning off a rule stops future submissions and
+leaves existing listings in place.
+
+## Quantities and replacements
+
+Auto Sell uses the exact quantity, up to a local ceiling of 50,000 per stack.
+For example, 1,726 Candycanes use one slot at the configured per-item price.
+Excess units stay in inventory. The ceiling is a precaution and the booth
+may reject a smaller quantity.
+
+When a stack grows, Auto Sell can replace a listing it confirmed in this
+booth. The original amount and unit price must still match a single visible
+row. Manual listings, ambiguous reservations, partial sales and changes in
+price are left alone. While the booth is full, replacements wait for space.
+
+Removal and replacement are separate operations. After a successful removal,
+Auto Sell waits for both the panel and the booth data to clear the old row.
+It then checks ownership, rules, inventory, price and capacity again.
+A declined removal puts only that stack on cooldown. An unknown outcome
+holds that stack for manual review. Stopping after removal can leave it unlisted.
 
 ## Sell tabs
 
@@ -65,6 +83,10 @@ and Auto Hop stays paused until Auto Sell is off. Purchases and listings
 take turns so only one request can be in flight. Turning Auto Buy off
 leaves Auto Sell running.
 
+On a fresh launch, a saved Auto Sell switch can resume with at least one enabled
+fixed or RAP price and a valid spending session below its cap. Sell-only presets
+need no buy watchlist. A cleared or invalid transfer keeps automation paused.
+
 ## Prices and matching
 
 - Set a positive whole-gem amount. A price below the reference value asks for confirmation.
@@ -83,8 +105,9 @@ leaves Auto Sell running.
 
 Save the active preset to store sell rules for this account. A settings-only
 copy excludes both lists. A manual preset load pauses automation. A fresh
-launch can restore saved Auto Buy and Auto Hop preferences, start a timed
-cycle with buying or resume a balance cycle based on the saved phase and wallet. Standalone Auto Sell requires a deliberate start.
+launch can restore saved Auto Buy, Auto Sell and Auto Hop preferences,
+start a timed cycle with buying or resume a balance cycle based on the
+saved phase and wallet. Auto Hop stays paused during Auto Sell.
 Verified transfers preserve the current phase and its original deadline.
 
 When Auto Sell is on, the Sell tab shows its current status under the search
@@ -112,6 +135,16 @@ count toward occupancy. The local ceiling is 25 slots or a smaller reported
 capacity. The server can have a lower limit. Auto Sell checks every second
 while enabled. A full booth pauses submissions. When a sale frees a slot, the
 next eligible inventory stack can fill it.
+
+If ownership does not arrive, retries give other free positions a turn before
+returning to the nearest one. The five-second cooldown only limits repeat
+claims. Once the booth is owned and its panel is ready, the next check can
+start listing. Existing rows are matched by ID, including any stack IDs
+available in the booth snapshot.
+
+A declined stack waits 30 seconds while other stacks get a turn. After trying
+new stock, Auto Sell retries the oldest eligible decline first. Check **Recent
+alerts** for the item, quantity and any reason returned by the booth.
 
 Listings are confirmed individually. An interrupted or uncertain submission
 is held out of further attempts in this session. Check the booth before

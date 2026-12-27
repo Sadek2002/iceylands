@@ -51,7 +51,9 @@ local function take(services)
         -- account's saved switches after checking its rules and ledger.
         local config, state = services.Config, services.State
         local saved = config.Profiles[config.Active]
-        if config.Warning or not saved or not (saved.AutoBuy or saved.HopEnabled or saved.CycleEnabled or saved.BalanceCycle) then return false end
+        if config.Warning or not saved then return false end
+        local sell = saved.SellEnabled == true and Presets.hasActiveSellRule(state.SellItems)
+        if not (sell or saved.AutoBuy or saved.HopEnabled or saved.CycleEnabled or saved.BalanceCycle) then return false end
         local session = services.Scanner.session
         if session:blocked(state.SessionCap) or (state.SessionCap > 0 and session.spent >= state.SessionCap) then
             return false, "Automatic actions paused. Check session spending."
@@ -66,13 +68,19 @@ local function take(services)
             end
             return false
         end
+        -- A standalone seller does not need a buy watchlist. Keep hopping
+        -- suspended until selling is explicitly stopped.
+        if sell then
+            state.SellEnabled, state.ResumeHop = true, saved.ResumeHop == true
+            if not saved.AutoBuy then return false end
+        end
         state.AutoBuy = saved.AutoBuy == true
         local reason = Targets.blockReason(state)
         if reason then
             state.AutoBuy = false
-            return false, "Automatic actions paused. " .. reason
+            return false, (sell and "Auto buy paused. " or "Automatic actions paused. ") .. reason
         end
-        state.HopEnabled = saved.HopEnabled == true
+        state.HopEnabled = not sell and saved.HopEnabled == true
         return false
     end
     -- A consumed or deliberately cleared transfer is a same-client reload.

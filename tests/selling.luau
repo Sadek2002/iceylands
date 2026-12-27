@@ -2,8 +2,8 @@
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local roblox = require("@lune/roblox")
-local inventory, panels, calls, onList = {}, {}, {}, nil
-local classIndex, claimResult, claimCount, onWait, workerThread
+local inventory, panels, calls, removes, onList = {}, {}, {}, {}, nil
+local classIndex, claimResult, claimCount, onWait, workerThread, onRemove
 local fakeList = {
     IsA = function(_, name) return name == "RemoteFunction" end,
     InvokeServer = function(_, uid, price, amount)
@@ -19,6 +19,16 @@ local network = { FindFirstChild = function(_, name)
             InvokeServer = function()
                 claimCount += 1
                 return claimResult
+            end,
+        }
+    end
+    if name == "Booths_RemoveListing" then
+        return {
+            IsA = fakeList.IsA,
+            InvokeServer = function(_, listingKey)
+                table.insert(removes, listingKey)
+                if onRemove then return onRemove(listingKey) end
+                return true
             end,
         }
     end
@@ -109,6 +119,7 @@ end
 local row = { class = "Pet", name = "Huge Cat", price = 100 }
 local function setup()
     calls, inventory, onList = {}, {}, nil
+    removes, onRemove = {}, nil
     classIndex, claimResult, claimCount, onWait = nil, false, 0, nil
     for _, uid in ipairs({ "a", "b", "c" }) do
         inventory[uid] = { _uid = uid, _data = { id = "Huge Cat", _am = 2 } }
@@ -237,6 +248,14 @@ do
     local far, farSpot = add(group, "0", 10)
     local near, nearSpot = add(group, "", 3)
     assert(sell:freeBoothSpot() == nearSpot)
+    sell:runOnce()
+    assert(claimCount == 1 and sell:freeBoothSpot() == farSpot)
+    sell:runOnce()
+    assert(claimCount == 1, "Changing candidates must not bypass the claim delay")
+    sell.claimRetryAt = 0
+    sell:runOnce()
+    assert(claimCount == 2 and sell:freeBoothSpot() == nearSpot)
+    claimCount, sell.claimRetryAt = 0, 0
     nearSpot:SetAttribute("Owner", 55)
     assert(sell:freeBoothSpot() == farSpot)
     nearSpot:SetAttribute("Owner", 0)
@@ -244,13 +263,12 @@ do
     sell:runOnce()
     assert(claimCount == 0 and #calls == 0)
     assert(sell:freeBoothSpot() == farSpot)
-    sell.retryAt = 0
     onWait = function() far.Parent = nil end
     sell:runOnce()
     assert(claimCount == 0, "Detached booth must not be claimed")
     far.Parent = group
     far:SetAttribute("Owner", -1)
-    onWait, sell.retryAt, claimResult = nil, 0, true
+    onWait, claimResult = nil, true
     sell:runOnce()
     assert(claimCount == 1 and #calls == 0)
     far:SetAttribute("Owner", "7")
@@ -309,13 +327,13 @@ do
     sell:runOnce()
     assert(claimCount == 0 and sell:freeBoothSpot() == second)
     assert(sell.signCache.labels == cached)
-    onWait, claimResult, sell.retryAt = nil, true, 0
+    onWait, claimResult = nil, true
     sell:runOnce()
     assert(claimCount == 1 and #calls == 0)
+    assert(sell:freeBoothSpot() ~= second, "Try another free sign if ownership never arrives")
     local mine = child("Model", "Model", owned)
     mine:SetAttribute("Owner", app.Player.UserId)
     child("ScrollingFrame", "PetScroll", mine)
-    sell.retryAt = 0
     sell:runOnce()
     assert(#calls == 3 and claimCount == 1)
     mine:Destroy()
@@ -347,15 +365,16 @@ do
     onWait = function() spot.Parent = booth(9) end
     sell:runOnce()
     assert(claimCount == 0 and #calls == 0, "A booth can be taken while approaching")
-    spot.Parent, onWait, sell.retryAt = empty, nil, 0
+    spot.Parent, onWait = empty, nil
     sell:runOnce()
     assert(claimCount == 1 and #calls == 0 and sell.status:find("Retrying"))
     sell:runOnce()
     assert(claimCount == 1, "Respect the claim retry delay")
-    sell.retryAt, claimResult = 0, true
+    sell.claimRetryAt, claimResult = 0, true
     sell:runOnce()
     assert(claimCount == 2 and #calls == 0 and sell.status == "Checking booth ownership")
-    panels, sell.retryAt = { booth(7, 5, nil) }, 0
+    -- An owned booth should be inspected immediately, without resetting the claim timer.
+    panels = { booth(7, 5, nil) }
     sell:runOnce()
     assert(#calls == 0 and sell.status == "Waiting for the booth panel")
     panels = { booth(7, 5, {}) }
@@ -363,13 +382,7 @@ do
     assert(#calls == 1 and calls[1][1] == "egg" and calls[1][2] == 158e6 and calls[1][3] == 3)
 end
 
--- The worker must not touch the status label or draw a toast, including
--- when reporting a failure. A later tick can still claim and list stock.
-do
-    local sell, app = setup()
-    local function forbidden() error("UI access from selling worker") end
-    app.Window = { DrawSellStatus = forbidden }
-    app.Toasts = { Push = forbidden }
+local function seasonalStock(app)
     app.State.SellItems = {
         { class = "Misc", name = "Hot Cocoa", price = 32500 },
         { class = "Fruit", name = "Candycane", price = 27500 },
@@ -382,6 +395,212 @@ do
         } },
         Fruit = { _byUID = { candy = { _uid = "candy", _data = { id = "Candycane", _am = 2694 } } } },
     }
+end
+
+-- Existing rows and a rejection on the first stack must not starve other stock.
+do
+    local sell, app = setup()
+    seasonalStock(app)
+    panels = { booth(7, 3, { { Name = "cookie", IsA = function() return true end } }) }
+    onList = function(uid) return uid ~= "cocoa" end
+    sell:runOnce()
+    sell:runOnce()
+    assert(#calls == 2 and calls[1][1] == "cocoa" and calls[2][1] == "candy")
+    assert(calls[2][2] == 27500 and calls[2][3] == 2694)
+    sell:runOnce()
+    assert(#calls == 2 and sell:room(panels[1]) == 1 and not sell.listedUids.cocoa)
+    assert(sell.notices[1]:find("Hot Cocoa") and sell.status:find("retry"))
+    sell.rejected.cocoa, onList = 0, nil
+    sell:runOnce()
+    assert(#calls == 3 and calls[3][1] == "cocoa" and sell:room(panels[1]) == 0)
+end
+
+-- A manually listed stack may be displayed under a different listing ID.
+do
+    local sell, app = setup()
+    seasonalStock(app)
+    sell.receipts = load("src/core/SaleReceipts.lua").new(app)
+    sell.receipts:observe({ PlayerID = 7, BoothID = "7", LifetimeSales = 0, Listings = {
+        row1 = { DiamondCost = 35000, ItemData = { uid = "cocoa", class = "Misc", data = { id = "Hot Cocoa", _am = 770 } } },
+    } })
+    panels = { booth(7, 5, { { Name = "row1", IsA = function() return true end } }) }
+    sell:runOnce()
+    assert(#calls == 2 and calls[1][1] == "candy" and calls[2][1] == "cookie")
+    assert(not sell.receipts.tracked.cocoa)
+end
+
+-- Inventory includes reserved units. Exercise both sources of confirmation
+-- separately because panel and booth updates can arrive in either order.
+local function listedStock(amount, accepted)
+    local sell, app = setup()
+    seasonalStock(app)
+    local slots = {}
+    panels = { booth(7, 5, slots) }
+    app.State.SellItems = { app.State.SellItems[2] }
+    local data = classIndex.Fruit._byUID.candy._data
+    data._am = amount
+    sell.receipts = load("src/core/SaleReceipts.lua").new(app)
+    if accepted == false then onList = function() return nil end end
+    sell:runOnce()
+    onList, sell.retryAt = nil, 0
+    assert(#calls == 1 and calls[1][1] == "candy" and calls[1][2] == 27500)
+    local function update(quantity, extra, price)
+        local entry = quantity and { DiamondCost = price or 27500,
+            ItemData = { uid = "candy", class = "Fruit", data = { id = "Candycane", _am = quantity } } } or nil
+        sell.receipts:observe({ PlayerID = 7, BoothID = "7", LifetimeSales = 0,
+            Listings = { row1 = entry, other = extra and entry or nil } })
+    end
+    update(calls[1][3])
+    slots[1] = { Name = "row1", IsA = function() return true end }
+    return sell, app, data, slots, update
+end
+
+for _, panelFirst in ipairs({ true, false }) do
+    local sell, app, data, slots, update = listedStock(1726)
+    assert(calls[1][3] == 1726)
+    data._am = 1736
+    sell:runOnce()
+    sell:runOnce()
+    assert(#removes == 1 and removes[1] == "row1" and #calls == 1, "Wait for removal confirmation")
+    if panelFirst then slots[1] = nil else update(nil) end
+    sell:runOnce()
+    assert(#calls == 1 and #removes == 1)
+    if panelFirst then update(nil) else slots[1] = nil end
+    data._am = 1741
+    sell:runOnce()
+    assert(#calls == 2 and calls[2][3] == 1741 and calls[2][2] == 27500)
+    assert(sell:room(panels[1]) == 4 and sell.receipts.tracked.candy.offer.amount == 1741)
+end
+
+for _, reason in ipairs({ "shrink", "partial", "duplicate", "stale", "price", "rule", "booth", "uncertain", "cap" }) do
+    local sell, app, data, slots, update = listedStock(reason == "cap" and 50001 or 770, reason ~= "uncertain")
+    data._am = 780
+    if reason == "shrink" then data._am = 769
+    elseif reason == "partial" then update(760)
+    elseif reason == "duplicate" then update(770, true)
+    elseif reason == "stale" then slots[1] = nil
+    elseif reason == "price" then update(770, false, 1)
+    elseif reason == "rule" then app.State.SellItems[1].price = 1
+    elseif reason == "booth" then panels = { booth(7, 5, slots) }
+    elseif reason == "cap" then
+        assert(calls[1][3] == 50000 and sell.receipts.tracked.candy.offer.amount == 50000)
+        data._am = 50100
+    end
+    sell:runOnce()
+    assert(#removes == 0 and #calls == 1, reason)
+end
+
+do
+    local sell, app, data = listedStock(770)
+    data._am = 780
+    onRemove = function() return false end
+    sell:runOnce()
+    assert(#removes == 1 and #calls == 1)
+    table.insert(app.State.SellItems, { class = "Misc", name = "Hot Cocoa", price = 32500 })
+    sell:runOnce()
+    assert(#removes == 1 and #calls == 2 and calls[2][1] == "cocoa")
+    sell.rejected.candy, onRemove = 0, nil
+    sell:runOnce()
+    assert(#removes == 2 and #calls == 2)
+end
+
+for _, reason in ipairs({ "lost", "missing", "stopped", "changed" }) do
+    local sell, app, data, slots, update = listedStock(770)
+    data._am = 780
+    onRemove = function()
+        if reason == "lost" then error("lost response") end
+        if reason == "missing" then return nil end
+        if reason == "stopped" then sell:stop() else app.State.SellItems[1].enabled = false end
+        return true
+    end
+    local ok = pcall(sell.runOnce, sell)
+    assert(ok == (reason ~= "lost"))
+    sell.retryAt = 0
+    sell:runOnce()
+    slots[1] = nil
+    update(nil)
+    sell:runOnce()
+    assert(#removes == 1 and #calls == 1, reason)
+end
+
+-- A sale can arrive between two panel draws. Do not lose that slot.
+do
+    local sell, app, _, slots, update = listedStock(770)
+    slots[1] = nil
+    update(nil)
+    assert(sell:room(panels[1]) == 5)
+end
+
+-- Losing the original booth snapshot invalidates replacement rights.
+do
+    local sell, app, data, _, update = listedStock(770)
+    sell.receipts:observe({ PlayerID = 7, BoothID = "another", LifetimeSales = 0, Listings = {} })
+    update(770)
+    data._am = 780
+    sell:runOnce()
+    assert(#calls == 1 and #removes == 0)
+end
+
+-- A manual row is not confirmation of a pending automatic listing.
+do
+    local sell, app = setup()
+    seasonalStock(app)
+    local slots = {}
+    panels = { booth(7, 2, slots) }
+    onList = function() return nil end
+    sell:runOnce()
+    slots[1] = { Name = "manual", IsA = function() return true end }
+    onList, sell.retryAt = nil, 0
+    sell:runOnce()
+    assert(#calls == 1 and sell:room(panels[1]) == 0)
+    slots[1] = { Name = "cocoa", IsA = function() return true end }
+    sell:runOnce()
+    assert(#calls == 2 and calls[2][1] == "candy")
+end
+
+-- A pending replacement cannot send a balance cycle back to buying early.
+do
+    local sell, app, data, slots, update = listedStock(770)
+    app.State.BalanceCycle, app.State.BuyAt = true, 10e9
+    app.Wallet = { read = function() return 300e6 end }
+    data._am = 780
+    sell:runOnce()
+    slots[1] = nil
+    sell:runOnce()
+    sell:runOnce()
+    assert(not sell.stockEmpty and #calls == 1 and #removes == 1)
+    update(nil)
+    sell:runOnce()
+    assert(#calls == 2 and calls[2][3] == 780)
+end
+
+-- Even when every stack is refused, check fresh stock before retrying.
+do
+    local sell, app = setup()
+    seasonalStock(app)
+    onList = function() return false end
+    sell:runOnce()
+    sell.rejected.cocoa = -2
+    sell:runOnce()
+    sell.rejected.candy = -1
+    sell:runOnce()
+    assert(#calls == 3 and calls[3][1] == "cookie")
+    sell:runOnce()
+    assert(#calls == 4 and calls[4][1] == "cocoa")
+    sell:runOnce()
+    assert(#calls == 5 and calls[5][1] == "candy")
+    sell:runOnce()
+    assert(#calls == 5 and sell:room(panels[1]) == 5)
+end
+
+-- The worker must not touch the status label or draw a toast, including
+-- when reporting a failure. A later tick can still claim and list stock.
+do
+    local sell, app = setup()
+    local function forbidden() error("UI access from selling worker") end
+    app.Window = { DrawSellStatus = forbidden }
+    app.Toasts = { Push = forbidden }
+    seasonalStock(app)
     local root = { Position = roblox.Vector3.zero }
     app.Player.Character = { FindFirstChild = function() return root end }
     local empty = booth(nil)
@@ -397,7 +616,7 @@ do
     onWait, claimResult, sell.retryAt = nil, true, 0
     assert(coroutine.resume(workerThread))
     assert(claimCount == 1 and #calls == 0 and sell.status == "Checking booth ownership")
-    panels, sell.retryAt = { booth(7, 5, {}) }, 0
+    panels = { booth(7, 5, {}) }
     assert(coroutine.resume(workerThread))
     assert(#calls == 3)
     assert(calls[1][1] == "cocoa" and calls[1][2] == 32500 and calls[1][3] == 770)
@@ -424,6 +643,20 @@ for _, reason in ipairs({ "stop", "preset", "disabled", "transit", "refused", "u
     local ok = pcall(sell.runOnce, sell)
     assert(ok == (reason ~= "uncertain") and #calls == 1 and not app.Scanner.busy, reason)
     assert((sell.listedUids[calls[1][1]] == true) == (reason ~= "refused"), reason)
+end
+
+-- Missing acknowledgements are different from a refusal. Hold the uncertain
+-- stack and its slot even after the transport cooldown ends.
+do
+    local sell, app = setup()
+    seasonalStock(app)
+    panels = { booth(7, 2, {}) }
+    onList = function() return nil end
+    sell:runOnce()
+    assert(#calls == 1 and sell.listedUids.cocoa and not sell.rejected.cocoa)
+    sell.retryAt, onList = 0, nil
+    sell:runOnce()
+    assert(#calls == 2 and calls[2][1] == "candy" and sell:room(panels[1]) == 0)
 end
 
 do
