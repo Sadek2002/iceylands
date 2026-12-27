@@ -6,6 +6,8 @@ local Booths = Runtime.LoadModule("src/core/Booths.lua")
 local Presets = Runtime.LoadModule("src/core/Presets.lua")
 local Rap = Runtime.LoadModule("src/core/Rap.lua")
 
+local TradeCycle = Runtime.LoadModule("src/core/TradeCycle.lua")
+local SaleReceipts = Runtime.LoadModule("src/core/SaleReceipts.lua")
 local Selling = {}
 Selling.__index = Selling
 
@@ -70,6 +72,7 @@ end
 function Selling.new(services)
     return setmetatable({
         services = services,
+        receipts = services.Webhooks and SaleReceipts.new(services),
         state = nil,
         running = false,
         worker = nil,
@@ -164,9 +167,11 @@ function Selling:planListings(rows, offers)
         byName[key] = byName[key] or {}
         table.insert(byName[key], offer)
     end
-    local prices, order, conflicts = {}, {}, false
+    local prices, order, blocked, conflicts = {}, {}, {}, false
     for _, row in ipairs(rows) do
-        if row.enabled == false or row.partial then continue end
+        -- Unpriced identities are explicit holds even under a broader priced rule.
+        local held = row.price == nil and row.rapPercent == nil
+        if (row.enabled == false and not held) or row.partial then continue end
         local candidates
         if row.uid then
             candidates = { offers[row.uid] }
@@ -180,6 +185,7 @@ function Selling:planListings(rows, offers)
         for _, offer in ipairs(candidates) do
             local uid = offer.uid
             if self.listedUids[uid] or not Booths.itemMatch(row, offer) then continue end
+            if held then blocked[uid] = true continue end
             if prices[uid] == nil then
                 table.insert(order, uid)
                 prices[uid] = price or false
@@ -190,7 +196,7 @@ function Selling:planListings(rows, offers)
     end
     local plan = {}
     for _, uid in ipairs(order) do
-        if prices[uid] then table.insert(plan, { offer = offers[uid], price = prices[uid] }) end
+        if not blocked[uid] and prices[uid] then table.insert(plan, { offer = offers[uid], price = prices[uid] }) end
     end
     return plan, conflicts
 end
@@ -223,7 +229,8 @@ end
 function Selling:current(revision)
     local scanner = self.services.Scanner
     return self.running and self.revision == revision and self.state == self.services.State
-        and self.state.SellEnabled == true and not scanner.inTransit and not scanner.stopped
+        and self.state.SellEnabled == true and not self.state.AutoBuy and not scanner.inTransit and not scanner.stopped
+        and (not self.state.CycleEnabled or os.time() < (self.services.CycleDeadline or 0))
 end
 
 function Selling:runOnce()
@@ -272,6 +279,7 @@ function Selling:runOnce()
             self.pendingCount += 1
             return rf:InvokeServer(offer.uid, entry.price, offer.amount)
         end)
+        if success == true and self.receipts then self.receipts:listed(offer, entry.price) end
         if success == false then
             self.listedUids[offer.uid] = nil
             self.pendingCount -= 1
@@ -290,6 +298,7 @@ function Selling:runOnce()
 end
 
 local function tick(self)
+    if self.state and self.state.CycleEnabled then TradeCycle.advance(self.services, os.time()) end
     local state = self.state
     if not state or state.SellEnabled ~= true then
         self.phase = "idle"
@@ -310,6 +319,9 @@ local function tick(self)
     if not enabled then
         self.phase = "idle"
         return
+    end
+    if self.receipts and not self.receipts.connection and RS.FindFirstChild then
+        pcall(self.receipts.connect, self.receipts, RS)
     end
     self.phase = "selling"
     self:runOnce()
@@ -333,6 +345,7 @@ function Selling:start()
 end
 
 function Selling:stop()
+    if self.receipts then self.receipts:stop() end
     self.running, self.worker = false, nil
     self.phase = "idle"
     self.revision += 1

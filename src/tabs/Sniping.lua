@@ -37,6 +37,10 @@ function Sniping.Mount(page, services)
         end, range[3], display, key == "HopDelay")
     end
     local scan = Layout.Action(heading, "Scan now", 133, 0, function()
+        if state.SellEnabled then
+            services.Toasts:Push("Scanning pauses while Auto sell is on.")
+            return
+        end
         local scanner = services.Scanner
         if not scanner then
             services.Toasts:Push("Scanner unavailable")
@@ -111,17 +115,37 @@ function Sniping.Mount(page, services)
 
     local controls = Frost.panel(left, "Automation", window.Compact)
     local _, setHop, hopHint = Components.Toggle(controls, "Auto hop", "", state.HopEnabled, function(enabled)
-        local reason = enabled and Targets.blockReason(state)
-        if reason then
-            services.Toasts:Push(reason)
-            return false
-        end
-        change("HopEnabled", enabled)
+        return window:SetAutomation("HopEnabled", enabled)
     end, services)
     Frost.line(controls, 0)
     local _, setBuy, buyHint = Components.Toggle(controls, "Auto buy", "", state.AutoBuy, function(value)
-        change("AutoBuy", value)
+        return window:SetAutomation("AutoBuy", value)
     end, services)
+    local schedule = Frost.panel(right, "Buy & sell cycle", window.Compact)
+    local _, setCycle, phase = Components.Toggle(schedule, "Repeat cycle", "", state.CycleEnabled, function(enabled)
+        return window:SetAutomation("CycleEnabled", enabled)
+    end, services)
+    local function phaseLabel()
+        if not state.CycleEnabled then
+            phase.Text = "Starts with Auto buy. Auto hop pauses during sales."
+        else
+            local remaining = math.max(0, (services.CycleDeadline or os.time()) - os.time())
+            phase.Text = ("%s  •  %d:%02d until %s"):format(state.SellEnabled and "Selling" or "Buying",
+                math.floor(remaining / 60), remaining % 60, state.SellEnabled and "buying" or "selling")
+        end
+    end
+    window:Poll(schedule, phaseLabel)
+    for _, key in ipairs({ "BuyMinutes", "SellMinutes" }) do
+        local range = Presets.Limits[key]
+        local title = key == "BuyMinutes" and "Buy (minutes)" or "Sell (minutes)"
+        Components.Slider(schedule, title, "", range[1], range[2], state[key], function(value)
+            local active = state.SellEnabled == (key == "SellMinutes")
+            if state.CycleEnabled and active and services.CycleDeadline then
+                services.CycleDeadline += (value - state[key]) * 60
+            end
+            change(key, value)
+        end, range[3], tostring, true)
+    end
     local timing = Frost.panel(right, "Timing", window.Compact)
     slider(timing, "ScanInterval", "Scan interval", true)
     slider(timing, "HopDelay", "Hop delay (s)", true)
@@ -129,11 +153,13 @@ function Sniping.Mount(page, services)
     slider(timing, "MaxTriesPerListing", "Attempts per listing", false)
     Layout.Text(Layout.Row(timing, 22), "Auto hop checks availability every 0.5 seconds.", 12, colors.Muted)
     refreshHop = function()
+        setCycle(state.CycleEnabled)
+        phaseLabel()
         setBuy(state.AutoBuy)
-        buyHint.Text = state.AutoBuy and "Buy matches within your budget." or "Manual mode  /  Show matching booths only."
+        buyHint.Text = state.SellEnabled and "Paused while selling." or state.AutoBuy and "Buy matches within your budget." or "Manual mode  /  Show matching booths only."
         local reason = Targets.blockReason(state)
         setHop(state.HopEnabled)
-        hopHint.Text = reason or "Checks every 0.5s and stays while any listing matches."
+        hopHint.Text = state.SellEnabled and "Paused while selling." or reason or "Checks every 0.5s and stays while any listing matches."
         hopHint.TextColor3 = reason and colors.Warning or colors.Muted
     end
     window.SyncAutomation = refreshHop

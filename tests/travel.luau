@@ -155,7 +155,7 @@ b.Player.OnTeleport.fire(phases.InProgress, pro)
 assert(b.launches == 1, "duplicate phase must not relaunch twice")
 local c = open("c", pro)
 assert(c.AutoExecute and c.State.SellEnabled and c.State.SellItems[1].price == 123)
-assert(c.State.LowDetail and not c.State.AutoBuy and c.State.HopEnabled and c.Scanner.sessionSpend == 30000)
+assert(c.State.LowDetail and not c.State.AutoBuy and not c.State.HopEnabled and c.State.ResumeHop and c.Scanner.sessionSpend == 30000)
 assert(c.State.IncludeWatchlist)
 c.State.IncludeWatchlist = false
 c.State.AutoBuy, c.State.HopEnabled = true, false
@@ -361,4 +361,25 @@ different.teleport.TeleportInitFailed.fire(different.Player)
 assert(not different.Scanner.plazaRequest and not different.Scanner.inTransit)
 depart(different, pro)
 paused(open("second", pro, 91))
+transfer = nil
+local start = open("cycle-a", normal, 719)
+start.State.Items = { { class = "Egg", name = "Egg", maxGems = 100 } }
+start.State.SellItems = { { class = "Egg", name = "Egg", price = 120 } }
+start.State.AutoBuy, start.State.CycleEnabled, start.State.HopEnabled = true, true, true
+start.CycleDeadline = now + 3600
+assert(start.Config:Save("Cycle", start.State))
+depart(start, pro)
+now += 35
+local buy = open("cycle-b", pro, 719)
+assert(buy.State.CycleEnabled and buy.State.AutoBuy and buy.State.HopEnabled and buy.CycleDeadline == start.CycleDeadline)
+buy.State.AutoBuy, buy.State.HopEnabled, buy.State.SellEnabled, buy.State.ResumeHop = false, false, true, true
+buy.CycleDeadline = now + 3600
+depart(buy, normal)
+now += 10
+local selling = open("cycle-c", normal, 719)
+assert(selling.State.SellEnabled and selling.State.ResumeHop and not selling.State.HopEnabled)
+assert(selling.State.CycleEnabled and not selling.State.AutoBuy and selling.CycleDeadline == buy.CycleDeadline)
+transfer = nil
+local fresh = open("cycle-d", normal, 719)
+assert(fresh.State.CycleEnabled and fresh.State.AutoBuy and fresh.State.HopEnabled and fresh.CycleDeadline == now + 3600)
 print("Explicit public destinations, same-server retries, cooldown and spending continuity passed")

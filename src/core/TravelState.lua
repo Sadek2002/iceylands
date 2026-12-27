@@ -7,6 +7,7 @@ local Wallet = Runtime.LoadModule("src/core/Wallet.lua")
 local Http = game:GetService("HttpService")
 local Teleport = game:GetService("TeleportService")
 local Targets = Runtime.LoadModule("src/core/Targets.lua")
+local TradeCycle = Runtime.LoadModule("src/core/TradeCycle.lua")
 local TravelState = {}
 
 local KEY = "Iceylands.Session.v1"
@@ -32,6 +33,7 @@ local function save(services, destination, plazaTarget)
         source = game.JobId, destination = destination, user = services.Player.UserId, time = os.time(),
         plazaTarget = plazaTarget,
         active = services.Config.Active, state = Presets.forStorage(state), dirty = services.Window.Dirty == true,
+        cycleDeadline = state.CycleEnabled and services.CycleDeadline or nil,
         autoExecute = services.AutoExecute == true,
         lowDetail = services.LowDetail == true, spent = session.spent, ceiling = session.ceiling,
         files = session.files, revision = session.revision,
@@ -47,10 +49,16 @@ local function take(services)
         -- account's saved switches after checking its rules and ledger.
         local config, state = services.Config, services.State
         local saved = config.Profiles[config.Active]
-        if config.Warning or not saved or not (saved.AutoBuy or saved.HopEnabled) then return false end
+        if config.Warning or not saved or not (saved.AutoBuy or saved.HopEnabled or saved.CycleEnabled) then return false end
         local session = services.Scanner.session
         if session:blocked(state.SessionCap) or (state.SessionCap > 0 and session.spent >= state.SessionCap) then
             return false, "Automatic actions paused. Check session spending."
+        end
+        if saved.CycleEnabled then
+            local reason = TradeCycle.change(services, "CycleEnabled", true, os.time())
+            if reason then return false, "Cycle paused. " .. reason end
+            state.HopEnabled = saved.HopEnabled or saved.ResumeHop
+            return false
         end
         state.AutoBuy = saved.AutoBuy == true
         local reason = Targets.blockReason(state)
@@ -88,6 +96,10 @@ local function take(services)
         data.state.SellEnabled, data.state.SellItems = false, {}
     end
     if data.state.AlertTone == nil then data.state.AlertTone = Presets.AlertTones[1] end
+    if data.state.CycleEnabled == nil then data.state.CycleEnabled = false end
+    if data.state.ResumeHop == nil then data.state.ResumeHop = false end
+    if data.state.BuyMinutes == nil then data.state.BuyMinutes = 60 end
+    if data.state.SellMinutes == nil then data.state.SellMinutes = 60 end
     -- A partial copy must never silently inherit zero spending limits.
     for key in pairs(Presets.Defaults()) do
         assert(data.state[key] ~= nil)
@@ -96,6 +108,11 @@ local function take(services)
     Targets.pauseIfInvalid(state)
     if returned then assert(state.HopEnabled) end
     assert(not session:blocked(state.SessionCap) and session.files == data.files)
+    if state.CycleEnabled then
+        local deadline = data.cycleDeadline
+        assert(type(deadline) == "number" and deadline % 1 == 0 and deadline > 0 and deadline <= os.time() + 240 * 60)
+        services.CycleDeadline = deadline
+    end
     if session.files then
         -- Never replace a newer charge, an unresolved outcome or a changed ledger.
         assert(session.revision == data.revision and session.spent == data.spent and session.ceiling == data.ceiling)
@@ -120,10 +137,12 @@ local function take(services)
 end
 
 function TravelState.restore(services)
+    services.State.CycleEnabled, services.State.ResumeHop, services.CycleDeadline = false, false, nil
     services.AutoExecute = services.Config.AutoExecute == true and services.QueueRelaunch ~= nil
     services.State.AutoBuy, services.State.HopEnabled, services.State.SellEnabled = false, false, false
     local ok, dirty, warning = pcall(take, services)
     if not ok then
+        services.State.CycleEnabled, services.State.ResumeHop, services.CycleDeadline = false, false, nil
         services.State.AutoBuy, services.State.HopEnabled, services.State.SellEnabled = false, false, false
         return false, PAUSED
     end

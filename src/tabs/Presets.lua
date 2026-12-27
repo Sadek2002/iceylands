@@ -14,6 +14,7 @@ function PresetTab.Mount(page, services)
     local colors = Theme.Colors
     local function apply(state, message, dirty)
         state.AutoBuy, state.HopEnabled, state.SellEnabled = false, false, false
+        state.CycleEnabled, state.ResumeHop, services.CycleDeadline = false, false, nil
         if services.Scanner then
             services.Scanner:setState(state)
             message ..= " Auto buy, sell and hop paused."
@@ -81,6 +82,7 @@ function PresetTab.Mount(page, services)
             if config.Profiles[preview.name] then reset() return end
             local state = preview.state
             state.AutoBuy, state.HopEnabled, state.SellEnabled = false, false, false
+            state.CycleEnabled, state.ResumeHop = false, false
             local ok, message = config:Save(preview.name, state, true)
             if not ok then services.Toasts:Push(message) return end
             refresh()

@@ -123,6 +123,59 @@ local function windowControls(parent, services)
     Components.Button(parent, "Close Iceylands", "Remove UI and hotkey.", "Remove UI", services.Destroy, "danger")
 end
 
+local function alerts(list, app)
+    Components.Toggle(list, "Alert sounds", "Play a tone when an alert appears.", app.State.ToastSounds, function(value)
+        app.State.ToastSounds = value
+        app.Window:AutoSave("ToastSounds")
+    end, app)
+    local sample = Layout.Row(list, 42)
+    local menu = Layout.Row(list, #Presets.AlertTones * 40)
+    menu.Visible = false
+    local arrow
+    local tone = Layout.Action(sample, "", 1, 138, function()
+        menu.Visible = not menu.Visible
+        arrow.Rotation = menu.Visible and 180 or 0
+    end)
+    tone.Name = "ToneDropdown"
+    tone.Size = UDim2.new(1, -138, 0, 34)
+    -- Draw the indicator without relying on glyph coverage in the UI font.
+    arrow = Instance.new("Frame", tone)
+    arrow.Name, arrow.BackgroundTransparency = "Chevron", 1
+    arrow.Size, arrow.Position = UDim2.fromOffset(14, 10), UDim2.new(1, -25, 0.5, -5)
+    for _, direction in ipairs({ -1, 1 }) do
+        local line = Instance.new("Frame", arrow)
+        line.BorderSizePixel, line.BackgroundColor3 = 0, colors.Accent
+        line.Size, line.Position = UDim2.fromOffset(9, 2), UDim2.fromOffset(2.5 + direction * 3, 4)
+        line.Rotation = -direction * 42
+        Layout.Round(line, 1)
+    end
+    local function selectTone(name)
+        tone.Text = name
+        arrow.Rotation = 0
+        menu.Visible = false
+        if app.State.AlertTone ~= name then
+            app.State.AlertTone = name
+            app.Window:AutoSave("AlertTone")
+        end
+    end
+    selectTone(app.State.AlertTone or Presets.AlertTones[1])
+    for i, name in ipairs(Presets.AlertTones) do
+        local option = Layout.Action(menu, name, 1, 138, function() selectTone(name) end)
+        option.Size = tone.Size
+        option.Position = UDim2.new(1, -138, 0, i * 40 - 20)
+    end
+    local play = Layout.Action(sample, "Play sound", 130, 0, function()
+        app.Toasts:PlayAlertSound()
+    end)
+    Frost.action(play, "Bell", 12)
+    Frost.line(list, 0)
+    local range = Presets.Limits.ToastDuration
+    Components.Slider(list, "Alert duration", "Seconds on screen", range[1], range[2], app.State.ToastDuration, function(value)
+        app.State.ToastDuration = value
+        app.Window:AutoSave("ToastDuration")
+    end)
+end
+
 function Preferences.Settings(page, app)
     local _, left, right = Frost.page(page, app.Window, "Settings")
     local display = Frost.panel(left, "Display", app.Window.Compact)
@@ -151,43 +204,26 @@ function Preferences.Settings(page, app)
         end, app)
     end
     local list = Frost.panel(right, "Notifications", app.Window.Compact)
-    Components.Toggle(list, "Alert sounds", "Play a tone when an alert appears.", app.State.ToastSounds, function(value)
-        app.State.ToastSounds = value
-        app.Window:AutoSave("ToastSounds")
-    end, app)
-    local sample = Layout.Row(list, 42)
-    local menu = Layout.Row(list, #Presets.AlertTones * 40)
-    menu.Visible = false
-    local tone = Layout.Action(sample, "", 1, 138, function()
-        menu.Visible = not menu.Visible
-    end)
-    tone.Name = "ToneDropdown"
-    tone.Size = UDim2.new(1, -138, 0, 34)
-    local function selectTone(name)
-        tone.Text = name .. "   ▾"
-        menu.Visible = false
-        if app.State.AlertTone ~= name then
-            app.State.AlertTone = name
-            app.Window:AutoSave("AlertTone")
+    if not app.Webhooks then return alerts(list, app) end
+    local body
+    local function switch(tab)
+        if app.Window.HideSecrets then
+            app.Window.HideSecrets()
+            app.Window.HideSecrets = nil
+        end
+        if body then body:Destroy() end
+        body = Frost.stack(list, 8)
+        body.Name = "SectionPanel"
+        app.NotificationTab = tab
+        if tab == "Webhooks" then
+            AlertSettings.webhooks(body, app, function() switch(tab) end)
+        else
+            alerts(body, app)
         end
     end
-    selectTone(app.State.AlertTone or Presets.AlertTones[1])
-    for i, name in ipairs(Presets.AlertTones) do
-        local option = Layout.Action(menu, name, 1, 138, function() selectTone(name) end)
-        option.Size = tone.Size
-        option.Position = UDim2.new(1, -138, 0, i * 40 - 20)
-    end
-    local play = Layout.Action(sample, "Play sound", 130, 0, function()
-        app.Toasts:PlayAlertSound()
-    end)
-    Frost.action(play, "Bell", 12)
-    Frost.line(list, 0)
-    local range = Presets.Limits.ToastDuration
-    Components.Slider(list, "Alert duration", "Seconds on screen", range[1], range[2], app.State.ToastDuration, function(value)
-        app.State.ToastDuration = value
-        app.Window:AutoSave("ToastDuration")
-    end)
-    AlertSettings.mount(list, page, app)
+    local current = app.NotificationTab or "Alerts"
+    Components.Segments(list, { "Alerts", "Webhooks" }, current, switch)
+    switch(current)
 end
 
 return Preferences

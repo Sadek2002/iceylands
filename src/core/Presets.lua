@@ -18,6 +18,8 @@ local legacyLimits = {
     HopDelay = { 0.5, 630, 0.5 },
 }
 Presets.Limits = {
+    BuyMinutes = { 1, 240, 1 },
+    SellMinutes = { 1, 240, 1 },
     ScanInterval = { 0.5, 5, 0.1 },
     HopCooldown = { 0.5, 10, 0.5 },
     HopDelay = { 0.5, 60, 0.5 },
@@ -47,6 +49,10 @@ function Presets.Defaults()
         Reserve = 0,
         SessionCap = 0,
         Items = {},
+        CycleEnabled = false,
+        BuyMinutes = 60,
+        SellMinutes = 60,
+        ResumeHop = false,
         SellEnabled = false,
         SellItems = {},
     }
@@ -295,6 +301,27 @@ function Presets.SellItems(rows)
     return normalizeRows(rows, false, true)
 end
 
+-- Copy only exact identities. Buy caps, manual RAP and activation never carry over.
+function Presets.copyToSell(state)
+    local seen, additions, skipped = {}, {}, 0
+    for _, row in ipairs(state.SellItems) do seen[Presets.RuleKey(row)] = true end
+    for _, row in ipairs(state.Items) do
+        if row.enabled == false then continue end
+        local key = Presets.RuleKey(row)
+        if seen[key] or row.partial or not (row.class or row.tier or row.uid) then
+            skipped += 1
+            continue
+        end
+        local copy = { name = row.name, uid = row.uid, class = row.class, tier = row.tier,
+            finish = row.finish, variants = row.variants and table.clone(row.variants), enabled = false }
+        seen[key] = true
+        table.insert(additions, copy)
+    end
+    if #state.SellItems + #additions > MAX_RULES then return nil, "Not enough space in the sell list." end
+    for _, row in ipairs(additions) do table.insert(state.SellItems, row) end
+    return #additions, skipped
+end
+
 function Presets.selectable(rule)
     return rule.enabled ~= false and not rule.partial and not rule.uid and (rule.name or rule.tier) ~= nil
 end
@@ -457,6 +484,16 @@ function Presets.Validate(data)
             return nil, "Unexpected preset field"
         end
     end
+    -- Old profiles could enable all three switches together. Buying takes
+    -- precedence on load, and a standalone seller stays in its current plaza.
+    if state.AutoBuy then state.SellEnabled = false end
+    if state.SellEnabled then
+        state.ResumeHop = state.ResumeHop or state.HopEnabled
+        state.HopEnabled = false
+    else
+        state.ResumeHop = false
+    end
+    if not state.AutoBuy and not state.SellEnabled then state.CycleEnabled = false end
     Presets.linkSingle(state)
     if state.Mode == "Single" and not state.Single then state.HopEnabled = false end
     return state

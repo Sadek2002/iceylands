@@ -154,7 +154,7 @@ function Frost.variant(label)
 end
 
 -- A shared scrolling surface stacks the same panels on narrow windows.
-local function stack(parent, gap)
+function Frost.stack(parent, gap)
     local box = Layout.Row(parent, 0)
     box.AutomaticSize = Enum.AutomaticSize.Y
     local flow = Instance.new("UIListLayout", box)
@@ -171,16 +171,16 @@ function Frost.page(page, window, title)
     Frost.heading(heading, title, window.Compact)
     local grid = Layout.Row(scroll, 0)
     grid.AutomaticSize = Enum.AutomaticSize.Y
-    local left = stack(grid, 16)
+    local left = Frost.stack(grid, 16)
     if window.InnerWidth < 760 then return heading, left, left, scroll end
-    local right = stack(grid, 16)
+    local right = Frost.stack(grid, 16)
     left.Size, right.Size = UDim2.new(0.5, -8, 0, 0), UDim2.new(0.5, -8, 0, 0)
     right.Position = UDim2.new(0.5, 8, 0, 0)
     return heading, left, right, scroll
 end
 
 function Frost.panel(parent, title, compact)
-    local panel = Layout.Round(stack(parent, 8), 16)
+    local panel = Layout.Round(Frost.stack(parent, 8), 16)
     panel.Name = "SectionPanel"
     panel.BackgroundColor3, panel.BackgroundTransparency = colors.Panel, 0
     Frost.border(panel)

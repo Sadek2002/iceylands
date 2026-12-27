@@ -2,7 +2,7 @@ local Cards = {}
 
 local ASSETS = "https://raw.githubusercontent.com/Sadek2002/iceylands/main/assets/"
 local BLUE = 0x71DAFF
-local labels = { Purchases = "Purchase confirmed", ["Item found"] = "Item found", Warnings = "Warning",
+local labels = { ["Auto sell"] = "Auto sell  •  Sold", Purchases = "Purchase confirmed", ["Item found"] = "Item found", Warnings = "Warning",
     ["Hourly summary"] = "Hourly summary" }
 
 local function grouped(value)
@@ -46,7 +46,7 @@ local function price(name, unit, quantity)
     return { name = name, value = text, inline = true }
 end
 
-local function listing(item, url, purchase)
+local function listing(item, url, key)
     local card = { color = BLUE, description = item.text }
     if url then card.thumbnail = { url = url } end
     if item.unit then
@@ -55,7 +55,17 @@ local function listing(item, url, purchase)
         local cut = utf8.offset(name, 225)
         if cut then name = name:sub(1, cut - 1) .. "…" end
         card.title = item.name and (name .. "  × " .. grouped(item.quantity)) or name
-        card.fields = { price(purchase and "Total paid" or "Asking price", item.unit, item.quantity) }
+        if key == "Auto sell" then
+            card.color = 0x57E7B8
+            card.description = "Gross sale value"
+            card.fields = {
+                { name = "Sold for", value = "**" .. grouped(item.unit * item.quantity) .. " gems**", inline = true },
+                { name = "Per item", value = amount(item.unit) .. " gems", inline = true },
+            }
+            if item.rap then table.insert(card.fields, price("RAP value", item.rap, item.quantity)) end
+            return card
+        end
+        card.fields = { price(key == "Purchases" and "Total paid" or "Asking price", item.unit, item.quantity) }
         local label, gems, rate, color = outcome(item)
         if label then
             card.color = color
@@ -115,18 +125,19 @@ function Cards.render(event, urls)
     local embeds = {}
     if event.report then embeds[1] = hourly(event.report) end
     for i, item in ipairs(event.items or {}) do
-        table.insert(embeds, listing(item, urls and urls[i], event.key == "Purchases"))
+        table.insert(embeds, listing(item, urls and urls[i], event.key))
     end
     if #embeds == 0 then
         embeds[1] = { description = event.text, color = event.key == "Warnings" and 0xFFBD63 or BLUE }
     end
     local label = #embeds > 1 and "Matching listings" or labels[event.key]
-    if event.buyer and event.hiddenBuyer then
-        embeds[1].description ..= "\n**Account**  ||@" .. event.buyer .. "||"
+    if event.account and event.hiddenAccount then
+        local role = event.key == "Auto sell" and "Seller" or "Account"
+        embeds[1].description ..= "\n**" .. role .. "**  ||@" .. event.account .. "||"
     end
     embeds[1].author = {
         name = (event.test and "[TEST] " or "") .. "Iceylands   •   " .. label
-            .. (event.buyer and not event.hiddenBuyer and "   •   @" .. event.buyer or ""),
+            .. (event.account and not event.hiddenAccount and "   •   @" .. event.account or ""),
         icon_url = ASSETS .. "frost-snowflake-v1.png",
     }
     local balance = event.balance and grouped(event.balance) or "Unavailable"

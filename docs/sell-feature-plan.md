@@ -5,6 +5,29 @@ the finish. A price is per item. Enabling Auto Sell applies the enabled rules
 to **every matching stack**. The quantity is the full stack. Turning off a
 rule prevents future submissions and leaves existing listings in place.
 
+## Copy from Watchlist
+
+Select **Sell → Copy from Watchlist** to copy enabled rules with an exact
+item identity or pet tier. The action skips existing sell rules and partial
+or ambiguous matches. It preserves finishes and leaves buy rules intact.
+New rows appear under **Needs price** with no price and the switch off.
+An unpriced rule holds matching inventory even when another rule has a
+price. Set a price and enable the row when ready. Save the preset to keep it.
+
+## Buy and sell cycle
+
+Enable **Sniping → Buy & sell cycle → Repeat cycle** with a valid buy target
+and at least one enabled, priced sell rule. It starts with 60 minutes of
+buying and alternates with 60 minutes of selling. Each duration accepts
+1–240 minutes. The countdown shows when the next phase begins. Changing
+the active duration adjusts the current deadline.
+
+Auto Sell suspends Auto Buy and Auto Hop. Returning to buying restores
+Auto Hop only if it was previously on and the target remains valid.
+Changing Auto Buy or Auto Sell manually ends the cycle. Switching off
+Repeat cycle stops both phases and hopping. Leaving the sell phase stops
+new listings and leaves existing listings in place. Spending carries over.
+
 ## Prices and matching
 
 - Set a positive whole-gem amount. A price below the reference value asks for confirmation.
@@ -23,8 +46,9 @@ rule prevents future submissions and leaves existing listings in place.
 
 Save the active preset to store sell rules for this account. A settings-only
 copy excludes both lists. A manual preset load pauses automation. A fresh
-launch can restore saved Auto Buy and Auto Hop preferences, but Auto Sell
-requires a deliberate start. Verified transfers preserve the active choices.
+launch can restore saved Auto Buy and Auto Hop preferences or start a saved
+cycle in its buy phase. Standalone Auto Sell requires a deliberate start.
+Verified transfers preserve the current phase and its original deadline.
 
 The scanner controls travel. A full booth or a completed sale cannot trigger
 a manual hop. Auto Sell checks ownership again after a claim and waits for
