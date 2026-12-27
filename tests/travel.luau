@@ -166,12 +166,13 @@ c.Player.OnTeleport.fire(phases.InProgress, normal)
 assert(c.launches == 0)
 local d = open("d", normal)
 assert(not d.AutoExecute)
-assert(d.State.AutoBuy and not d.State.HopEnabled and d.Scanner.sessionSpend == 30000)
+assert(d.State.AutoBuy and d.State.SellEnabled and d.State.ResumeHop and not d.State.HopEnabled)
+assert(d.Scanner.sessionSpend == 30000)
 assert(not d.State.IncludeWatchlist)
 paused(open("reopened", normal))
 print("Consecutive server changes, independent toggles, unsaved edits and spending passed")
 
-d.State.HopEnabled = true
+d.State.SellEnabled, d.State.ResumeHop, d.State.HopEnabled = false, false, true
 d.AutoExecute = true
 d.Player.OnTeleport.fire(phases.Started, normal)
 d.Player.OnTeleport.fire(phases.Failed, normal)
@@ -254,10 +255,17 @@ paused(invalid)
 assert(invalid.warning and transfer == "", "invalid transfer data should warn once and be cleared")
 transfer = nil
 do
+    local combined = open("combined", normal, 96)
+    combined.State.Mode = "List"
+    combined.State.Items = { { class = "Egg", name = "Egg", maxGems = 50 } }
+    combined.State.AutoBuy, combined.State.SellEnabled, combined.State.ResumeHop = true, true, true
+    assert(combined.Config:Save("Combined", combined.State))
+    local fresh = open("restart-combined", normal, 96)
+    assert(fresh.State.AutoBuy and not fresh.State.HopEnabled and not fresh.State.SellEnabled)
     local restart = open("before-restart", normal, 97)
     restart.State.Mode = "List"
     restart.State.Items = { { class = "Egg", name = "Egg", maxGems = 50 } }
-    restart.State.AutoBuy, restart.State.HopEnabled, restart.State.SellEnabled = true, true, true
+    restart.State.AutoBuy, restart.State.HopEnabled = true, true
     assert(restart.Config:Save("Restart", restart.State))
     local nextLaunch = open("restart", normal, 97)
     assert(nextLaunch.State.AutoBuy and nextLaunch.State.HopEnabled and not nextLaunch.State.SellEnabled)

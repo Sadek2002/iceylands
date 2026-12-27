@@ -136,6 +136,13 @@ do
     local existing = { IsA = function() return true end }
     local slots = { existing }
     panels = { booth(7, 2, slots) }
+    app.State.AutoBuy, app.State.HopEnabled = true, false
+    app.Scanner.session = { spent = 0 }
+    local blocked
+    onList = function()
+        blocked = app.Scanner:cycle().blocked
+        return true
+    end
     app.Scanner.inTransit = true
     sell:runOnce()
     assert(#calls == 0)
@@ -143,6 +150,7 @@ do
     sell:runOnce()
     sell:runOnce()
     assert(#calls == 1 and calls[1][2] == 100 and calls[1][3] == 2)
+    assert(blocked == "Already in progress", "A listing must finish before the next purchase")
     assert(not app.Scanner.busy and sell:room(panels[1]) == 0)
     -- One sale and one confirmation in the same refresh.
     slots[1] = { Name = calls[1][1], IsA = existing.IsA }
@@ -307,8 +315,10 @@ for _, hop in ipairs({ true, false }) do
     cycle.advance(app, 10800)
     assert(state.SellEnabled and not state.AutoBuy)
     cycle.change(app, "AutoBuy", true, 10801)
-    assert(not state.CycleEnabled and not app.CycleDeadline and state.AutoBuy and not state.SellEnabled)
-    cycle.change(app, "SellEnabled", true, 10802)
+    assert(not state.CycleEnabled and not app.CycleDeadline and state.AutoBuy and state.SellEnabled)
+    assert(not state.HopEnabled and state.ResumeHop == hop)
+    assert(cycle.change(app, "HopEnabled", true, 10802) and not state.HopEnabled)
+    cycle.change(app, "AutoBuy", false, 10802)
     assert(not state.AutoBuy and state.SellEnabled and not state.HopEnabled)
     cycle.change(app, "SellEnabled", false, 10803)
     assert(state.HopEnabled == hop)

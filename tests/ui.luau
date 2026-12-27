@@ -426,11 +426,20 @@ do
     sellToggle.Activated.fire()
     assert(not app.State.SellEnabled and app.State.HopEnabled and not app.State.AutoBuy)
     quickBuy.Activated.fire()
-    sellToggle.Activated.fire()
+    quickSell.Activated.fire()
     assert(app.State.SellEnabled and not app.State.HopEnabled and not app.State.AutoBuy)
     assert(quickSell:FindFirstChildOfClass("Frame").Position.X.Scale == 1)
     quickBuy.Activated.fire()
-    assert(app.State.AutoBuy and app.State.HopEnabled)
+    assert(app.State.AutoBuy and app.State.SellEnabled and not app.State.HopEnabled)
+    local combined = config.Profiles.Default
+    assert(combined.AutoBuy and combined.SellEnabled and not combined.HopEnabled and combined.ResumeHop)
+    local buyToggle = find("TextButton", "", find("TextLabel", "Auto buy", window.Content).Parent)
+    buyToggle.Activated.fire()
+    assert(not app.State.AutoBuy and app.State.SellEnabled and not app.State.HopEnabled)
+    buyToggle.Activated.fire()
+    assert(app.State.AutoBuy and app.State.SellEnabled and not app.State.HopEnabled)
+    quickSell.Activated.fire()
+    assert(app.State.AutoBuy and app.State.HopEnabled and not app.State.SellEnabled)
     for _, title in ipairs({ "Auto hop", "Auto buy" }) do
         local row = find("TextLabel", title, window.Content).Parent
         local button = find("TextButton", "", row)

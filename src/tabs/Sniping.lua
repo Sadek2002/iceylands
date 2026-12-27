@@ -37,8 +37,8 @@ function Sniping.Mount(page, services)
         end, range[3], display, key == "HopDelay")
     end
     local scan = Layout.Action(heading, "Scan now", 133, 0, function()
-        if state.SellEnabled then
-            services.Toasts:Push("Scanning pauses while Auto sell is on.")
+        if state.SellEnabled and not state.AutoBuy then
+            services.Toasts:Push("Turn on Auto buy to scan while selling.")
             return
         end
         local scanner = services.Scanner
@@ -122,7 +122,7 @@ function Sniping.Mount(page, services)
         return window:SetAutomation("AutoBuy", value)
     end, services)
     Frost.line(controls, 0)
-    local _, setSell = Components.Toggle(controls, "Auto sell", "Turns off Auto buy and pauses Auto hop.", state.SellEnabled, function(value)
+    local _, setSell = Components.Toggle(controls, "Auto sell", "Pauses both. Turn Auto buy back on to buy here.", state.SellEnabled, function(value)
         return window:SetAutomation("SellEnabled", value)
     end, services)
     local schedule = Frost.panel(right, "Buy & sell cycle", window.Compact)
@@ -163,7 +163,9 @@ function Sniping.Mount(page, services)
         phaseLabel()
         setSell(state.SellEnabled)
         setBuy(state.AutoBuy)
-        buyHint.Text = state.SellEnabled and "Paused while selling." or state.AutoBuy and "Buy matches within your budget." or "Manual mode  /  Show matching booths only."
+        buyHint.Text = state.AutoBuy and "Buy matches within your budget."
+            or state.SellEnabled and "Turn on to buy in this plaza while selling."
+            or "Manual mode  /  Show matching booths only."
         local reason = Targets.blockReason(state)
         setHop(state.HopEnabled)
         hopHint.Text = state.SellEnabled and "Paused while selling." or reason or "Checks every 0.5s and stays while any listing matches."

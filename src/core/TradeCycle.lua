@@ -80,7 +80,8 @@ function TradeCycle.change(app, key, value, now, resumeSelling)
     if key == "SellEnabled" then
         setSelling(state, value)
     elseif key == "AutoBuy" then
-        if value then setSelling(state, false) end
+        -- Opting back into buying keeps the booth open in this plaza.
+        if state.SellEnabled then state.HopEnabled = false end
         state.AutoBuy = value
         Targets.pauseIfInvalid(state)
     else

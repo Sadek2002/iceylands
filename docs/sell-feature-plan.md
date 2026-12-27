@@ -52,11 +52,18 @@ buying and alternates with 60 minutes of selling. Each duration accepts
 1–240 minutes. The countdown shows when the next phase begins. Changing
 the active duration adjusts the current deadline.
 
-Auto Sell suspends Auto Buy and Auto Hop. Returning to buying restores
+The sell phase suspends Auto Buy and Auto Hop. Returning to buying restores
 Auto Hop only if it was previously on and the target remains valid.
 Changing Auto Buy or Auto Sell manually ends the cycle. Switching off
 Repeat cycle stops both phases and hopping. Leaving the sell phase stops
 new listings and leaves existing listings in place. Spending carries over.
+
+## Buying while selling
+
+Turn on Auto Sell, then turn Auto Buy back on. Both use the current plaza,
+and Auto Hop stays paused until Auto Sell is off. Purchases and listings
+take turns so only one request can be in flight. Turning Auto Buy off
+leaves Auto Sell running.
 
 ## Prices and matching
 

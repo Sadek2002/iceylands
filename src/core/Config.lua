@@ -210,11 +210,14 @@ function Config:SaveField(state, key)
         saved.AutoBuy, saved.SellEnabled = state.AutoBuy, state.SellEnabled
         saved.HopEnabled, saved.ResumeHop = state.HopEnabled, state.ResumeHop
     elseif key == "SellEnabled" then
-        saved.AutoBuy, saved.CycleEnabled, saved.BalanceCycle = false, false, false
+        saved.AutoBuy, saved.CycleEnabled, saved.BalanceCycle = state.AutoBuy, false, false
         saved.HopEnabled, saved.ResumeHop = state.HopEnabled, state.ResumeHop
     elseif key == "AutoBuy" then
         saved.CycleEnabled, saved.BalanceCycle = false, false
-        if state.AutoBuy and saved.SellEnabled then
+        if state.SellEnabled then
+            saved.HopEnabled = false
+            if saved.SellEnabled then saved.ResumeHop = state.ResumeHop end
+        elseif state.AutoBuy and saved.SellEnabled then
             saved.SellEnabled, saved.ResumeHop = false, false
             saved.HopEnabled = state.HopEnabled
         end

@@ -227,7 +227,7 @@ end
 function Selling:current(revision)
     local scanner = self.services.Scanner
     return self.running and self.revision == revision and self.state == self.services.State
-        and self.state.SellEnabled == true and not self.state.AutoBuy and not scanner.inTransit and not scanner.stopped
+        and self.state.SellEnabled == true and not scanner.inTransit and not scanner.stopped
         and (not self.state.CycleEnabled or os.time() < (self.services.CycleDeadline or 0))
         and TradeCycle.canList(self.services)
 end
