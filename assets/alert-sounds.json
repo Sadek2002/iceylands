@@ -1,0 +1,23 @@
+[
+  {
+    "name": "Frost",
+    "take": 2,
+    "generation_id": "2r3fdYCsHD3Nt47sTTXP",
+    "model": "eleven_text_to_sound_v2",
+    "file": "alert-frost-v1.mp3"
+  },
+  {
+    "name": "Ripple",
+    "take": 8,
+    "generation_id": "gya3VfWC6VTTT4Itrkh3",
+    "model": "eleven_text_to_sound_v2",
+    "file": "alert-ripple-v1.mp3"
+  },
+  {
+    "name": "Glimmer",
+    "take": 12,
+    "generation_id": "4trjUkWURb1npN7IT1bC",
+    "model": "eleven_text_to_sound_v2",
+    "file": "alert-glimmer-v1.mp3"
+  }
+]

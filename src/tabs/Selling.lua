@@ -74,7 +74,7 @@ function SellTab.Mount(page, app)
         local row = Layout.Row(list, compact and 64 or 69)
         local titleText, icon = Picker.describe(app, item)
         local finish = Picker.finishLabel(item)
-        local priceText = item.price and (Layout.Amount(item.price) .. " gems each") or "Live RAP fallback"
+        local priceText = item.price and (Layout.Amount(item.price) .. " gems each") or (item.rapPercent and ("%d%% of live RAP"):format(100 + item.rapPercent) or "Set price")
         local tile = Picker.tile(row, titleText, icon, item.tier, compact and 38 or 46)
         tile.Position = UDim2.new(0, compact and 10 or 22, 0.5, compact and -19 or -23)
         local label = Layout.Text(row, titleText, compact and 13 or 15, colors.Text, true)
@@ -89,6 +89,11 @@ function SellTab.Mount(page, app)
         edit.BackgroundTransparency = 1
         edit.Size = UDim2.new(1, compact and -56 or -68, 1, 0)
         local switch = Components.Switch(row, item.enabled ~= false, function(value)
+            if value and not item.price and item.rapPercent == nil then
+                app.Toasts:Push("Choose a price before enabling this rule.")
+                Editor.Open(app, i, true)
+                return false
+            end
             item.enabled = value
             window:SellRulesChanged()
             filter(false, true)

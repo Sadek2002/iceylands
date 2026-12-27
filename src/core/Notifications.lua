@@ -1,6 +1,7 @@
 local TweenService = game:GetService("TweenService")
 local GuiService = game:GetService("GuiService")
 local Runtime = _G.IceylandsLoader
+local Assets = Runtime.LoadModule("src/shared/Assets.lua")
 local ToastView = Runtime.LoadModule("src/ui/ToastView.lua")
 local Prices = Runtime.LoadModule("src/shared/Prices.lua")
 local Layout = Runtime.LoadModule("src/ui/Layout.lua")
@@ -58,15 +59,38 @@ end
 
 -- The preview and real alerts share one sound owned by the toast holder.
 function Notifications:PlayAlertSound()
-    return pcall(function()
+    local state = self:_state()
+    local tone = state and state.AlertTone or "Frost"
+    self.Sounds = self.Sounds or {}
+    if self.Sounds[tone] == nil then
+        if self.LoadingTone == tone then return end
+        self.LoadingTone = tone
+        task.spawn(function()
+            local ok, id = pcall(Assets.Get, "Alert" .. tone)
+            self.Sounds[tone] = ok and id or false
+            if self.LoadingTone ~= tone then return end
+            self.LoadingTone = nil
+            if self.Holder.Parent and self:_state() and self:_state().AlertTone == tone then
+                self:_play(self.Sounds[tone])
+            end
+        end)
+    else
+        self.LoadingTone = nil
+        self:_play(self.Sounds[tone])
+    end
+end
+
+function Notifications:_play(id)
+    pcall(function()
         if not self.Sound then
             local sound = Instance.new("Sound")
             sound.Name = "AlertTone"
-            sound.SoundId = "rbxasset://sounds/volume_slider.ogg"
             sound.Volume = 0.35
             sound.Parent = self.Holder
             self.Sound = sound
         end
+        local source = id or "rbxasset://sounds/electronicpingshort.wav"
+        if self.Sound.SoundId ~= source then self.Sound.SoundId = source end
         self.Sound.TimePosition = 0
         self.Sound:Play()
     end)

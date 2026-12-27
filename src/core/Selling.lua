@@ -136,7 +136,11 @@ end
 -- Price for a row: its own price first, then live RAP when the identity
 -- supports a reference price. Cached per row identity.
 function Selling:priceFor(row)
-    if row.price ~= nil then return Presets.Gems(row.price) end
+    if row.price ~= nil then
+        if row.rapPercent ~= nil then return nil end
+        return Presets.Gems(row.price)
+    end
+    if not Presets.RapOffset(row.rapPercent) then return nil end
     local key = Presets.RuleKey(row)
     local reader = self.rapReaders[key]
     if reader == nil then
@@ -145,7 +149,7 @@ function Selling:priceFor(row)
     end
     if reader == false then return nil end
     local ok, value = pcall(reader)
-    if ok then return Presets.Gems(value) end
+    if ok then return Presets.RapPrice(value, row.rapPercent) end
     return nil
 end
 
@@ -197,15 +201,22 @@ function Selling:room(booth)
     local scroll = booth:FindFirstChild("PetScroll", true)
     if not scroll then return 0 end
     local cap = math.min(RUN_LISTING_CAP, tonumber(booth:GetAttribute("BoothSlots")) or RUN_LISTING_CAP)
-    local used = 0
-    for _, row in ipairs(scroll:GetChildren()) do
-        if row:IsA("Frame") or row:FindFirstChild("Buy") then used += 1 end
-    end
     if self.booth ~= booth then
-        self.booth, self.pendingCount = booth, nil
+        self.booth, self.pendingCount, self.visibleRows = booth, 0, {}
     end
-    if self.pendingCount and used >= self.pendingCount then self.pendingCount = nil end
-    local occupied = math.max(used, self.pendingCount or 0)
+    -- A sale and a new listing can arrive together without changing the count.
+    local used, added, visible = 0, 0, {}
+    for _, row in ipairs(scroll:GetChildren()) do
+        if row:IsA("Frame") or row:FindFirstChild("Buy") then
+            used += 1
+            local key = row.Name or row
+            visible[key] = (visible[key] or 0) + 1
+            if visible[key] > (self.visibleRows[key] or 0) then added += 1 end
+        end
+    end
+    self.visibleRows = visible
+    self.pendingCount = math.max(0, self.pendingCount - added)
+    local occupied = used + self.pendingCount
     return math.max(0, math.floor(cap) - occupied), occupied
 end
 
@@ -251,19 +262,19 @@ function Selling:runOnce()
     local placed = 0
     for _, entry in ipairs(plan) do
         if not self:current(revision) or self:ownBooth(player.UserId) ~= booth then break end
-        local room, occupied = self:room(booth)
+        local room = self:room(booth)
         if room == 0 or scanner.busy then break end
         local offer = entry.offer
         -- A partial batch count cannot identify which UIDs actually succeeded.
         -- Never replay an ambiguous request automatically after a transport error.
         local success, reason = scanner:withListingLock(function()
             self.listedUids[offer.uid] = true
-            self.pendingCount = occupied + 1
+            self.pendingCount += 1
             return rf:InvokeServer(offer.uid, entry.price, offer.amount)
         end)
         if success == false then
             self.listedUids[offer.uid] = nil
-            self.pendingCount = occupied
+            self.pendingCount -= 1
         end
         if not self:current(revision) then return end
         if success ~= true then

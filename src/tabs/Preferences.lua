@@ -93,19 +93,22 @@ function Preferences.Budget(page, app)
         local value = text == "0" and 0 or Presets.Gems(text)
         if value and value <= range[2] and value % range[3] == 0 then return value end
     end
-    local apply = Layout.Action(Layout.Row(list, 42), "Apply limits", 1, 0, function()
-        local limit = amount(cap.Text, "SessionCap")
-        local floor = amount(reserve.Text, "Reserve")
-        if not limit or not floor then
-            app.Toasts:Push("Check the limit and reserve. Use steps of 1,000 gems.")
-            return
-        end
-        state.SessionCap, state.Reserve = limit, floor
-        app.Window:RulesChanged()
-        if refresh then refresh() end
-        app.Toasts:Push("Budget updated", "success")
-    end, "primary")
-    apply.Size = UDim2.fromScale(1, 1)
+    local function bind(input, key)
+        input.FocusLost:Connect(function()
+            if state ~= app.State then return end
+            local value = amount(input.Text, key)
+            input.Text = gems(value or state[key])
+            if not value then
+                app.Toasts:Push("Use steps of 1,000 gems.")
+            elseif value ~= state[key] then
+                state[key] = value
+                app.Window:RulesChanged(key)
+                if refresh then refresh() end
+            end
+        end)
+    end
+    bind(cap, "SessionCap")
+    bind(reserve, "Reserve")
 end
 
 local function windowControls(parent, services)
@@ -113,7 +116,7 @@ local function windowControls(parent, services)
     Components.Keybind(parent, "Toggle UI key", "Open or minimize.", services.State.ToggleKey, function(value)
         services.State.ToggleKey = value
         window:SetHotkey(value)
-        window:SetDirty(true)
+        window:AutoSave("ToggleKey")
     end, function(enabled)
         window:SetHotkeyCapture(enabled)
     end)
@@ -131,7 +134,7 @@ function Preferences.Settings(page, app)
     Frost.line(display, 0)
     Components.Toggle(display, "Motion", "Transitions, snowfall and snow trail.", app.State.Motion ~= false, function(value)
         app.State.Motion = value
-        app.Window:SetDirty(true)
+        app.Window:AutoSave("Motion")
         app.Window:Refresh()
     end, app)
     Frost.line(display, 0)
@@ -142,26 +145,47 @@ function Preferences.Settings(page, app)
             or "Unavailable in this client."
         Components.Toggle(startup, "Auto-execute", hint, app.AutoExecute == true, function(value)
             if value and not app.QueueRelaunch then return false end
+            local ok, err = app.Config:SaveStartup(value)
+            if not ok then app.Toasts:Push(err) return false end
             app.AutoExecute = value
         end, app)
     end
     local list = Frost.panel(right, "Notifications", app.Window.Compact)
     Components.Toggle(list, "Alert sounds", "Play a tone when an alert appears.", app.State.ToastSounds, function(value)
         app.State.ToastSounds = value
-        app.Window:SetDirty(true)
+        app.Window:AutoSave("ToastSounds")
     end, app)
     local sample = Layout.Row(list, 42)
-    local tone = Layout.Text(sample, "Roblox tone", 13, colors.Muted, true)
-    tone.Size = UDim2.new(1, -138, 1, 0)
+    local menu = Layout.Row(list, #Presets.AlertTones * 40)
+    menu.Visible = false
+    local tone = Layout.Action(sample, "", 1, 138, function()
+        menu.Visible = not menu.Visible
+    end)
+    tone.Name = "ToneDropdown"
+    tone.Size = UDim2.new(1, -138, 0, 34)
+    local function selectTone(name)
+        tone.Text = name .. "   ▾"
+        menu.Visible = false
+        if app.State.AlertTone ~= name then
+            app.State.AlertTone = name
+            app.Window:AutoSave("AlertTone")
+        end
+    end
+    selectTone(app.State.AlertTone or "Frost")
+    for i, name in ipairs(Presets.AlertTones) do
+        local option = Layout.Action(menu, name, 1, 138, function() selectTone(name) end)
+        option.Size = tone.Size
+        option.Position = UDim2.new(1, -138, 0, i * 40 - 20)
+    end
     local play = Layout.Action(sample, "Play sound", 130, 0, function()
-        tone.Text = app.Toasts:PlayAlertSound() and "Roblox tone" or "Unavailable"
+        app.Toasts:PlayAlertSound()
     end)
     Frost.action(play, "Bell", 12)
     Frost.line(list, 0)
     local range = Presets.Limits.ToastDuration
     Components.Slider(list, "Alert duration", "Seconds on screen", range[1], range[2], app.State.ToastDuration, function(value)
         app.State.ToastDuration = value
-        app.Window:SetDirty(true)
+        app.Window:AutoSave("ToastDuration")
     end)
     AlertSettings.mount(list, page, app)
 end

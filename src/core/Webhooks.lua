@@ -78,7 +78,7 @@ end
 -- Keep private destinations out of presets, exports and travel state.
 function Webhooks.new(userId, transport, username)
     local self = setmetatable({
-        Routes = {}, Status = {}, Queue = {}, Recent = {}, Revision = {},
+        URLs = {}, Routes = {}, Status = {}, Queue = {}, Recent = {}, Revision = {},
         Send = transport or request,
         Username = username, ShowUsername = false,
     }, Webhooks)
@@ -87,18 +87,21 @@ function Webhooks.new(userId, transport, username)
         self.Path = Constants.Folder .. "/webhooks-" .. tostring(userId) .. ".json"
         self.ReportPath = Constants.Folder .. "/report-" .. tostring(userId) .. ".json"
         local ok, routes = pcall(function()
-            if not isfile(self.Path) then return {} end
+            if not isfile(self.Path) then self.Remember = true return {} end
             local text = readfile(self.Path)
             if #text > 2048 then return nil end
             local data = Http:JSONDecode(text)
-            self.ShowUsername = data.ShowUsername == true
+            self.ShowUsername = data.ShowUsername == "Hidden" and "Hidden" or data.ShowUsername == true
+            self.Remember = data.Remember == true
+            self.URLs = assert(validate(data.Disabled or {}))
             return validate(data)
         end)
         if ok and routes then
             self.Routes = routes
-            self.Remember = next(routes) ~= nil or self.ShowUsername
+            for key, url in pairs(routes) do self.URLs[key] = url end
+            self.Remember = self.Remember or next(self.URLs) ~= nil or self.ShowUsername ~= false
         else
-            self.ShowUsername = false
+            self.URLs, self.Remember, self.ShowUsername = {}, false, false
             self.Warning = "Webhook settings could not be read. Delivery is off."
         end
     end
@@ -106,11 +109,14 @@ function Webhooks.new(userId, transport, username)
     return self
 end
 
-function Webhooks:Save(routes, remember, showUsername)
+function Webhooks:Save(routes, remember, showUsername, urls)
     if showUsername == nil then showUsername = self.ShowUsername end
-    showUsername = showUsername == true
+    showUsername = showUsername == "Hidden" and "Hidden" or showUsername == true
     local clean, err = validate(routes)
     if not clean then return false, err or "Invalid routes" end
+    local links, reason = validate(urls or self.URLs)
+    if not links then return false, reason or "Invalid URLs" end
+    for key, url in pairs(clean) do links[key] = url end
     if self.Stopped then return false, "Webhook delivery has stopped." end
     if typeof(self.Send) ~= "function" then
         for key, url in pairs(clean) do
@@ -124,7 +130,12 @@ function Webhooks:Save(routes, remember, showUsername)
         local ok = pcall(function()
             if not isfolder(Constants.Folder) then makefolder(Constants.Folder) end
             local stored = remember and table.clone(clean) or {}
-            if remember and showUsername then stored.ShowUsername = true end
+            if remember then
+                stored.Remember, stored.ShowUsername = true, showUsername
+                local disabled = table.clone(links)
+                for key in pairs(clean) do disabled[key] = nil end
+                if next(disabled) then stored.Disabled = disabled end
+            end
             local text = Http:JSONEncode(stored)
             writefile(self.Path, text)
             assert(readfile(self.Path) == text)
@@ -132,7 +143,7 @@ function Webhooks:Save(routes, remember, showUsername)
         if not ok then return false, "Could not save webhook settings. Check local storage." end
     end
     local reset = self.Routes[SUMMARY] ~= clean[SUMMARY] or self.Remember ~= (remember == true)
-    self.Remember = remember == true
+    self.URLs, self.Remember = links, remember == true
     -- An edit only invalidates events for the route that changed.
     for _, key in ipairs(self.Types) do
         local private = key == SUMMARY or key == "Purchases"
@@ -298,6 +309,7 @@ function Webhooks:Emit(key, message, items, options)
     local projected = Wallet.valid(ceiling) and (not balance or balance > ceiling)
     table.insert(self.Queue, {
         key = key, text = message, items = items, test = test,
+        hiddenBuyer = self.ShowUsername == "Hidden",
         buyer = self.ShowUsername and (key == "Purchases" or key == SUMMARY) and self.Username or nil,
         report = options and options.report,
         balance = projected and ceiling or balance, projected = projected,
@@ -394,7 +406,7 @@ function Webhooks:Stop()
     if self.Timer then task.cancel(self.Timer) end
     self.Timer, self.Reports = nil, nil
     self.FindHistory = nil
-    self.Queue, self.Routes, self.Status = {}, {}, {}
+    self.Queue, self.Routes, self.URLs, self.Status = {}, {}, {}, {}
 end
 
 return Webhooks

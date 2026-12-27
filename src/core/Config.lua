@@ -66,7 +66,7 @@ local function persist(self, profiles, active)
     local path = self.Path
     local stored = {}
     for name, profile in pairs(profiles) do stored[name] = Presets.forStorage(profile) end
-    local text = HttpService:JSONEncode({ active = active, profiles = stored })
+    local text = HttpService:JSONEncode({ active = active, profiles = stored, autoExecute = self.AutoExecute == true })
     if not isfolder(Constants.Folder) then makefolder(Constants.Folder) end
     local previous = self.Revision
     local function unchanged()
@@ -146,6 +146,7 @@ function Config.new(userId)
         self.Revision = revision
         if data then
             self.Active = data.active
+            self.AutoExecute = not self.Warning and data.autoExecute == true
             self.Profiles = data.profiles
             if self.Warning then
                 for _, profile in pairs(self.Profiles) do
@@ -187,6 +188,28 @@ function Config:Save(name, state, keepActive)
     local profiles = table.clone(self.Profiles)
     profiles[name] = saved
     return commit(self, profiles, keepActive and self.Active or name, self.Files and "Preset saved" or "Saved for this session")
+end
+
+-- Patch the saved version only. The live state may contain uncommitted rules.
+local instant = {
+    LowDetail = true, Motion = true, ToggleKey = true, AlertTone = true,
+    ToastDuration = true, ToastSounds = true, SessionCap = true, Reserve = true,
+    AutoBuy = true, HopEnabled = true,
+}
+
+function Config:SaveField(state, key)
+    if not instant[key] then return false, "Use Save preset for this change." end
+    local saved = table.clone(self.Profiles[self.Active])
+    saved[key] = state[key]
+    return self:Save(self.Active, saved)
+end
+
+function Config:SaveStartup(value)
+    local previous = self.AutoExecute
+    self.AutoExecute = value == true
+    local ok, err = commit(self, self.Profiles, self.Active)
+    if not ok then self.AutoExecute = previous end
+    return ok, err
 end
 
 function Config:Create(name, source, mode)

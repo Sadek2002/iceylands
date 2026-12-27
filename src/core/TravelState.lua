@@ -87,6 +87,7 @@ local function take(services)
     if data.state.SellEnabled == nil and data.state.SellItems == nil then
         data.state.SellEnabled, data.state.SellItems = false, {}
     end
+    if data.state.AlertTone == nil then data.state.AlertTone = "Frost" end
     -- A partial copy must never silently inherit zero spending limits.
     for key in pairs(Presets.Defaults()) do
         assert(data.state[key] ~= nil)
@@ -119,7 +120,7 @@ local function take(services)
 end
 
 function TravelState.restore(services)
-    services.AutoExecute = false
+    services.AutoExecute = services.Config.AutoExecute == true and services.QueueRelaunch ~= nil
     services.State.AutoBuy, services.State.HopEnabled, services.State.SellEnabled = false, false, false
     local ok, dirty, warning = pcall(take, services)
     if not ok then

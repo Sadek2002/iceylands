@@ -102,7 +102,7 @@ function Editor.Mount(parent, app)
         if source and source.name == draft.name and source.tier == draft.tier and source.class == draft.class then
             Layout.Action(shortcuts, "Add another finish", 162, multi and 0 or 94, function()
                 local nextDraft = Presets.Draft(source)
-                nextDraft.maxGems, nextDraft.rap, nextDraft.variants, nextDraft.price = nil, nil, nil, nil
+                nextDraft.maxGems, nextDraft.rap, nextDraft.variants, nextDraft.price, nextDraft.rapPercent = nil, nil, nil, nil, nil
                 for _, value in ipairs(Presets.Finishes) do
                     nextDraft.finish = value
                     if not duplicate(nextDraft) then
@@ -116,7 +116,20 @@ function Editor.Mount(parent, app)
             end)
         end
     end
-    local cap = sell and field("price", "Price per unit", "Blank uses live RAP") or field("maxGems", "Max per item", "Gems")
+    local dynamic = sell and (draft.useRap == true or (draft.useRap == nil and draft.rapPercent ~= nil))
+    local cap, adjustment, refreshPrice
+    if sell then
+        Components.Segments(list, { "Fixed price", "Live RAP" }, dynamic and "Live RAP" or "Fixed price", function(choice)
+            dynamic = choice == "Live RAP"
+            draft.useRap = dynamic
+            refreshPrice()
+        end)
+        cap = field("price", "Price per unit", "Gems")
+        adjustment = field("rapPercent", "RAP adjustment (%)   •   −5 below, +5 above", "0 for current RAP")
+        if not dynamic and not draft.rapPercent then adjustment.Text = "0" end
+    else
+        cap = field("maxGems", "Max per item", "Gems")
+    end
     local rap = field("rap", "RAP", "Optional")
     local alert = Layout.Row(list, 36)
     Layout.Round(alert, 6)
@@ -133,12 +146,23 @@ function Editor.Mount(parent, app)
         comparison.TextColor3 = colors.Warning
         if duplicate(draft, index) then
             comparison.Text = "This item and finish are already listed."
+        elseif dynamic then
+            local offset = Presets.RapOffset(draft.rapPercent)
+            local quote = Presets.RapPrice(liveRap, offset)
+            if not offset then
+                comparison.Text = "Use a whole percent from -99 to +100."
+            elseif not quote then
+                comparison.Text = readRap and "No live price. Listing skipped." or "Choose one item and finish for live RAP."
+            else
+                comparison.Text = ("%d%% of RAP  •  %.0f gems each"):format(100 + offset, quote)
+                comparison.TextColor3 = offset < 0 and colors.Warning or colors.Accent
+            end
         elseif (sell and draft.price or draft.maxGems) and not maximum then
             comparison.Text = "Enter a positive price in whole gems."
         elseif not average then
             comparison.Text = draft.rap and "Invalid RAP" or "No RAP for this variant"
         elseif not maximum then
-            comparison.Text = sell and "Blank uses live RAP" or "Enter a maximum price"
+            comparison.Text = sell and "Enter a price per unit" or "Enter a maximum price"
         else
             local diff = (maximum / average - 1) * 100
             local adverse = if sell then diff < 0 else diff > 0
@@ -165,6 +189,16 @@ function Editor.Mount(parent, app)
         readRap = Rap.reader(draft)
         compare()
         refreshRap()
+    end
+    if sell then
+        refreshPrice = function()
+            cap.Parent.Visible, rap.Parent.Visible = not dynamic, not dynamic
+            adjustment.Parent.Visible = dynamic
+            if dynamic then draft.rapPercent = adjustment.Text end
+            compare()
+        end
+        adjustment:GetPropertyChangedSignal("Text"):Connect(compare)
+        refreshPrice()
     end
     cap:GetPropertyChangedSignal("Text"):Connect(compare)
     rap:GetPropertyChangedSignal("Text"):Connect(compare)
@@ -212,7 +246,11 @@ function Editor.Mount(parent, app)
     end
     local function validateEdit()
         if not current() then return end
-        if sell and draft.price == nil then
+        if dynamic then
+            if not Presets.RapOffset(draft.rapPercent) then
+                app.Toasts:Push("Use a whole percent from -99 to +100.")
+                return
+            end
             if not readRap then
                 app.Toasts:Push("Set a unit price for this item or group.")
                 return
@@ -224,6 +262,12 @@ function Editor.Mount(parent, app)
         local rows = table.clone(app.State[listKey(app)])
         local slot = index or #rows + 1
         local edited = Presets.Draft(draft)
+        edited.useRap = nil
+        if dynamic then
+            edited.price, edited.rap = nil, nil
+        else
+            edited.rapPercent = nil
+        end
         if source then edited.enabled = source.enabled end
         rows[slot] = edited
         local validate = if sell then Presets.SellItems else Presets.Items
@@ -249,7 +293,7 @@ function Editor.Mount(parent, app)
             commit(validateEdit())
         end
         if sell and not item.price then
-            confirm("Use live RAP?", "The unit price follows live RAP at listing time. If unavailable, this item is skipped.", "Use live RAP", save)
+            confirm("Use live RAP?", ("List at %d%% of live RAP per unit. Skip if RAP is unavailable."):format(100 + item.rapPercent), "Use live RAP", save)
             return
         end
         local amount = if sell then item.price else item.maxGems

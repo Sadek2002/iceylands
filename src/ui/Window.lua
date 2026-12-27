@@ -53,7 +53,7 @@ function Window.new(root, services)
     local stop = Layout.Action(root, "Stop auto hop", 150, 0, function()
         if self.Destroyed or not services.Minimized or not services.State.HopEnabled then return end
         services.State.HopEnabled = false
-        self:RulesChanged()
+        self:RulesChanged("HopEnabled")
         if self.OnHopStopped then self.OnHopStopped() end
         services.Toasts:Push("Auto hop stopped.")
     end, "floating")
@@ -222,13 +222,22 @@ function Window:SellRulesChanged()
     self:Refresh()
 end
 
-function Window:RulesChanged()
+function Window:AutoSave(key)
+    local app = self.Services
+    local ok, message = app.Config:SaveField(app.State, key)
+    if not ok then
+        self:SetDirty(true)
+        app.Toasts:Push(message)
+    end
+end
+
+function Window:RulesChanged(instantKey)
     local app = self.Services
     Presets.linkSingle(app.State)
     local reason = Targets.pauseIfInvalid(app.State)
     if app.Scanner then app.Scanner:setState(app.State) end
     if reason then app.Toasts:Push("Auto hop turned off. " .. reason) end
-    self:SetDirty(true)
+    if instantKey then self:AutoSave(instantKey) else self:SetDirty(true) end
     self:Refresh()
 end
 
@@ -257,7 +266,7 @@ function Window:SetLowDetail(value, loading)
     end
     self.Services.LowDetail = value
     self.Services.State.LowDetail = value
-    if not loading then self:SetDirty(true) end
+    if not loading then self:AutoSave("LowDetail") end
     self:Refresh()
     if not loading and not self.Suspended then
         if value then
@@ -286,7 +295,6 @@ end
 
 function Window:ShowCoverage(coverage)
     local text = "Waiting for booths..."
-    local detail
     local scanner = self.Services.Scanner
     local warning = scanner and (scanner.lastWarning or (scanner.session and scanner.session.warning))
     if warning then
@@ -294,14 +302,12 @@ function Window:ShowCoverage(coverage)
     elseif coverage and coverage.unreadable then
         local count = coverage.total > 0 and ("%d/%d read  •  "):format(coverage.readable or coverage.ready, coverage.total) or ""
         text = count .. (coverage.reason or "No listing data")
-        detail = "0 offers, retrying"
     elseif coverage and coverage.complete then
         text = ("%d/%d booths  •  %d offers"):format(coverage.ready, coverage.total, coverage.offers)
     elseif coverage then
         text = coverage.missingFolder and "Loading" or "No booths"
         if coverage.total > 0 then
             text = ("%d/%d read  •  %d offers"):format(coverage.readable or coverage.ready, coverage.total, coverage.offers)
-            detail = coverage.reason or "Partial scan"
         end
         if coverage.hopIn == 0 then
             text = coverage.total > 0 and "Finding server" or text .. "  •  Finding server"
@@ -313,12 +319,6 @@ function Window:ShowCoverage(coverage)
         or coverage and coverage.complete and colors.AccentSoft or colors.Text
     if self.DrawScan then self.DrawScan(coverage, text, warning) end
     self.ScanStatus.Text, self.ScanStatus.TextColor3 = text, color
-    if self.ScanLabel then
-        local line = detail and text .. "  /  " .. detail or text
-        if self.MatchSummary then line = self.MatchSummary .. "  /  " .. line end
-        self.ScanLabel.Text = warning or Targets.blockReason(self.Services.State) or line
-        self.ScanLabel.TextColor3 = color
-    end
 end
 
 function Window:_refreshHopStatus()
@@ -446,7 +446,7 @@ function Window:SelectTab(name)
     self.HideSecrets = nil
     local tab = assert(self.Tabs[name], name)
     local switching = self.Selected and self.Selected ~= name
-    self.OnHopStopped, self.ScanLabel = nil, nil
+    self.OnHopStopped = nil
     local app = self.Services
     if (name == "Sell" or name == "Items") and app.ItemDraft and (app.ItemSell == true) ~= (name == "Sell") then
         app.ItemDraft, app.ItemSource, app.ItemIndex, app.ItemSell = nil, nil, nil, nil

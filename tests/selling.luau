@@ -103,7 +103,13 @@ do
     assert(not sell:priceFor({ price = math.huge }))
     assert(not sell:priceFor({ price = 0.5 }))
     assert(not sell:priceFor({ name = "Cat", class = "Pet", variants = { "Normal" } }))
-    assert(sell:priceFor({ name = "Cat", class = "Pet", variants = { "Golden" } }) == 450)
+    assert(sell:priceFor({ name = "Cat", class = "Pet", variants = { "Golden" }, rapPercent = 0 }) == 450)
+    local testRow = { name = "Cat", class = "Pet", variants = { "Golden" } }
+    assert(not sell:priceFor(testRow))
+    testRow.rapPercent = -5
+    assert(sell:priceFor(testRow) == 428)
+    testRow.rapPercent = 5
+    assert(sell:priceFor(testRow) == 473)
     assert(not sell:priceFor({ name = "Cat", class = "Pet", variants = { "Golden" }, price = 0 }))
     panels = { booth(9), booth(nil) }
     assert(sell:freeBoothSpot() == panels[2]:FindFirstChild("Interact"))
@@ -112,7 +118,8 @@ end
 do
     local sell, app = setup()
     local existing = { IsA = function() return true end }
-    panels = { booth(7, 2, { existing }) }
+    local slots = { existing }
+    panels = { booth(7, 2, slots) }
     app.Scanner.inTransit = true
     sell:runOnce()
     assert(#calls == 0)
@@ -121,9 +128,21 @@ do
     sell:runOnce()
     assert(#calls == 1 and calls[1][2] == 100 and calls[1][3] == 2)
     assert(not app.Scanner.busy and sell:room(panels[1]) == 0)
+    -- One sale and one confirmation in the same refresh.
+    slots[1] = { Name = calls[1][1], IsA = existing.IsA }
+    sell:runOnce()
+    sell:runOnce()
+    assert(#calls == 2 and calls[1][1] ~= calls[2][1])
+    slots[2] = { Name = calls[2][1], IsA = existing.IsA }
+    sell:runOnce()
+    assert(#calls == 2)
+    table.remove(slots, 1)
+    sell:runOnce()
+    sell:runOnce()
+    assert(#calls == 3 and calls[3][1] ~= calls[2][1] and calls[3][1] ~= calls[1][1])
     panels = { booth(7, 5, nil) }
     sell:runOnce()
-    assert(#calls == 1)
+    assert(#calls == 3)
 end
 
 for _, reason in ipairs({ "stop", "preset", "disabled", "transit", "refused", "uncertain" }) do

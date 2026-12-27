@@ -44,7 +44,7 @@ local function quickControls(rail, window, app)
                 if reason then app.Toasts:Push(reason) return false end
             end
             app.State[key] = value
-            window:RulesChanged()
+            window:RulesChanged(key)
             if window.SyncAutomation then window.SyncAutomation() end
             return false
         end, app)
