@@ -180,6 +180,45 @@ assert(not Presets.Validate({ HopDelay = 631 }))
 assert(not Presets.Validate({ HopDelay = 7.1 }))
 print("Item enabled flags, toast and hop preference validation passed")
 
+-- Sell list: independent items with per-row price, RAP-fallback rows without
+-- price, SellEnabled toggle, and round-trip through save/load and import/export.
+do
+    local sell = assert(Presets.SellItems({
+        { name = "Huge Robot", class = "Pet", price = "20.3M" },
+        { name = "Dog", class = "Pet", price = 500, enabled = false },
+        { name = "Cat", class = "Pet" },
+    }))
+    assert(sell[1].price == 20300000 and sell[2].price == 500 and sell[2].enabled == false)
+    assert(sell[3].price == nil and sell[3].enabled == true)
+    -- Sell rows drop maxGems; watchlist rows drop price.
+    assert(sell[1].maxGems == nil and not Presets.Items({ { name = "Cat", maxGems = 10, price = 10 } })[1].price)
+    assert(not Presets.SellItems({ { name = "Cat", price = "abc" } }))
+    assert(not Presets.SellItems({ { name = "Cat", price = 0 } }))
+
+    local state2 = Presets.Defaults()
+    state2.SellEnabled = true
+    state2.SellItems = sell
+    local exported = assert(Config.Export(state2))
+    local imported = assert(Config.Import(exported, state2))
+    assert(imported.SellEnabled and #imported.SellItems == 3 and imported.SellItems[1].price == 20300000)
+    assert(imported.SellItems[2].enabled == false and imported.SellItems[3].price == nil)
+    assert(store:Save("Selling", state2))
+    local reopenedSelling = loadModule("src/core/Config.lua", files).new(111)
+    local loaded = assert(reopenedSelling:Load("Selling"))
+    assert(loaded.SellEnabled and loaded.SellItems[1].price == 20300000)
+    assert(loaded.Items[1] == nil)
+    -- Sell list defaults stay off and empty.
+    assert(Presets.Defaults().SellEnabled == false and #Presets.Defaults().SellItems == 0)
+    -- Sell rows count toward the shared rule limit.
+    local many = Presets.Defaults()
+    for i = 1, 1000 do
+        many.SellItems[i] = { name = "Sell egg " .. i, class = "Egg", price = i }
+    end
+    local full, err = Config.Import(serde.encode("json", { Items = {}, SellItems = table.create(1001, { name = "x", price = 1 }) }), state2)
+    assert(not full and type(err) == "string" and err:find("Watchlist limit", 1, true))
+    print("Sell list validation, RAP fallback and persistence passed")
+end
+
 local migrated = assert(Config.Import([[{"Items":[],"ExampleToggle":true,"ExampleSlider":75,
     "ForagingPreview":false,"ForagingRadius":120,"ForagingDelay":1.3,"ForagingStopDistance":7}]], state))
 assert(#migrated.Items == 0 and not migrated.ExampleToggle and not migrated.ForagingRadius)

@@ -525,6 +525,50 @@ do
     table.clear(rapPrices)
     window:SelectTab("Items")
 end
+-- Sell tab: enable switch, a priced row through the shared editor, a RAP
+-- fallback row, per-row toggles, search filtering and removal.
+do
+    window:SelectTab("Sell")
+    assert(not app.State.SellEnabled and #app.State.SellItems == 0)
+    assert(label("No sell items yet. Add one to list it automatically."))
+    gui:FindFirstChild("SellEnabled", true).Activated.fire()
+    assert(app.State.SellEnabled)
+    gui:FindFirstChild("NewSellItem", true).Activated.fire()
+    typeText(assert(gui:FindFirstChild("CatalogSearch", true)), "robot")
+    assert(delayed[#delayed].seconds == 0.12)
+    delayed[#delayed].run()
+    find("TextLabel", "Robot", gui:FindFirstChild("Inspector", true)).Parent.Activated.fire()
+    label("Add sell item")
+    fill("Price per unit", "22M")
+    fill("RAP", "24M")
+    click("Add sell item", gui:FindFirstChild("EditorSheet", true))
+    assert(#app.State.SellItems == 1 and app.State.SellItems[1].price == 22e6)
+    assert(app.State.SellItems[1].name == "Robot" and label("Robot"))
+    -- A row without a price lists at live RAP and stays toggleable per row.
+    app.State.SellItems[2] = { name = "Dog", class = "Pet", finish = "Normal", enabled = false }
+    window:SelectTab("Sell")
+    assert(label("Pet  •  Normal  •  Live RAP fallback"))
+    for _, button in ipairs(label("Dog").Parent:GetChildren()) do
+        if button:IsA("TextButton") and button.Name ~= "EditSellItem" then
+            button.Activated.fire()
+            break
+        end
+    end
+    assert(app.State.SellItems[2].enabled)
+    typeText(assert(gui:FindFirstChild("SellSearch", true)), "dog")
+    assert(label("Dog").Parent.Visible and not label("Robot").Parent.Visible)
+    typeText(assert(gui:FindFirstChild("SellSearch", true)), "")
+    assert(label("Dog").Parent.Visible and label("Robot").Parent.Visible)
+    label("Robot").Parent:FindFirstChild("EditSellItem").Activated.fire()
+    click("Remove")
+    click("Remove item")
+    assert(#app.State.SellItems == 1 and app.State.SellItems[1].name == "Dog")
+    local imported = assert(config.Import(assert(config.Export(app.State)), app.State))
+    assert(imported.SellEnabled and #imported.SellItems == 1 and imported.SellItems[1].name == "Dog")
+    app.State.SellItems, app.State.SellEnabled = {}, false
+    window:SelectTab("Items")
+    print("Sell tab switch, priced rows, RAP fallback, toggles, search and removal passed")
+end
 do
     gui:FindFirstChild("NewWatchItem", true).Activated.fire()
     local box = gui:FindFirstChild("CatalogSearch", true)

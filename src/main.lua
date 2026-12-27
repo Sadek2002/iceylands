@@ -10,6 +10,7 @@ local LoadingScreen = Runtime.LoadModule("src/ui/LoadingScreen.lua")
 local Window = Runtime.LoadModule("src/ui/Window.lua")
 local Notifications = Runtime.LoadModule("src/core/Notifications.lua")
 local Scanner = Runtime.LoadModule("src/core/Scanner.lua")
+local Selling = Runtime.LoadModule("src/core/Selling.lua")
 local TravelState = Runtime.LoadModule("src/core/TravelState.lua")
 local Workspace = Runtime.LoadModule("src/ui/Workspace.lua")
 local Sniping = Runtime.LoadModule("src/tabs/Sniping.lua")
@@ -201,8 +202,11 @@ function Main.Start()
     root.Destroying:Once(services.Catalog.stop)
     local scanner = Scanner.new(toasts, player.UserId)
     services.Scanner = scanner
+    local selling = Selling.new(services)
+    services.Selling = selling
     local dirty, resumeWarning = TravelState.restore(services)
     scanner:setState(services.State)
+    selling:setState(services.State)
     -- Only a validated resume can leave Auto hop on. Start at the icon without
     -- playing a minimize animation or changing visibility on later edits.
     services.Minimized = services.State.HopEnabled == true
@@ -219,6 +223,7 @@ function Main.Start()
         app:Destroy()
         disconnect()
         scanner:stop()
+        selling:stop()
         if getgenv then
             getgenv().IceylandsDestroy = nil
         end
@@ -236,6 +241,7 @@ function Main.Start()
     if config.Warning then toasts:Push(config.Warning) end
     if scanner.session.warning then toasts:Push(scanner.session.warning) end
     scanner:start()
+    selling:start()
 
     if getgenv then
         getgenv().IceylandsDestroy = destroy

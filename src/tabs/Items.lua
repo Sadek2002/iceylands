@@ -28,8 +28,8 @@ local function drawer(page, app)
     if outsideWidth > 0 then
         local outside = Layout.Action(page, "", outsideWidth, 0, function()
             app.TierDraft, app.ItemDraft, app.ItemIndex, app.ItemSource, app.Picking = nil, nil, nil, nil, nil
-            app.MultiFinish, app.PickerQuery = nil, nil
-            window:SelectTab("Items")
+            app.MultiFinish, app.PickerQuery, app.ItemSell = nil, nil, nil
+            window:SelectTab(window.Selected == "Sell" and "Sell" or "Items")
         end)
         outside.Name = "DismissDrawer"
         outside.AnchorPoint, outside.Position = Vector2.zero, cover.Position
@@ -211,5 +211,8 @@ function Watchlist.Mount(page, app)
     filter(false)
     if app.ItemDraft or app.TierDraft then drawer(page, app) end
 end
+
+-- Reused by the Sell tab so both lists share the same editor sheet.
+Watchlist.Drawer = drawer
 
 return Watchlist

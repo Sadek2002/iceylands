@@ -38,6 +38,8 @@ function Presets.Defaults()
         Reserve = 0,
         SessionCap = 0,
         Items = {},
+        SellEnabled = false,
+        SellItems = {},
     }
 end
 
@@ -202,7 +204,7 @@ function Presets.RuleKey(row)
     return itemKey(row.uid, row.tier, row.class, row.name, row.partial, row.finish, row.variants)
 end
 
-local function normalizeRows(rows, identityOnly)
+local function normalizeRows(rows, identityOnly, sell)
     if type(rows) ~= "table" then
         return nil, "Expected an item array"
     end
@@ -224,14 +226,16 @@ local function normalizeRows(rows, identityOnly)
         local class = clean(row.class, 32)
         local uid = uuid(row.uid) or uuid(row.uuid)
         local gems = Presets.Gems(row.maxGems)
+        local price = Presets.Gems(row.price)
         local tier, okTier = tierOf(row)
         local finish, okFinish = finishOf(row)
         local variants, okVariants = variantsOf(row)
-        if (not identityOnly and not gems) or not (uid or name or tier) or (row.partial ~= nil and type(row.partial) ~= "boolean")
+        if (not identityOnly and not sell and not gems) or not (uid or name or tier) or (row.partial ~= nil and type(row.partial) ~= "boolean")
             or (row.enabled ~= nil and type(row.enabled) ~= "boolean")
             or (row.name ~= nil and not name) or (row.class ~= nil and not class)
             or (row.uid ~= nil and (not uid or uuid(row.uid) ~= uid))
             or (row.uuid ~= nil and (not uid or uuid(row.uuid) ~= uid))
+            or (row.price ~= nil and not price)
             or (tier and class and class:lower() ~= "pet")
             or (row.partial == true and (not name or uid ~= nil))
             or not okTier or not okFinish or not okVariants
@@ -253,7 +257,7 @@ local function normalizeRows(rows, identityOnly)
             return nil, "Invalid RAP for item " .. i
         end
         result[i] = { name = name, uid = uid, class = class, tier = tier, finish = finish, rap = rap,
-            variants = variants, maxGems = gems, partial = row.partial or nil,
+            variants = variants, maxGems = gems, price = sell and price or nil, partial = row.partial or nil,
             enabled = row.enabled ~= false,
             groupPaused = (tier and row.enabled == false and row.groupPaused == true) or nil }
     end
@@ -261,7 +265,11 @@ local function normalizeRows(rows, identityOnly)
 end
 
 function Presets.Items(rows)
-    return normalizeRows(rows, false)
+    return normalizeRows(rows, false, false)
+end
+
+function Presets.SellItems(rows)
+    return normalizeRows(rows, false, true)
 end
 
 function Presets.selectable(rule)
@@ -372,6 +380,12 @@ function Presets.Validate(data)
                 return nil, err
             end
             state.Items = items
+        elseif key == "SellItems" then
+            local items, err = Presets.SellItems(value)
+            if not items then
+                return nil, err
+            end
+            state.SellItems = items
         elseif key == "Mode" then
             if value ~= "Single" and value ~= "List" then
                 return nil, "Invalid mode"

@@ -387,7 +387,8 @@ function Window:AddTab(name, _, mount)
     button.Parent = self.TabArea
     local padding = Instance.new("UIPadding", button)
     Layout.Round(button, 11)
-    local icon = Frost.icon(button, name, 20, 0)
+    -- The icon atlas has no dedicated Sell glyph; Cart is the closest match.
+    local icon = Frost.icon(button, name == "Sell" and "Cart" or name, 20, 0)
     local line = Layout.Row(button, 3)
     line.Size = UDim2.new(0, 3, 1, -24)
     line.Position = UDim2.fromOffset(0, 8)
@@ -431,7 +432,7 @@ function Window:SelectTab(name)
     self.OnHopStopped, self.ScanLabel = nil, nil
     self.Selected = name
     self.SyncAutomation = nil
-    local editing = name == "Items" and (self.Services.ItemDraft or self.Services.TierDraft)
+    local editing = (name == "Items" or name == "Sell") and (self.Services.ItemDraft or self.Services.TierDraft)
     self.Save.Visible = not editing
     for tabName, item in pairs(self.Tabs) do
         local selected = tabName == name
