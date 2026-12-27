@@ -237,6 +237,14 @@ do
     local far, farSpot = add(group, "0", 10)
     local near, nearSpot = add(group, "", 3)
     assert(sell:freeBoothSpot() == nearSpot)
+    sell:runOnce()
+    assert(claimCount == 1 and sell:freeBoothSpot() == farSpot)
+    sell:runOnce()
+    assert(claimCount == 1, "Changing candidates must not bypass the claim delay")
+    sell.claimRetryAt = 0
+    sell:runOnce()
+    assert(claimCount == 2 and sell:freeBoothSpot() == nearSpot)
+    claimCount, sell.claimRetryAt = 0, 0
     nearSpot:SetAttribute("Owner", 55)
     assert(sell:freeBoothSpot() == farSpot)
     nearSpot:SetAttribute("Owner", 0)
@@ -244,13 +252,12 @@ do
     sell:runOnce()
     assert(claimCount == 0 and #calls == 0)
     assert(sell:freeBoothSpot() == farSpot)
-    sell.retryAt = 0
     onWait = function() far.Parent = nil end
     sell:runOnce()
     assert(claimCount == 0, "Detached booth must not be claimed")
     far.Parent = group
     far:SetAttribute("Owner", -1)
-    onWait, sell.retryAt, claimResult = nil, 0, true
+    onWait, claimResult = nil, true
     sell:runOnce()
     assert(claimCount == 1 and #calls == 0)
     far:SetAttribute("Owner", "7")
@@ -309,13 +316,13 @@ do
     sell:runOnce()
     assert(claimCount == 0 and sell:freeBoothSpot() == second)
     assert(sell.signCache.labels == cached)
-    onWait, claimResult, sell.retryAt = nil, true, 0
+    onWait, claimResult = nil, true
     sell:runOnce()
     assert(claimCount == 1 and #calls == 0)
+    assert(sell:freeBoothSpot() ~= second, "Try another free sign if ownership never arrives")
     local mine = child("Model", "Model", owned)
     mine:SetAttribute("Owner", app.Player.UserId)
     child("ScrollingFrame", "PetScroll", mine)
-    sell.retryAt = 0
     sell:runOnce()
     assert(#calls == 3 and claimCount == 1)
     mine:Destroy()
@@ -347,15 +354,16 @@ do
     onWait = function() spot.Parent = booth(9) end
     sell:runOnce()
     assert(claimCount == 0 and #calls == 0, "A booth can be taken while approaching")
-    spot.Parent, onWait, sell.retryAt = empty, nil, 0
+    spot.Parent, onWait = empty, nil
     sell:runOnce()
     assert(claimCount == 1 and #calls == 0 and sell.status:find("Retrying"))
     sell:runOnce()
     assert(claimCount == 1, "Respect the claim retry delay")
-    sell.retryAt, claimResult = 0, true
+    sell.claimRetryAt, claimResult = 0, true
     sell:runOnce()
     assert(claimCount == 2 and #calls == 0 and sell.status == "Checking booth ownership")
-    panels, sell.retryAt = { booth(7, 5, nil) }, 0
+    -- An owned booth should be inspected immediately, without resetting the claim timer.
+    panels = { booth(7, 5, nil) }
     sell:runOnce()
     assert(#calls == 0 and sell.status == "Waiting for the booth panel")
     panels = { booth(7, 5, {}) }
@@ -363,13 +371,7 @@ do
     assert(#calls == 1 and calls[1][1] == "egg" and calls[1][2] == 158e6 and calls[1][3] == 3)
 end
 
--- The worker must not touch the status label or draw a toast, including
--- when reporting a failure. A later tick can still claim and list stock.
-do
-    local sell, app = setup()
-    local function forbidden() error("UI access from selling worker") end
-    app.Window = { DrawSellStatus = forbidden }
-    app.Toasts = { Push = forbidden }
+local function seasonalStock(app)
     app.State.SellItems = {
         { class = "Misc", name = "Hot Cocoa", price = 32500 },
         { class = "Fruit", name = "Candycane", price = 27500 },
@@ -382,6 +384,67 @@ do
         } },
         Fruit = { _byUID = { candy = { _uid = "candy", _data = { id = "Candycane", _am = 2694 } } } },
     }
+end
+
+-- Existing rows and a rejection on the first stack must not starve other stock.
+do
+    local sell, app = setup()
+    seasonalStock(app)
+    panels = { booth(7, 3, { { Name = "cookie", IsA = function() return true end } }) }
+    onList = function(uid) return uid ~= "cocoa" end
+    sell:runOnce()
+    sell:runOnce()
+    assert(#calls == 2 and calls[1][1] == "cocoa" and calls[2][1] == "candy")
+    assert(calls[2][2] == 27500 and calls[2][3] == 2694)
+    sell:runOnce()
+    assert(#calls == 2 and sell:room(panels[1]) == 1 and not sell.listedUids.cocoa)
+    assert(sell.notices[1]:find("Hot Cocoa") and sell.status:find("retry"))
+    sell.rejected.cocoa, onList = 0, nil
+    sell:runOnce()
+    assert(#calls == 3 and calls[3][1] == "cocoa" and sell:room(panels[1]) == 0)
+end
+
+-- A manually listed stack may be displayed under a different listing ID.
+do
+    local sell, app = setup()
+    seasonalStock(app)
+    sell.receipts = load("src/core/SaleReceipts.lua").new(app)
+    sell.receipts:observe({ PlayerID = 7, BoothID = "7", LifetimeSales = 0, Listings = {
+        row1 = { DiamondCost = 35000, ItemData = { uid = "cocoa", class = "Misc", data = { id = "Hot Cocoa", _am = 770 } } },
+    } })
+    panels = { booth(7, 5, { { Name = "row1", IsA = function() return true end } }) }
+    sell:runOnce()
+    assert(#calls == 2 and calls[1][1] == "candy" and calls[2][1] == "cookie")
+    assert(not sell.receipts.tracked.cocoa)
+end
+
+-- Even when every stack is refused, check fresh stock before retrying.
+do
+    local sell, app = setup()
+    seasonalStock(app)
+    onList = function() return false end
+    sell:runOnce()
+    sell.rejected.cocoa = -2
+    sell:runOnce()
+    sell.rejected.candy = -1
+    sell:runOnce()
+    assert(#calls == 3 and calls[3][1] == "cookie")
+    sell:runOnce()
+    assert(#calls == 4 and calls[4][1] == "cocoa")
+    sell:runOnce()
+    assert(#calls == 5 and calls[5][1] == "candy")
+    sell:runOnce()
+    assert(#calls == 5 and sell:room(panels[1]) == 5)
+end
+
+-- The worker must not touch the status label or draw a toast, including
+-- when reporting a failure. A later tick can still claim and list stock.
+do
+    local sell, app = setup()
+    local function forbidden() error("UI access from selling worker") end
+    app.Window = { DrawSellStatus = forbidden }
+    app.Toasts = { Push = forbidden }
+    seasonalStock(app)
     local root = { Position = roblox.Vector3.zero }
     app.Player.Character = { FindFirstChild = function() return root end }
     local empty = booth(nil)
@@ -397,7 +460,7 @@ do
     onWait, claimResult, sell.retryAt = nil, true, 0
     assert(coroutine.resume(workerThread))
     assert(claimCount == 1 and #calls == 0 and sell.status == "Checking booth ownership")
-    panels, sell.retryAt = { booth(7, 5, {}) }, 0
+    panels = { booth(7, 5, {}) }
     assert(coroutine.resume(workerThread))
     assert(#calls == 3)
     assert(calls[1][1] == "cocoa" and calls[1][2] == 32500 and calls[1][3] == 770)
@@ -424,6 +487,20 @@ for _, reason in ipairs({ "stop", "preset", "disabled", "transit", "refused", "u
     local ok = pcall(sell.runOnce, sell)
     assert(ok == (reason ~= "uncertain") and #calls == 1 and not app.Scanner.busy, reason)
     assert((sell.listedUids[calls[1][1]] == true) == (reason ~= "refused"), reason)
+end
+
+-- Missing acknowledgements are different from a refusal. Hold the uncertain
+-- stack and its slot even after the transport cooldown ends.
+do
+    local sell, app = setup()
+    seasonalStock(app)
+    panels = { booth(7, 2, {}) }
+    onList = function() return nil end
+    sell:runOnce()
+    assert(#calls == 1 and sell.listedUids.cocoa and not sell.rejected.cocoa)
+    sell.retryAt, onList = 0, nil
+    sell:runOnce()
+    assert(#calls == 2 and calls[2][1] == "candy" and sell:room(panels[1]) == 0)
 end
 
 do

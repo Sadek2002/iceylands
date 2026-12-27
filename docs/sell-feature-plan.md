@@ -65,6 +65,10 @@ and Auto Hop stays paused until Auto Sell is off. Purchases and listings
 take turns so only one request can be in flight. Turning Auto Buy off
 leaves Auto Sell running.
 
+On a fresh launch, a saved Auto Sell switch can resume with at least one enabled
+fixed or RAP price and a valid spending session below its cap. Sell-only presets
+need no buy watchlist. A cleared or invalid transfer keeps automation paused.
+
 ## Prices and matching
 
 - Set a positive whole-gem amount. A price below the reference value asks for confirmation.
@@ -112,6 +116,16 @@ count toward occupancy. The local ceiling is 25 slots or a smaller reported
 capacity. The server can have a lower limit. Auto Sell checks every second
 while enabled. A full booth pauses submissions. When a sale frees a slot, the
 next eligible inventory stack can fill it.
+
+If ownership does not arrive, retries give other free positions a turn before
+returning to the nearest one. The five-second cooldown only limits repeat
+claims. Once the booth is owned and its panel is ready, the next check can
+start listing. Existing rows are matched by ID, including any stack IDs
+available in the booth snapshot.
+
+A declined stack waits 30 seconds while other stacks get a turn. After trying
+new stock, Auto Sell retries the oldest eligible decline first. Check **Recent
+alerts** for the item, quantity and any reason returned by the booth.
 
 Listings are confirmed individually. An interrupted or uncertain submission
 is held out of further attempts in this session. Check the booth before
