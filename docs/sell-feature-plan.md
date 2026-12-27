@@ -92,6 +92,12 @@ box. It looks for a free booth only after it finds inventory matching an
 enabled rule with a usable price. A claim must be confirmed by ownership
 and a loaded booth panel before any listing can start.
 
+Booth selection checks the nearest available interaction point inside the
+plaza's booth models and folders. The Sell status distinguishes a missing
+booth collection, a collection still loading, occupied booths and models
+with no interaction point. If a booth disappears or gains an owner during
+the approach, Auto Sell checks again before making another attempt.
+
 The scanner controls travel. A full booth or a completed sale cannot trigger
 a manual hop. Auto Sell checks ownership again after a claim and waits for
 the booth panel before listing. Existing rows and outstanding submissions
