@@ -244,7 +244,9 @@ function Main.Start()
     if config.Warning then toasts:Push(config.Warning) end
     if scanner.session.warning then toasts:Push(scanner.session.warning) end
     -- A phase can expire while the destination is loading.
-    TradeCycle.advance(services, os.time())
+    local changed, reason = TradeCycle.advance(services, os.time())
+    if changed then app:Refresh() end
+    if reason then toasts:Push("Cycle paused. " .. reason) end
     scanner:start()
     selling:start()
 

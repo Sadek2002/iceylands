@@ -134,8 +134,7 @@ function TradeCycle.advance(app, now)
     -- prevents a new transaction until a previously submitted one settles.
     app.Scanner:setState(state)
     app.Selling:setState(state)
-    if app.Window then app.Window:Refresh() end
-    if reason then app.Toasts:Push("Cycle paused. " .. reason) end
+    return true, reason
 end
 
 return TradeCycle

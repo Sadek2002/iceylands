@@ -85,16 +85,16 @@ function Selling.new(services)
         worker = nil,
         phase = "idle",
         revision = 0,
+        notices = {},
         listedUids = {},
         rapReaders = {},
     }, Selling)
 end
 
+-- The worker can run without access to UI instances. The window reads
+-- these values independently, including while a request is in flight.
 function Selling:setStatus(text)
-    if self.status == text then return end
     self.status = text
-    local window = self.services.Window
-    if window and window.DrawSellStatus and not window.Destroyed then window.DrawSellStatus() end
 end
 
 function Selling:setState(state)
@@ -112,8 +112,8 @@ function Selling:notify(text)
     local now = os.clock()
     if self.lastNotice == text and now - self.noticeAt < 30 then return end
     self.lastNotice, self.noticeAt = text, now
-    local toasts = self.services and self.services.Toasts
-    if toasts then toasts:Push(text) end
+    if #self.notices >= 40 then table.remove(self.notices, 1) end
+    table.insert(self.notices, text)
 end
 
 -- The booth this player already owns, or nil.
@@ -363,7 +363,9 @@ function Selling:runOnce()
 end
 
 local function tick(self)
-    TradeCycle.advance(self.services, os.time())
+    local changed, reason = TradeCycle.advance(self.services, os.time())
+    if changed then self.refreshPending = true end
+    if reason then self:notify("Cycle paused. " .. reason) end
     local state = self.state
     if not state or state.SellEnabled ~= true then
         self.phase = "idle"

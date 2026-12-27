@@ -117,6 +117,17 @@ function Window.new(root, services)
     root.Destroying:Once(function() self:Destroy() end)
     frame.Destroying:Once(function() self:Destroy() end)
     self:SetLowDetail(services.State.LowDetail == true, true)
+    if services.Selling then
+        task.spawn(function()
+            local lastError
+            while not self.Destroyed do
+                local ok, err = pcall(self.RefreshSelling, self)
+                if not ok and err ~= lastError then warn("Could not refresh Auto Sell", err) end
+                lastError = err
+                task.wait(0.5)
+            end
+        end)
+    end
     self.HotkeyConnection = nil
     self.HotkeyCapture = false
     return self
@@ -223,6 +234,22 @@ function Window:SetAutomation(key, enabled, quick)
     if app.Selling then app.Selling:setState(app.State) end
     self:RulesChanged(quick and key or nil)
     return true
+end
+
+function Window:RefreshSelling()
+    local selling = self.Services.Selling
+    if self.Destroyed or not selling then return end
+    -- Publish history before drawing. A broken or unmounted view must not
+    -- swallow the original error or prevent the next listing check.
+    while #selling.notices > 0 do
+        local text = table.remove(selling.notices, 1)
+        self.Services.Toasts:Push(text, nil, nil, nil, "Auto sell")
+    end
+    if selling.refreshPending then
+        selling.refreshPending = false
+        self:Refresh()
+    end
+    if self.DrawSellStatus then self.DrawSellStatus() end
 end
 
 function Window:SellRulesChanged()

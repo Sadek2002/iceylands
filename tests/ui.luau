@@ -547,8 +547,18 @@ do
     assert(app.State.SellEnabled and status.Visible)
     local previous = app.Selling
     app.Selling = loadModule("src/core/Selling.lua").new(app)
+    local draw = window.DrawSellStatus
+    window.DrawSellStatus = function() error("Status label unavailable") end
     app.Selling:setStatus("Waiting for a free booth")
-    assert(status.Text == "Waiting for a free booth")
+    assert(status.Text == "Checking sell rules")
+    app.Selling:notify("Sell interrupted: test failure")
+    assert(not pcall(window.RefreshSelling, window))
+    assert(notifications.History[1].title == "Auto sell")
+    assert(notifications.History[1].message == "Sell interrupted: test failure")
+    delayed[#delayed].run()
+    window.DrawSellStatus = draw
+    window:RefreshSelling()
+    assert(#app.Selling.notices == 0 and status.Text == "Waiting for a free booth")
     assert(status.Position.Y.Offset + status.Size.Y.Offset <= gui:FindFirstChild("SellTable", true).Position.Y.Offset)
     app.Selling = previous
     gui:FindFirstChild("NewSellItem", true).Activated.fire()

@@ -3,7 +3,7 @@ local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local roblox = require("@lune/roblox")
 local inventory, panels, calls, onList = {}, {}, {}, nil
-local classIndex, claimResult, claimCount, onWait
+local classIndex, claimResult, claimCount, onWait, workerThread
 local fakeList = {
     IsA = function(_, name) return name == "RemoteFunction" end,
     InvokeServer = function(_, uid, price, amount)
@@ -63,7 +63,17 @@ local function load(path)
         local env = {
             _G = { IceylandsLoader = { LoadModule = load } },
             game = game, workspace = world, require = mockRequire, Enum = roblox.Enum,
-            Vector3 = roblox.Vector3, task = { wait = function() if onWait then onWait() end end },
+            Vector3 = roblox.Vector3,
+            task = {
+                spawn = function(fn)
+                    workerThread = coroutine.create(fn)
+                    assert(coroutine.resume(workerThread))
+                end,
+                wait = function(seconds)
+                    if seconds == 1 then return coroutine.yield() end
+                    if onWait then onWait() end
+                end,
+            },
         }
         modules[path] = luau.load(fs.readFile(path), { environment = env, debugName = path })()
     end
@@ -212,6 +222,50 @@ do
     panels = { booth(7, 5, {}) }
     sell:runOnce()
     assert(#calls == 1 and calls[1][1] == "egg" and calls[1][2] == 158e6 and calls[1][3] == 3)
+end
+
+-- The worker must not touch the status label or draw a toast, including
+-- when reporting a failure. A later tick can still claim and list stock.
+do
+    local sell, app = setup()
+    local function forbidden() error("UI access from selling worker") end
+    app.Window = { DrawSellStatus = forbidden }
+    app.Toasts = { Push = forbidden }
+    app.State.SellItems = {
+        { class = "Misc", name = "Hot Cocoa", price = 32500 },
+        { class = "Fruit", name = "Candycane", price = 27500 },
+        { class = "Misc", name = "Christmas Cookie", price = 35000 },
+    }
+    classIndex = {
+        Misc = { _byUID = {
+            cocoa = { _uid = "cocoa", _data = { id = "Hot Cocoa", _am = 770 } },
+            cookie = { _uid = "cookie", _data = { id = "Christmas Cookie", _am = 362 } },
+        } },
+        Fruit = { _byUID = { candy = { _uid = "candy", _data = { id = "Candycane", _am = 2694 } } } },
+    }
+    local root = { Position = roblox.Vector3.zero }
+    app.Player.Character = { FindFirstChild = function() return root end }
+    local empty = booth(nil)
+    local spot = empty:FindFirstChild("Interact")
+    spot.Position, spot.CFrame, spot.Parent = roblox.Vector3.zero, roblox.CFrame.new(), empty
+    panels = { empty }
+    onWait = function() error("test interruption", 0) end
+    sell.running = false
+    sell:start()
+    assert(sell.status == "Sell interrupted • Check alerts")
+    assert(sell.notices[1] == "Sell interrupted: test interruption")
+    assert(claimCount == 0 and coroutine.status(workerThread) == "suspended")
+    onWait, claimResult, sell.retryAt = nil, true, 0
+    assert(coroutine.resume(workerThread))
+    assert(claimCount == 1 and #calls == 0 and sell.status == "Checking booth ownership")
+    panels, sell.retryAt = { booth(7, 5, {}) }, 0
+    assert(coroutine.resume(workerThread))
+    assert(#calls == 3)
+    assert(calls[1][1] == "cocoa" and calls[1][2] == 32500 and calls[1][3] == 770)
+    assert(calls[2][1] == "candy" and calls[2][2] == 27500 and calls[2][3] == 2694)
+    assert(calls[3][1] == "cookie" and calls[3][2] == 35000 and calls[3][3] == 362)
+    sell:stop()
+    assert(coroutine.resume(workerThread) and coroutine.status(workerThread) == "dead")
 end
 
 for _, reason in ipairs({ "stop", "preset", "disabled", "transit", "refused", "uncertain" }) do
