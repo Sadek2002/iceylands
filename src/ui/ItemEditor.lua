@@ -76,8 +76,8 @@ function Editor.Mount(parent, app)
         Picker.identity(list, app, draft, pick)
     else
         field("name", "Item name", "Name", true)
-        field("class", "Class", "Optional", true)
-        Layout.Action(Layout.Row(list, 36), "Choose pet tier", 140, 0, pick)
+        field("class", "Class", sell and "Required" or "Optional", true)
+        if not sell then Layout.Action(Layout.Row(list, 36), "Choose pet tier", 140, 0, pick) end
     end
 
     local multi = app.MultiFinish or draft.variants ~= nil or (index ~= nil and not draft.finish and not draft.tier)
@@ -252,7 +252,7 @@ function Editor.Mount(parent, app)
                 return
             end
             if not readRap then
-                app.Toasts:Push("Set a unit price for this item or group.")
+                app.Toasts:Push("Set a unit price for this item.")
                 return
             end
         elseif not Presets.Gems(if sell then draft.price else draft.maxGems) then

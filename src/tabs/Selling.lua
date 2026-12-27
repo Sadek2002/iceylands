@@ -68,7 +68,7 @@ function SellTab.Mount(page, app)
     local copy = Layout.Action(page, "Copy from Watchlist", copyWidth, 0, function()
         local count, skipped = Presets.copyToSell(state)
         if not count then app.Toasts:Push(skipped) return end
-        if count == 0 then app.Toasts:Push("No new enabled rules to copy.") return end
+        if count == 0 then app.Toasts:Push("No new individual items to copy. Pet tiers stay on the watchlist.") return end
         app.SellFilter, app.SellQuery = "Needs price", ""
         window:SellRulesChanged()
         window:SelectTab("Sell")

@@ -421,6 +421,24 @@ do
 
     local target = { name = "Titanic Dragon", class = "Pet" }
 
+    -- A stack that fits the buy rule can still cross the balance-cycle floor.
+    local limit = Scanner.new(nil, 801)
+    limit.session.files = false -- Keep this scenario independent of the shared mock ledger.
+    target.maxGems = 2_500_000
+    limit:setState({ Mode = "Single", Single = target, Items = { target },
+        MaxTriesPerListing = 6, Reserve = 500_000, SessionCap = 0, AutoBuy = true,
+        BalanceCycle = true, SellAt = 4e6, BuyAt = 10e6, HopEnabled = false })
+    local blocked = limit:cycle()
+    assert(#purchases == 0 and blocked.budgetDenied == 2 and limit.floorReached)
+    limit.floorReached, limit.waitForSpend = nil, true
+    local retry = limit:cycle()
+    assert(not retry.present and not limit.floorReached and #purchases == 0)
+    limit.state.SellAt = 3.5e6
+    limit:cycle()
+    assert(#purchases == 1 and limit.sessionSpend == 2e6 and limit.floorReached)
+    assert(not limit.waitForSpend)
+    purchases = {}
+
     -- Each unit fits the price cap. The two purchases together cost exactly 5M.
     target.maxGems = 2_500_000
     scanner:setState({

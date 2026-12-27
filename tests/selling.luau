@@ -93,7 +93,20 @@ end
 do
     local sell = setup()
     local offers = { abc = { uid = "abc", id = "Huge Cat", finish = "Normal", className = "Pet" } }
-    local broad = { tier = "Huge", price = 100 }
+    local broad = { class = "Pet", name = "Huge Cat", finish = "Normal", price = 100 }
+    local inventoryOffers = {
+        basic = { uid = "basic", id = "Huge Cat", finish = "Normal", className = "Pet" },
+        rare = { uid = "rare", id = "Huge Dragon", finish = "Normal", className = "Pet" },
+    }
+    for _, tier in ipairs(modules["src/shared/Constants.lua"].TierOrder) do
+        local group = { class = "Pet", tier = tier, price = 20e6 }
+        assert(#sell:planListings({ group }, inventoryOffers) == 0)
+        group.name = "Huge Dragon"
+        assert(#sell:planListings({ group }, inventoryOffers) == 0)
+    end
+    local exact = { class = "Pet", name = "Huge Cat", price = 20e6 }
+    local exactPlan = sell:planListings({ { tier = "Huge", price = 20e6 }, exact }, inventoryOffers)
+    assert(#exactPlan == 1 and exactPlan[1].offer.uid == "basic" and exactPlan[1].price == 20e6)
     assert(#sell:planListings({ broad, row }, offers) == 1)
     local hold = { name = "Huge Cat", class = "Pet", enabled = false }
     assert(#sell:planListings({ broad, hold }, offers) == 0)
@@ -222,6 +235,7 @@ do
     local function update(gems, owner, boothId)
         broadcast(app.Player, { PlayerID = owner or 7, LifetimeSales = gems, BoothID = boothId or "1", Listings = rows })
     end
+    app.LastSaleAt = 1
     update(1000)
     rows.a1.ItemData.data._am = 1
     update(1100, 8)
@@ -229,6 +243,7 @@ do
     update(1100)
     update(1100)
     assert(#sent == 1 and sent[1].amount == 1 and sent[1].diamondCost == 100)
+    assert(app.LastSaleAt > 1, "A sale resets the balance cycle inactivity timeout")
     rows.a1, rows.b1, rows.manual = nil, nil, nil
     update(1700)
     assert(#sent == 3 and sent[2].amount + sent[3].amount == 3)
@@ -255,14 +270,17 @@ do
         { name = "Huge Cat", class = "Pet", maxGems = 50 },
         { name = "Egg", class = "Egg", enabled = false, maxGems = 50 },
         { name = "Cat", class = "Pet", partial = true, maxGems = 50 },
-        { tier = "Titanic", class = "Pet", variants = { "Shiny", "Golden" }, maxGems = 100 },
+        { name = "Titanic Cat", class = "Pet", variants = { "Shiny", "Golden" }, maxGems = 100 },
     }
+    for _, tier in ipairs(modules["src/shared/Constants.lua"].TierOrder) do
+        table.insert(state.Items, { tier = tier, class = "Pet", maxGems = 20e6 })
+    end
     local added, skipped = Presets.copyToSell(state)
-    assert(added == 1 and skipped == 2 and state.SellItems[1].price == 100)
+    assert(added == 1 and skipped == 8 and state.SellItems[1].price == 100)
     local held = state.SellItems[2]
-    assert(held.tier == "Titanic" and held.variants[1] == "Shiny" and held.variants ~= state.Items[4].variants)
+    assert(held.name == "Titanic Cat" and not held.tier and held.variants[1] == "Shiny" and held.variants ~= state.Items[4].variants)
     assert(held.enabled == false and not held.price and not held.rapPercent and not held.maxGems)
-    assert(Presets.copyToSell(state) == 0 and #state.SellItems == 2 and #state.Items == 4)
+    assert(Presets.copyToSell(state) == 0 and #state.SellItems == 2 and #state.Items == 10)
 end
 
 for _, hop in ipairs({ true, false }) do
@@ -299,6 +317,88 @@ for _, hop in ipairs({ true, false }) do
     state.SellItems = {}
     cycle.advance(app, 11120)
     assert(not state.CycleEnabled and not state.AutoBuy and not state.SellEnabled and not state.HopEnabled)
+end
+
+do
+    local cycle = load("src/core/TradeCycle.lua")
+    local state = load("src/core/Presets.lua").Defaults()
+    state.Items = { { name = "Egg", class = "Egg", maxGems = 500 } }
+    state.SellItems = { row }
+    state.HopEnabled = true
+    local gems = 500e6
+    local app = { State = state, Scanner = { setState = function() end, sessionSpend = 42 },
+        Selling = { setState = function(self) self.stockEmpty = false end }, Wallet = { read = function() return gems end } }
+    assert(not cycle.change(app, "CycleEnabled", true, 0))
+    assert(not cycle.change(app, "BalanceCycle", true, 1))
+    assert(state.AutoBuy and state.BalanceCycle and not state.CycleEnabled and not app.CycleDeadline)
+    cycle.advance(app, 8000)
+    assert(state.AutoBuy, "A timer must not interrupt balance mode")
+    gems = 100e6
+    cycle.advance(app, 8001)
+    assert(state.SellEnabled and not state.AutoBuy and not state.HopEnabled and state.ResumeHop)
+    app.Selling.stockEmpty = true
+    cycle.advance(app, 9001)
+    assert(state.SellEnabled, "Neither timeout nor sell-out may bypass the reserve")
+    gems = 105e6
+    cycle.advance(app, 9002)
+    assert(state.AutoBuy and state.HopEnabled and app.Scanner.waitForSpend)
+    app.Scanner.floorReached = true
+    cycle.advance(app, 9003)
+    assert(state.SellEnabled and not state.AutoBuy and not app.Scanner.floorReached)
+    app.Selling.stockEmpty = true
+    cycle.advance(app, 9004)
+    assert(state.AutoBuy and not state.SellEnabled, "Resume when stock runs out above the floor")
+    gems = 95e6
+    cycle.advance(app, 9010)
+    gems = 350e6
+    app.LastSaleAt = 9800
+    cycle.advance(app, 10699)
+    assert(state.SellEnabled)
+    cycle.advance(app, 10700)
+    assert(state.AutoBuy and state.HopEnabled, "No sales timeout starts at the latest sale")
+    state.NoSaleMinutes = 0
+    state.Reserve = 400e6
+    cycle.advance(app, 10701)
+    assert(state.SellEnabled)
+    gems = 10e9 - 1
+    cycle.advance(app, 20000)
+    assert(state.SellEnabled)
+    gems = 10e9
+    state.SessionCap = 42
+    cycle.advance(app, 20001)
+    assert(not cycle.canList(app))
+    assert(state.SellEnabled, "Reaching the high threshold cannot reset session spending")
+    state.SessionCap = 0
+    cycle.advance(app, 20002)
+    assert(state.AutoBuy and state.HopEnabled and not state.SellEnabled and not app.Scanner.waitForSpend)
+    gems = nil
+    cycle.advance(app, 30000)
+    assert(state.AutoBuy)
+    cycle.change(app, "BalanceCycle", false, 30001)
+    assert(not state.BalanceCycle and not state.AutoBuy and not state.HopEnabled)
+    assert(cycle.change(app, "BalanceCycle", true, 30002))
+    gems, state.BuyAt = 600e6, 300e6
+    assert(cycle.change(app, "BalanceCycle", true, 30003) and not state.BalanceCycle)
+end
+
+do
+    local sell, app = setup()
+    app.State.BalanceCycle, app.State.BuyAt = true, 10e9
+    app.Wallet = { read = function() return 300e6 end }
+    inventory = { a = { _uid = "a", _data = { id = "Unpriced Cat" } } }
+    local slots = { { Name = "old", IsA = function() return true end } }
+    panels = { booth(7, 5, slots) }
+    sell:runOnce()
+    sell:runOnce()
+    assert(not sell.stockEmpty)
+    slots[1] = nil
+    sell:runOnce()
+    assert(not sell.stockEmpty)
+    sell:runOnce()
+    assert(sell.stockEmpty and #calls == 0)
+    panels = { booth(7, 5, nil) }
+    sell:runOnce()
+    assert(not sell.stockEmpty, "A missing panel cannot confirm a sell-out")
 end
 
 print("Auto Sell pricing, overlap, capacity, cancellation and uncertain outcomes passed")

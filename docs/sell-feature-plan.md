@@ -1,7 +1,9 @@
 # Auto Sell
 
-Use **Sell → Add item** to create a rule. Select the catalog item and, for pets,
-the finish. A price is per item. Enabling Auto Sell applies the enabled rules
+Use **Sell → Add item** to choose an individual catalog item and, for pets,
+the finish. Tier-wide rules for Huges, Titanics, Gargantuans and all three
+Exclusive levels are available only on the buy watchlist. Loading an older
+preset drops those sell rules and preserves individual item prices. A price is per item. Enabling Auto Sell applies the enabled rules
 to **every matching stack**. The quantity is the full stack. Turning off a
 rule prevents future submissions and leaves existing listings in place.
 
@@ -15,13 +17,34 @@ selected tab.
 ## Copy from Watchlist
 
 Select **Sell → Copy from Watchlist** to copy enabled rules with an exact
-item identity or pet tier. The action skips existing sell rules and partial
-or ambiguous matches. It preserves finishes and leaves buy rules intact.
+item identity. The action skips pet tiers, existing sell rules, partial
+names and ambiguous matches. It preserves finishes and leaves buy rules intact.
 New rows appear under **Needs price** with no price and the switch off.
 An unpriced rule holds matching inventory even when another rule has a
 price. Set a price and enable the row when ready. Save the preset to keep it.
 
-## Buy and sell cycle
+## Balance cycle
+
+Under **Budget → Balance cycle**, choose **Sell at or below** and **Buy again at**,
+then enable **Switch by balance**. This replaces the timer. The defaults are
+100M and 10B gems. Buying respects the higher of the lower threshold and your
+minimum reserve. A stack that would cross the floor is skipped. When no
+matching stack fits, selling can start a little above the floor.
+
+Selling pauses buying and hopping. Buying resumes at the upper target or
+early when priced stock and booth listings run out. Unpriced items stay
+on hold. The **No sales timeout** also allows an early return after 15 minutes
+without a sale. Set it to 0 to wait indefinitely for sales. Observed increases
+in the booth sales counter restart the timeout. The cycle never lowers
+prices or removes existing listings.
+
+An early return requires a balance above the floor and remaining session
+budget. If the balance is at the floor and nothing sells, add gems or adjust
+the budget. The cycle cannot create funds. Switching modes does not reset
+the spending limit. Save your watchlist and individual sell rules for reuse
+after a restart.
+
+## Timed buy and sell cycle
 
 Enable **Sniping → Buy & sell cycle → Repeat cycle** with a valid buy target
 and at least one enabled, priced sell rule. It starts with 60 minutes of
@@ -43,7 +66,7 @@ new listings and leaves existing listings in place. Spending carries over.
   from −99 to +100. For example, −5 lists at 95% of RAP, 0 at RAP and +5 at
   105%. Confirm the adjustment. The price is rounded to the nearest whole gem
   when preparing listings. Missing RAP or a zero price skips the stack.
-  Existing listings keep their price. Use fixed prices for tiers or several finishes.
+  Existing listings keep their price. Use a fixed price for several finishes of the same item.
 - Multiple matches at one price produce a single listing. Conflicting
   prices skip the item until the rules agree. Partial name filters are rejected.
 - Buy and sell lists are independent. Changing a sale price leaves the
@@ -53,8 +76,8 @@ new listings and leaves existing listings in place. Spending carries over.
 
 Save the active preset to store sell rules for this account. A settings-only
 copy excludes both lists. A manual preset load pauses automation. A fresh
-launch can restore saved Auto Buy and Auto Hop preferences or start a saved
-cycle in its buy phase. Standalone Auto Sell requires a deliberate start.
+launch can restore saved Auto Buy and Auto Hop preferences, start a timed
+cycle with buying or resume a balance cycle based on the saved phase and wallet. Standalone Auto Sell requires a deliberate start.
 Verified transfers preserve the current phase and its original deadline.
 
 The scanner controls travel. A full booth or a completed sale cannot trigger

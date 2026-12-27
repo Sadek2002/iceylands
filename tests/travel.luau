@@ -382,4 +382,20 @@ assert(selling.State.CycleEnabled and not selling.State.AutoBuy and selling.Cycl
 transfer = nil
 local fresh = open("cycle-d", normal, 719)
 assert(fresh.State.CycleEnabled and fresh.State.AutoBuy and fresh.State.HopEnabled and fresh.CycleDeadline == now + 3600)
+fresh.State.CycleEnabled, fresh.State.BalanceCycle = false, true
+fresh.State.AutoBuy, fresh.State.HopEnabled = false, false
+fresh.State.SellEnabled, fresh.State.ResumeHop = true, true
+fresh.LastSaleAt = now - 240
+fresh.State.NoSaleMinutes = 11
+depart(fresh, pro)
+now += 40
+local sale = open("cycle-e", pro, 719)
+assert(sale.State.BalanceCycle and sale.State.SellEnabled and not sale.State.HopEnabled)
+assert(sale.State.NoSaleMinutes == 11 and sale.State.ResumeHop and sale.LastSaleAt == now - 280)
+assert(not sale.CycleDeadline)
+sale.State.SellEnabled, sale.State.AutoBuy, sale.State.HopEnabled = false, true, true
+sale.Scanner.waitForSpend = true
+depart(sale, normal)
+local early = open("cycle-f", normal, 719)
+assert(early.State.BalanceCycle and early.State.AutoBuy and early.State.HopEnabled and early.Scanner.waitForSpend)
 print("Explicit public destinations, same-server retries, cooldown and spending continuity passed")

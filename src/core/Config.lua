@@ -150,7 +150,7 @@ function Config.new(userId)
             self.Profiles = data.profiles
             if self.Warning then
                 for _, profile in pairs(self.Profiles) do
-                    profile.CycleEnabled, profile.ResumeHop = false, false
+                    profile.CycleEnabled, profile.BalanceCycle, profile.ResumeHop = false, false, false
                     profile.AutoBuy, profile.HopEnabled, profile.SellEnabled = false, false, false
                 end
             end
@@ -195,14 +195,32 @@ end
 local instant = {
     LowDetail = true, Motion = true, ToggleKey = true, AlertTone = true,
     ToastDuration = true, ToastSounds = true, SessionCap = true, Reserve = true,
-    AutoBuy = true, HopEnabled = true,
+    AutoBuy = true, HopEnabled = true, SellEnabled = true,
+    SellAt = true, BuyAt = true, NoSaleMinutes = true, BalanceCycle = true,
 }
 
 function Config:SaveField(state, key)
     if not instant[key] then return false, "Use Save preset for this change." end
     local saved = table.clone(self.Profiles[self.Active])
     saved[key] = state[key]
-    if key == "AutoBuy" then saved.CycleEnabled = false end
+    -- Save the manual override and its linked switches, never pending list edits.
+    if key == "BalanceCycle" then
+        saved.CycleEnabled = false
+        saved.SellAt, saved.BuyAt, saved.NoSaleMinutes = state.SellAt, state.BuyAt, state.NoSaleMinutes
+        saved.AutoBuy, saved.SellEnabled = state.AutoBuy, state.SellEnabled
+        saved.HopEnabled, saved.ResumeHop = state.HopEnabled, state.ResumeHop
+    elseif key == "SellEnabled" then
+        saved.AutoBuy, saved.CycleEnabled, saved.BalanceCycle = false, false, false
+        saved.HopEnabled, saved.ResumeHop = state.HopEnabled, state.ResumeHop
+    elseif key == "AutoBuy" then
+        saved.CycleEnabled, saved.BalanceCycle = false, false
+        if state.AutoBuy and saved.SellEnabled then
+            saved.SellEnabled, saved.ResumeHop = false, false
+            saved.HopEnabled = state.HopEnabled
+        end
+    elseif key == "HopEnabled" and saved.SellEnabled then
+        saved.ResumeHop = state.HopEnabled
+    end
     return self:Save(self.Active, saved)
 end
 
@@ -228,7 +246,7 @@ function Config:Create(name, source, mode)
         return nil, "Select a starting point."
     end
     state.AutoBuy, state.HopEnabled, state.SellEnabled = false, false, false
-    state.CycleEnabled, state.ResumeHop = false, false
+    state.CycleEnabled, state.BalanceCycle, state.ResumeHop = false, false, false
     local ok, message = self:Save(name, state)
     if not ok then return nil, message end
     return state
