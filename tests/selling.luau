@@ -83,9 +83,15 @@ local Selling = load("src/core/Selling.lua")
 local Scanner = load("src/core/Scanner.lua")
 local function booth(owner, cap, items)
     local scroll = { GetChildren = function() return items end }
-    local spot = { IsA = function() return true end }
-    return {
+    local spot = {
+        Name = "Interact",
+        IsA = function(_, class) return class == "BasePart" end,
+        GetAttribute = function() return nil end,
+    }
+    local model = {
+        Parent = folder,
         IsA = function(_, class) return class == "Model" end,
+        GetChildren = function() return { spot } end,
         GetAttribute = function(_, key)
             if key == "Owner" then return owner end
             if key == "BoothSlots" then return cap end
@@ -95,6 +101,8 @@ local function booth(owner, cap, items)
             if key == "Interact" then return spot end
         end,
     }
+    spot.Parent = model
+    return model
 end
 local row = { class = "Pet", name = "Huge Cat", price = 100 }
 local function setup()
@@ -189,6 +197,64 @@ do
     panels = { booth(7, 5, nil) }
     sell:runOnce()
     assert(#calls == 3)
+end
+
+-- Use real instance ancestry for grouped booths, replacement and ownership
+-- changes during the approach. A nested parts folder is not the owner.
+do
+    local sell, app = setup()
+    local original = folder
+    folder = roblox.Instance.new("Folder")
+    local function child(class, parent)
+        local instance = roblox.Instance.new(class)
+        instance.Parent = parent
+        return instance
+    end
+    local function add(parent, owner, x)
+        local model = child("Model", parent)
+        model:SetAttribute("Owner", owner)
+        local parts = child("Folder", model)
+        local spot = child("Part", parts)
+        spot.Name = "Interact"
+        spot.Position = roblox.Vector3.new(x, 0, 0)
+        spot.CFrame = roblox.CFrame.new(x, 0, 0)
+        return model, spot
+    end
+    local root = { Position = roblox.Vector3.zero }
+    app.Player.Character = { FindFirstChild = function() return root end }
+    sell:runOnce()
+    assert(sell.status == "Waiting for booth models to load")
+    local group = child("Folder", folder)
+    local taken = add(group, 123, 1)
+    sell:runOnce()
+    assert(sell.status == "Waiting for a free booth • 1 occupied")
+    local missing = child("Model", group)
+    sell:runOnce()
+    assert(sell.status:find("missing interaction") and claimCount == 0)
+    missing:Destroy()
+    local far, farSpot = add(group, "0", 10)
+    local near, nearSpot = add(group, "", 3)
+    assert(sell:freeBoothSpot() == nearSpot)
+    nearSpot:SetAttribute("Owner", 55)
+    assert(sell:freeBoothSpot() == farSpot)
+    nearSpot:SetAttribute("Owner", 0)
+    onWait = function() near:SetAttribute("Owner", 42) end
+    sell:runOnce()
+    assert(claimCount == 0 and #calls == 0)
+    assert(sell:freeBoothSpot() == farSpot)
+    sell.retryAt = 0
+    onWait = function() far.Parent = nil end
+    sell:runOnce()
+    assert(claimCount == 0, "Detached booth must not be claimed")
+    far.Parent = group
+    far:SetAttribute("Owner", -1)
+    onWait, sell.retryAt, claimResult = nil, 0, true
+    sell:runOnce()
+    assert(claimCount == 1 and #calls == 0)
+    far:SetAttribute("Owner", "7")
+    assert(sell:ownBooth(7) == far and not sell:freeBoothSpot())
+    folder:Destroy()
+    folder = original
 end
 
 -- Start without a booth and use a class-level item index. A claim alone

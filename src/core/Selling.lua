@@ -116,45 +116,84 @@ function Selling:notify(text)
     table.insert(self.notices, text)
 end
 
--- The booth this player already owns, or nil.
-function Selling:ownBooth(userId)
-    local folder = boothFolder()
-    if not folder then return nil end
-    for _, model in ipairs(folder:GetChildren()) do
-        if model:IsA("Model") then
-            local owner = model:GetAttribute("Owner")
-            if tonumber(owner) == userId then
-                return model
-            end
+local function vacant(owner)
+    if owner == nil or owner == false or owner == 0 or owner == -1 then return true end
+    if type(owner) ~= "string" then return false end
+    local label = owner:match("^%s*(.-)%s*$"):lower()
+    return label == "" or label == "0" or label == "-1" or label == "unclaimed" or label == "unclaimed booth"
+end
+
+-- Some booth layouts group models under folders. Stop at an owned model
+-- so its decorations can never be mistaken for unclaimed booths.
+local function ownedIn(container, userId)
+    for _, child in ipairs(container:GetChildren()) do
+        if not (child:IsA("Model") or child:IsA("Folder")) then continue end
+        local owner = child:GetAttribute("Owner")
+        if tonumber(owner) == userId then return child end
+        if vacant(owner) and not child:FindFirstChild("Interact") then
+            local nested = ownedIn(child, userId)
+            if nested then return nested end
         end
     end
-    return nil
 end
 
-local function vacant(model)
-    local owner = model:GetAttribute("Owner")
-    return owner == nil or owner == false or owner == 0 or owner == "0"
+function Selling:ownBooth(userId)
+    local folder = boothFolder()
+    if folder then return ownedIn(folder, userId) end
 end
 
--- Closest booth without an owner, with the spot to stand for ClaimAnyBooth.
+-- Validate the complete path again after moving. The immediate parent may
+-- just be a parts folder, and the original booth may have been replaced.
+local function available(spot, folder)
+    if not folder or not spot.Parent or spot.Name ~= "Interact" then return false end
+    local node = spot
+    while node and node ~= folder do
+        if not vacant(node:GetAttribute("Owner")) then return false end
+        node = node.Parent
+    end
+    return node == folder
+end
+
 function Selling:freeBoothSpot()
     local folder = boothFolder()
-    if not folder then return nil end
+    if not folder then return nil, "Waiting for plaza booths" end
     local character = self.services.Player.Character
     local origin = character and character:FindFirstChild("HumanoidRootPart")
     local best, bestDistance
-    for _, model in ipairs(folder:GetChildren()) do
-        if model:IsA("Model") and vacant(model) then
-            local interact = model:FindFirstChild("Interact")
-            if interact and interact:IsA("BasePart") then
-                local distance = origin and (origin.Position - interact.Position).Magnitude or math.huge
+    local occupied, missing = 0, 0
+    -- Stay inside the booth collection and skip the panels of occupied booths.
+    local function inspect(container)
+        local found = false
+        for _, child in ipairs(container:GetChildren()) do
+            if child:IsA("Model") or child:IsA("Folder") then
+                if not vacant(child:GetAttribute("Owner")) then
+                    occupied += 1
+                    found = true
+                elseif inspect(child) then
+                    found = true
+                elseif child:IsA("Model") then
+                    missing += 1
+                    found = true
+                end
+            elseif child.Name == "Interact" and child:IsA("BasePart") then
+                found = true
+                if not vacant(child:GetAttribute("Owner")) then
+                    occupied += 1
+                    continue
+                end
+                local distance = origin and (origin.Position - child.Position).Magnitude or math.huge
                 if not bestDistance or distance < bestDistance then
-                    best, bestDistance = interact, distance
+                    best, bestDistance = child, distance
                 end
             end
         end
+        return found
     end
-    return best
+    inspect(folder)
+    if best then return best end
+    if missing > 0 then return nil, ("%d occupied • %d missing interaction points"):format(occupied, missing) end
+    if occupied > 0 then return nil, ("Waiting for a free booth • %d occupied"):format(occupied) end
+    return nil, "Waiting for booth models to load"
 end
 
 -- Price for a row: its own price first, then live RAP when the identity
@@ -306,15 +345,14 @@ function Selling:runOnce()
         local character = player.Character
         local hrp = character and character:FindFirstChild("HumanoidRootPart")
         if not hrp then return self:setStatus("Waiting for your character") end
-        if not boothFolder() then return self:setStatus("Waiting for plaza booths") end
-        local interact = self:freeBoothSpot()
-        if not interact then return self:setStatus("Waiting for a free booth") end
+        local interact, waiting = self:freeBoothSpot()
+        if not interact then return self:setStatus(waiting) end
         self:setStatus("Claiming a booth")
         self.retryAt = os.clock() + 5
         hrp.CFrame = interact.CFrame + interact.CFrame.LookVector * -2 + Vector3.new(0, 3, 0)
         task.wait(0.3)
         if not self:current(revision) then return end
-        if player.Character ~= character or not interact.Parent or not vacant(interact.Parent)
+        if player.Character ~= character or not available(interact, boothFolder())
             or self:ownBooth(player.UserId) then return self:setStatus("Checking booth ownership") end
         local claim = remote("Booths_ClaimAnyBooth")
         if not claim then return self:setStatus("Booth claiming unavailable") end
