@@ -163,8 +163,9 @@ local function matchingCost(state, offer)
     if not target then return nil end
     local cost = Wallet.cost(offer.diamondCost, offer.amount)
     if not cost or not offer.uid or offer.uid == "" then return nil, true end
-    -- The cap is per item. Reserve and settle the full stack cost.
-    if offer.diamondCost <= target.maxGems then
+    -- The cap is per item. A missing cap means no limit. Reserve and settle
+    -- the full stack cost.
+    if type(target.maxGems) ~= "number" or offer.diamondCost <= target.maxGems then
         -- Carry the winning rule's optional reference price for alerts only.
         offer.rapOverride = target.rap
         return cost
