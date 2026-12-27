@@ -709,6 +709,55 @@ do
     window:SelectTab("Items")
 end
 print("Cancel isolation, price-only edits and narrow finish controls passed")
+
+-- Opening and closing the drawer rebuilds the list. Preserve the user's place
+-- through both rebuilds, including a scroll made while the editor is open.
+do
+    local items, sales = app.State.Items, app.State.SellItems
+    app.State.Items, app.State.SellItems = {}, {}
+    for i = 1, 21 do
+        local name = "Scroll test " .. i
+        app.State.Items[i] = { class = "Egg", name = name, maxGems = 100, rap = 200, enabled = true }
+        app.State.SellItems[i] = { class = "Egg", name = name, price = 300, rap = 200, enabled = false }
+    end
+    for _, sell in ipairs({ true, false }) do
+        window:SelectTab(sell and "Sell" or "Items")
+        local searchName = sell and "SellSearch" or "Search"
+        local listName = sell and "SellRows" or "WatchRows"
+        local function list() return gui:FindFirstChild(listName, true) end
+        local function query() return gui:FindFirstChild(searchName, true) end
+        local function open()
+            local button = sell and "EditSellItem" or "EditItem"
+            label("Scroll test 14").Parent:FindFirstChild(button).Activated.fire()
+        end
+        assert(list().CanvasPosition.Y == 0)
+        if sell then click("Active (21)") else click("Enabled", gui:FindFirstChild("WatchTable", true)) end
+        typeText(query(), "scroll test")
+        list().CanvasPosition = roblox.Vector2.new(0, 770)
+        open()
+        assert(list().CanvasPosition.Y == 770)
+        list().CanvasPosition = roblox.Vector2.new(0, 825)
+        fill(sell and "Price per unit" or "Max per item", sell and "350" or "150")
+        click("Save changes")
+        assert(not app.ItemDraft and list().CanvasPosition.Y == 825 and query().Text == "scroll test")
+        if sell then
+            assert(app.SellFilter == "Active" and app.State.SellItems[14].price == 350)
+        else
+            assert(app.ItemFilter == "Enabled" and app.State.Items[14].maxGems == 150)
+        end
+        open()
+        click("Close")
+        assert(list().CanvasPosition.Y == 825)
+        typeText(query(), "test 14")
+        assert(list().CanvasPosition.Y == 0)
+        typeText(query(), "")
+        list().CanvasPosition = roblox.Vector2.new(0, 350)
+        if sell then click("All (21)") else click("All items", gui:FindFirstChild("WatchTable", true)) end
+        assert(list().CanvasPosition.Y == 0)
+    end
+    app.State.Items, app.State.SellItems = items, sales
+    window:SelectTab("Items")
+end
 edit("Robot")
 fill("Max per item", "0")
 click("Save changes")

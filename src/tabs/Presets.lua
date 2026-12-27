@@ -28,6 +28,7 @@ function PresetTab.Mount(page, services)
         services.Picking, services.PickerQuery, services.MultiFinish = nil, nil, nil
         services.ItemQuery = ""
         services.ItemFilter = "All"
+        services.SellQuery, services.SellFilter = "", "All"
         window:SetDirty(dirty)
         window:SetHotkey(state.ToggleKey)
         window:SelectTab("Presets")

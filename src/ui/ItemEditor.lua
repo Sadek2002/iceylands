@@ -281,7 +281,6 @@ function Editor.Mount(parent, app)
     local function commit(item, slot)
         if not item then return end
         app.State[listKey(app)][slot] = item
-        if not sell then app.ItemQuery, app.ItemFilter = "", "All" end
         rulesChanged()
         close(app)
     end

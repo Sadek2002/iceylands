@@ -69,7 +69,7 @@ function SellTab.Mount(page, app)
         local count, skipped = Presets.copyToSell(state)
         if not count then app.Toasts:Push(skipped) return end
         if count == 0 then app.Toasts:Push("No new enabled rules to copy.") return end
-        app.SellFilter = "Needs price"
+        app.SellFilter, app.SellQuery = "Needs price", ""
         window:SellRulesChanged()
         window:SelectTab("Sell")
         app.Toasts:Push(("%d copied on hold  •  %d skipped. Set prices before enabling."):format(count, skipped))
@@ -82,7 +82,7 @@ function SellTab.Mount(page, app)
     search.BackgroundColor3 = colors.Chrome
     search.Size = UDim2.new(1, -copyWidth - 8, 0, 38)
     search.Position = UDim2.fromOffset(0, 98)
-    search.Text, search.ClearTextOnFocus = "", false
+    search.Text, search.ClearTextOnFocus = app.SellQuery or "", false
     search.Font, search.TextSize = Theme.FontBold, 13
     search.TextXAlignment = Enum.TextXAlignment.Left
     search.PlaceholderText = "Search sell list"
@@ -101,6 +101,7 @@ function SellTab.Mount(page, app)
     main.Size, main.Position = UDim2.new(1, 0, 1, -142), UDim2.fromOffset(0, 142)
     local list = Layout.List(main, 0)
     list.Name = "SellRows"
+    window.RuleList = list
 
     local empty = Layout.Row(main, 64)
     empty.Position = UDim2.new(0, 0, 0.5, -32)
@@ -148,6 +149,8 @@ function SellTab.Mount(page, app)
     end
 
     filter = function()
+        list:SetAttribute("Group", selected)
+        app.SellQuery = search.Text
         local term = search.Text:lower()
         local visible = 0
         for _, record in ipairs(rows) do

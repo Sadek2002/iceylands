@@ -93,6 +93,7 @@ function Watchlist.Mount(page, app)
     end
     list, search, counters = WatchTable.mount(main, app, compact, function() filter(true) end, sort)
     list.Name = "WatchRows"
+    window.RuleList = list
     local empty = Layout.Row(main, 64)
     empty.Position = UDim2.new(0, 0, 0.5, 16)
     local symbol = Layout.Text(empty, utf8.char(0x2744), 28, colors.AccentSoft)
@@ -204,7 +205,7 @@ function Watchlist.Mount(page, app)
                 end
             end
             sortRows()
-            filter(false)
+            filter(false, true)
         end)
     end
     search:GetPropertyChangedSignal("Text"):Connect(function() filter(true) end)
