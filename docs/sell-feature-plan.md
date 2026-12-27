@@ -128,6 +128,11 @@ claiming. The counts reflect detected stands, so a low occupied count
 alone cannot establish the plaza's total capacity. A sign never authorizes
 a listing. The player's booth and panel must still be confirmed.
 
+The game can assign a different booth from the free one you approached.
+For up to five seconds after a successful claim, Auto Sell checks the
+assigned booth for its interaction point. If it is farther away, Auto Sell
+moves you there once. Walking away afterward does not pull you back.
+
 The scanner controls travel. A full booth or a completed sale cannot trigger
 a manual hop. Auto Sell checks ownership again after a claim and waits for
 the booth panel before listing. Existing rows and outstanding submissions
