@@ -37,7 +37,7 @@ local folder = {
     GetChildren = function() return panels end,
     IsA = function(_, name) return name == "Folder" end,
 }
-local world = { FindFirstChild = function()
+local world = { GetDescendants = function() return {} end, FindFirstChild = function()
     return { FindFirstChild = function() return folder end }
 end }
 local function mockRequire(key)
@@ -58,11 +58,11 @@ local modules = {
     ["src/core/Plaza.lua"] = {},
     ["src/core/Purchase.lua"] = {},
 }
-local function load(path)
-    if not modules[path] then
+local function load(path, scene)
+    if scene or not modules[path] then
         local env = {
             _G = { IceylandsLoader = { LoadModule = load } },
-            game = game, workspace = world, require = mockRequire, Enum = roblox.Enum,
+            game = game, workspace = scene or world, require = mockRequire, Enum = roblox.Enum,
             Vector3 = roblox.Vector3,
             task = {
                 spawn = function(fn)
@@ -75,7 +75,9 @@ local function load(path)
                 end,
             },
         }
-        modules[path] = luau.load(fs.readFile(path), { environment = env, debugName = path })()
+        local value = luau.load(fs.readFile(path), { environment = env, debugName = path })()
+        if scene then return value end
+        modules[path] = value
     end
     return modules[path]
 end
@@ -227,7 +229,7 @@ do
     local group = child("Folder", folder)
     local taken = add(group, 123, 1)
     sell:runOnce()
-    assert(sell.status == "Waiting for a free booth • 1 occupied")
+    assert(sell.status == "1 occupied • No free signs detected")
     local missing = child("Model", group)
     sell:runOnce()
     assert(sell.status:find("missing interaction") and claimCount == 0)
@@ -255,6 +257,77 @@ do
     assert(sell:ownBooth(7) == far and not sell:freeBoothSpot())
     folder:Destroy()
     folder = original
+end
+
+-- Two owned models in the booth list, with the remaining stands rendered
+-- separately. A sign is only a location hint and never proves ownership.
+do
+    local _, app = setup()
+    local function child(class, name, parent)
+        local instance = roblox.Instance.new(class)
+        instance.Name, instance.Parent = name, parent
+        return instance
+    end
+    local scene = roblox.Instance.new("Workspace")
+    local owned = child("Folder", "Booths", child("Folder", "__THINGS", scene))
+    for i = 1, 2 do child("Model", "Model", owned):SetAttribute("Owner", i) end
+    local stands = child("Folder", "Stands", scene)
+    local function stand(x)
+        local model = child("Model", "Model", stands)
+        local info = child("Part", "Info", model)
+        info.Position, info.CFrame = roblox.Vector3.new(x, 0, 0), roblox.CFrame.new(x, 0, 0)
+        local gui = child("SurfaceGui", "BoothBottom", info)
+        local sign = child("TextLabel", "Title", gui)
+        sign.Text = "Unclaimed Booth"
+        return model, info, sign
+    end
+    local _, _, hidden = stand(1)
+    hidden.Visible = false
+    local _, _, disabled = stand(1)
+    disabled.Parent.Enabled = false
+    local occupied = stand(1)
+    occupied:SetAttribute("Owner", 55)
+    local player = stand(1)
+    child("Humanoid", "Humanoid", player)
+    local _, _, similar = stand(1)
+    similar.Text = "Not an Unclaimed Booth"
+    local nearest, info, label = stand(3)
+    label.RichText, label.Text = true, "<b>Unclaimed Booth</b>"
+    local spot = child("Part", "Interact", nearest)
+    spot.Position, spot.CFrame = info.Position, info.CFrame
+    local _, second = stand(4)
+    for i = 1, 26 do stand(i + 4) end
+    local root = { Position = roblox.Vector3.zero }
+    app.Player.Character = { FindFirstChild = function() return root end }
+    local sell = load("src/core/Selling.lua", scene).new(app)
+    sell:setState(app.State)
+    sell.running = true
+    local candidate, status = sell:freeBoothSpot()
+    assert(candidate == spot and status == "28 free • 2 occupied • Claiming")
+    local cached = sell.signCache.labels
+    onWait = function() label.Text = "Taken" end
+    sell:runOnce()
+    assert(claimCount == 0 and sell:freeBoothSpot() == second)
+    assert(sell.signCache.labels == cached)
+    onWait, claimResult, sell.retryAt = nil, true, 0
+    sell:runOnce()
+    assert(claimCount == 1 and #calls == 0)
+    local mine = child("Model", "Model", owned)
+    mine:SetAttribute("Owner", app.Player.UserId)
+    child("ScrollingFrame", "PetScroll", mine)
+    sell.retryAt = 0
+    sell:runOnce()
+    assert(#calls == 3 and claimCount == 1)
+    mine:Destroy()
+    stands:Destroy()
+    local orphan = child("SurfaceGui", "BoothBottom", scene)
+    child("TextLabel", "Title", orphan).Text = "Unclaimed Booth"
+    sell.signCache.expires = 0
+    local absent, message = sell:freeBoothSpot()
+    assert(not absent and message:find("2 occupied") and message:find("without a location"))
+    sell:stop()
+    assert(sell.signCache.labels == nil)
+    scene:Destroy()
 end
 
 -- Start without a booth and use a class-level item index. A claim alone

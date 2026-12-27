@@ -3,6 +3,7 @@
 
 local Runtime = _G.IceylandsLoader
 local Booths = Runtime.LoadModule("src/core/Booths.lua")
+local BoothSigns = Runtime.LoadModule("src/core/BoothSigns.lua")
 local Presets = Runtime.LoadModule("src/core/Presets.lua")
 local Rap = Runtime.LoadModule("src/core/Rap.lua")
 
@@ -87,6 +88,7 @@ function Selling.new(services)
         revision = 0,
         notices = {},
         listedUids = {},
+        signCache = {},
         rapReaders = {},
     }, Selling)
 end
@@ -99,6 +101,7 @@ end
 
 function Selling:setState(state)
     self.state = state
+    if not state.SellEnabled then table.clear(self.signCache) end
     self.revision += 1
     self.lastNotice = nil
     self.retryAt = 0
@@ -191,8 +194,17 @@ function Selling:freeBoothSpot()
     end
     inspect(folder)
     if best then return best end
+    if origin then
+        local spot, count, recheck = BoothSigns.nearest(self.signCache, workspace, origin, vacant, os.clock())
+        if spot then
+            return spot, ("%d free • %d occupied • Claiming"):format(count, occupied), recheck
+        elseif count > 0 then
+            local noun = count == 1 and "sign" or "signs"
+            return nil, ("%d occupied • %d free %s without a location"):format(occupied, count, noun)
+        end
+    end
     if missing > 0 then return nil, ("%d occupied • %d missing interaction points"):format(occupied, missing) end
-    if occupied > 0 then return nil, ("Waiting for a free booth • %d occupied"):format(occupied) end
+    if occupied > 0 then return nil, ("%d occupied • No free signs detected"):format(occupied) end
     return nil, "Waiting for booth models to load"
 end
 
@@ -345,15 +357,17 @@ function Selling:runOnce()
         local character = player.Character
         local hrp = character and character:FindFirstChild("HumanoidRootPart")
         if not hrp then return self:setStatus("Waiting for your character") end
-        local interact, waiting = self:freeBoothSpot()
-        if not interact then return self:setStatus(waiting) end
-        self:setStatus("Claiming a booth")
+        local interact, status, recheck = self:freeBoothSpot()
+        if not interact then return self:setStatus(status) end
+        self:setStatus(status or "Claiming a booth")
         self.retryAt = os.clock() + 5
         hrp.CFrame = interact.CFrame + interact.CFrame.LookVector * -2 + Vector3.new(0, 3, 0)
         task.wait(0.3)
         if not self:current(revision) then return end
-        if player.Character ~= character or not available(interact, boothFolder())
-            or self:ownBooth(player.UserId) then return self:setStatus("Checking booth ownership") end
+        local stillFree = if recheck then recheck() else available(interact, boothFolder())
+        if player.Character ~= character or not stillFree or self:ownBooth(player.UserId) then
+            return self:setStatus("Checking booth ownership")
+        end
         local claim = remote("Booths_ClaimAnyBooth")
         if not claim then return self:setStatus("Booth claiming unavailable") end
         local claimed = scanner:withListingLock(function() return claim:InvokeServer() end)
@@ -442,6 +456,7 @@ end
 function Selling:stop()
     if self.receipts then self.receipts:stop() end
     self.running, self.worker = false, nil
+    table.clear(self.signCache)
     self.phase = "idle"
     self.revision += 1
 end

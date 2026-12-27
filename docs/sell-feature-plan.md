@@ -98,6 +98,13 @@ booth collection, a collection still loading, occupied booths and models
 with no interaction point. If a booth disappears or gains an owner during
 the approach, Auto Sell checks again before making another attempt.
 
+If the booth collection has no free position, Auto Sell also checks world
+signs reading “Unclaimed Booth”. It caches the matching labels for up to
+12 seconds, then checks the chosen sign and its ownership again before
+claiming. The counts reflect detected stands, so a low occupied count
+alone cannot establish the plaza's total capacity. A sign never authorizes
+a listing. The player's booth and panel must still be confirmed.
+
 The scanner controls travel. A full booth or a completed sale cannot trigger
 a manual hop. Auto Sell checks ownership again after a claim and waits for
 the booth panel before listing. Existing rows and outstanding submissions
