@@ -89,6 +89,7 @@ function Selling.new(services)
         revision = 0,
         notices = {},
         listedUids = {},
+        relisting = {},
         signCache = {},
         attemptedSpots = {},
         rapReaders = {},
@@ -267,7 +268,7 @@ function Selling:planListings(rows, offers)
         local price = self:priceFor(row)
         for _, offer in ipairs(candidates) do
             local uid = offer.uid
-            if self.listedUids[uid] or not Booths.itemMatch(row, offer) then continue end
+            if (self.listedUids[uid] and not self.relisting[uid]) or not Booths.itemMatch(row, offer) then continue end
             if held then blocked[uid] = true continue end
             if prices[uid] == nil then
                 table.insert(order, uid)
@@ -319,7 +320,7 @@ function Selling:queueListings(plan, now)
     local ready, rejected, oldest = {}, {}, nil
     for _, entry in ipairs(plan) do
         local uid = entry.offer.uid
-        if self.visibleUids[uid] then continue end
+        if self.visibleUids[uid] and not self.relisting[uid] then continue end
         local retry = self.rejected[uid]
         if not retry then
             table.insert(ready, entry)
@@ -333,6 +334,25 @@ function Selling:queueListings(plan, now)
     self.rejected = rejected
     if #ready == 0 and oldest then table.insert(ready, oldest) end
     return ready
+end
+
+-- A listed stack can grow when Auto Buy adds more of the same item. Cancel
+-- the old row and relist the whole stack instead of leaving the booth stale.
+-- Listings keep their own amount, so only a changed stack needs a relist.
+-- Returns the listing key used by Booths_RemoveListing, or nil.
+function Selling:activeRelist(offer)
+    local snapshot = self.receipts and self.receipts.last
+    if not snapshot or type(snapshot.items) ~= "table" then return nil end
+    for key, item in pairs(snapshot.items) do
+        if type(item) == "table" and item.uid == offer.uid
+            and item.id == offer.id and item.finish == offer.finish
+            and item.tier == offer.tier
+            and (not item.className or not offer.className or item.className == offer.className)
+            and item.amount ~= offer.amount then
+            return key
+        end
+    end
+    return nil
 end
 
 function Selling:current(revision)
@@ -378,6 +398,14 @@ function Selling:runOnce()
     if not offers then
         self.emptyChecks = 0
         return self:setStatus("No readable inventory items")
+    end
+    -- Track stacks that are already listed but no longer match the booth row.
+    table.clear(self.relisting)
+    for uid, offer in pairs(offers) do
+        if self.listedUids[uid] then
+            local active = self:activeRelist(offer)
+            if active then self.relisting[uid] = active end
+        end
     end
     local plan, conflicts, hasStock = self:planListings(self.state.SellItems, offers)
     if not self:current(revision) then return end
@@ -437,7 +465,26 @@ function Selling:runOnce()
         local room = self:room(booth)
         if room == 0 or scanner.busy then break end
         local offer = entry.offer
-        if self.visibleUids[offer.uid] then continue end
+        if self.visibleUids[offer.uid] and not self.relisting[offer.uid] then continue end
+        -- Relist: the stack changed since it was listed. Remove the stale row
+        -- first so the booth shows one listing with the new total.
+        local relist = self.relisting[offer.uid]
+        if relist then
+            local remove = remote("Booths_RemoveListing")
+            if not remove then return self:setStatus("Delisting unavailable") end
+            local removed = scanner:withListingLock(function()
+                return remove:InvokeServer(relist)
+            end)
+            if not self:current(revision) then return end
+            if removed ~= true then
+                self.relisting[offer.uid] = nil
+                self.retryAt = os.clock() + REJECTION_DELAY
+                self:setStatus("Relist not confirmed • Check alerts")
+                self:notify(("Sell: %s — old listing still there, retrying."):format(offer.id))
+                break
+            end
+            self.relisting[offer.uid] = nil
+        end
         -- A partial batch count cannot identify which UIDs actually succeeded.
         -- Never replay an ambiguous request automatically after a transport error.
         local success, reason = scanner:withListingLock(function()

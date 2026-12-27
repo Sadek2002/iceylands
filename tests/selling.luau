@@ -2,7 +2,7 @@
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local roblox = require("@lune/roblox")
-local inventory, panels, calls, onList = {}, {}, {}, nil
+local inventory, panels, calls, removes, onList = {}, {}, {}, {}, nil
 local classIndex, claimResult, claimCount, onWait, workerThread
 local fakeList = {
     IsA = function(_, name) return name == "RemoteFunction" end,
@@ -19,6 +19,15 @@ local network = { FindFirstChild = function(_, name)
             InvokeServer = function()
                 claimCount += 1
                 return claimResult
+            end,
+        }
+    end
+    if name == "Booths_RemoveListing" then
+        return {
+            IsA = fakeList.IsA,
+            InvokeServer = function(_, listingKey)
+                table.insert(removes, listingKey)
+                return true
             end,
         }
     end
@@ -109,6 +118,7 @@ end
 local row = { class = "Pet", name = "Huge Cat", price = 100 }
 local function setup()
     calls, inventory, onList = {}, {}, nil
+    removes = {}
     classIndex, claimResult, claimCount, onWait = nil, false, 0, nil
     for _, uid in ipairs({ "a", "b", "c" }) do
         inventory[uid] = { _uid = uid, _data = { id = "Huge Cat", _am = 2 } }
@@ -416,6 +426,61 @@ do
     sell:runOnce()
     assert(#calls == 2 and calls[1][1] == "candy" and calls[2][1] == "cookie")
     assert(not sell.receipts.tracked.cocoa)
+end
+
+-- Relist: an already listed stack grows when Auto Buy adds more of the item.
+-- Cancel the stale booth row and list the whole new amount in one offer.
+do
+    local sell, app = setup()
+    app.State.SellItems = { { class = "Misc", name = "Hot Cocoa", price = 32500 } }
+    classIndex = { Misc = { _byUID = { cocoa = { _uid = "cocoa", _data = { id = "Hot Cocoa", _am = 770 } } } } }
+    sell.receipts = load("src/core/SaleReceipts.lua").new(app)
+    sell:runOnce()
+    assert(#calls == 1 and calls[1][1] == "cocoa" and calls[1][3] == 770)
+    -- The booth now shows the listed row and Auto Buy adds 10 more cocoa.
+    sell.receipts:observe({ PlayerID = 7, BoothID = "7", LifetimeSales = 0, Listings = {
+        row1 = { DiamondCost = 32500, ItemData = { uid = "cocoa", class = "Misc", data = { id = "Hot Cocoa", _am = 770 } } },
+    } })
+    classIndex.Misc._byUID.cocoa._data._am = 780
+    sell:runOnce()
+    assert(#removes == 1 and removes[1] == "row1", "Stale row must be removed first")
+    assert(#calls == 2 and calls[2][1] == "cocoa" and calls[2][3] == 780,
+        "Relist must list the new total amount")
+    assert(not sell.relisting.cocoa, "Relist bookkeeping must be cleared")
+end
+
+-- A relist whose removal is rejected keeps the old row and retries later.
+do
+    local sell, app = setup()
+    app.State.SellItems = { { class = "Misc", name = "Hot Cocoa", price = 32500 } }
+    classIndex = { Misc = { _byUID = { cocoa = { _uid = "cocoa", _data = { id = "Hot Cocoa", _am = 770 } } } } }
+    sell.receipts = load("src/core/SaleReceipts.lua").new(app)
+    sell:runOnce()
+    sell.receipts:observe({ PlayerID = 7, BoothID = "7", LifetimeSales = 0, Listings = {
+        row1 = { DiamondCost = 32500, ItemData = { uid = "cocoa", class = "Misc", data = { id = "Hot Cocoa", _am = 770 } } },
+    } })
+    classIndex.Misc._byUID.cocoa._data._am = 780
+    local original = network.FindFirstChild
+    network.FindFirstChild = function(_, name)
+        if name == "Booths_RemoveListing" then
+            return {
+                IsA = fakeList.IsA,
+                InvokeServer = function(_, key)
+                    table.insert(removes, key)
+                    return false
+                end,
+            }
+        end
+        return original(_, name)
+    end
+    sell:runOnce()
+    network.FindFirstChild = original
+    assert(#removes == 1 and removes[1] == "row1")
+    assert(#calls == 1, "Rejected removal must not create a duplicate listing")
+    assert(sell.status == "Relist not confirmed • Check alerts")
+    sell.retryAt = 0
+    sell:runOnce()
+    assert(#calls == 2 and calls[2][1] == "cocoa" and calls[2][3] == 780)
 end
 
 -- Even when every stack is refused, check fresh stock before retrying.
