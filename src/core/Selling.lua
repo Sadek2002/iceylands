@@ -155,12 +155,8 @@ function Selling:ownBooth(userId)
     if folder then return ownedIn(folder, userId) end
 end
 
-local function approachFrame(spot)
-    return spot.CFrame + spot.CFrame.LookVector * -2 + Vector3.new(0, 3, 0)
-end
-
--- The game can assign a different booth from the one approached. Follow
--- only a recent successful claim, never an existing booth or a new avatar.
+-- A free sign only tells us that a claim may be possible. Only the
+-- confirmed owner's booth supplies a destination for this character.
 function Selling:finishArrival(player, booth)
     local arrival = self.claimArrival
     if not arrival then return end
@@ -180,14 +176,14 @@ function Selling:finishArrival(player, booth)
         if not vacant(owner) and tonumber(owner) ~= player.UserId then return end
         node = node.Parent
     end
-    if node ~= booth or (spot.CFrame.Position - arrival.position).Magnitude <= 3 then return end
-    local target = approachFrame(spot)
-    if (arrival.root.CFrame.Position - target.Position).Magnitude > 3 then
+    if node ~= booth then return end
+    local target = spot.CFrame + spot.CFrame.LookVector * -2 + Vector3.new(0, 3, 0)
+    if (arrival.root.Position - target.Position).Magnitude > 3 then
         arrival.root.CFrame = target
     end
 end
 
--- Validate the complete path again after moving. The immediate parent may
+-- Recheck the complete path before claiming. The immediate parent may
 -- just be a parts folder, and the original booth may have been replaced.
 local function available(spot, folder)
     if not folder or not spot.Parent or spot.Name ~= "Interact" then return false end
@@ -487,12 +483,12 @@ function Selling:runOnce()
         local interact, status, recheck = self:freeBoothSpot()
         if not interact then return self:setStatus(status) end
         self:setStatus(status or "Claiming a booth")
-        local position = interact.CFrame.Position
-        hrp.CFrame = approachFrame(interact)
-        task.wait(0.3)
+        -- Recheck availability next frame without moving to a tentative spot.
+        task.wait()
         if not self:current(revision) then return end
         local stillFree = if recheck then recheck() else available(interact, boothFolder())
-        if player.Character ~= character or not stillFree or self:ownBooth(player.UserId) then
+        if player.Character ~= character or character:FindFirstChild("HumanoidRootPart") ~= hrp
+            or not stillFree or self:ownBooth(player.UserId) then
             return self:setStatus("Checking booth ownership")
         end
         local claim = remote("Booths_ClaimAnyBooth")
@@ -506,7 +502,7 @@ function Selling:runOnce()
             if claimed == true then
                 self.claimRetryAt = os.clock() + CLAIM_DELAY
                 self.claimArrival = {
-                    character = character, root = hrp, position = position, expires = self.claimRetryAt,
+                    character = character, root = hrp, expires = self.claimRetryAt,
                 }
             end
             self:setStatus(claimed == true and "Checking booth ownership" or "Claim not confirmed • Retrying")

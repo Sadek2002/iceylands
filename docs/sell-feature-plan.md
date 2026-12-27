@@ -119,7 +119,7 @@ Booth selection checks the nearest available interaction point inside the
 plaza's booth models and folders. The Sell status distinguishes a missing
 booth collection, a collection still loading, occupied booths and models
 with no interaction point. If a booth disappears or gains an owner during
-the approach, Auto Sell checks again before making another attempt.
+the availability check, Auto Sell checks again before making another attempt.
 
 If the booth collection has no free position, Auto Sell also checks world
 signs reading “Unclaimed Booth”. It caches the matching labels for up to
@@ -128,10 +128,11 @@ claiming. The counts reflect detected stands, so a low occupied count
 alone cannot establish the plaza's total capacity. A sign never authorizes
 a listing. The player's booth and panel must still be confirmed.
 
-The game can assign a different booth from the free one you approached.
-For up to five seconds after a successful claim, Auto Sell checks the
-assigned booth for its interaction point. If it is farther away, Auto Sell
-moves you there once. Walking away afterward does not pull you back.
+Auto Sell checks availability from your current position. It never moves
+you to a tentative booth. For up to five seconds after a successful claim,
+it looks for the interaction point on the booth assigned to your account.
+It moves you there once if you are more than three studs away. If the
+claim fails, you stay in place. Walking away afterward does not pull you back.
 
 The scanner controls travel. A full booth or a completed sale cannot trigger
 a manual hop. Auto Sell checks ownership again after a claim and waits for
