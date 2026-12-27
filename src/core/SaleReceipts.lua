@@ -80,7 +80,21 @@ function SaleReceipts:observe(state)
             continue
         end
         if not new then
-            if record then record.removed = true end
+            if record then
+                record.removed = true
+                -- Only a unique, previously verified row can release its stack.
+                -- A changed sales counter can mean inventory is still catching up.
+                local unique = (old.uid == uid and before.byUid[uid] == key)
+                    or (old.uid == nil and key == uid and before.byUid[uid] == nil)
+                if unique and after.byUid[uid] == nil
+                    and record.price == old.diamondCost and same(record.offer, old)
+                    and old.amount <= record.offer.amount then
+                    record.departure = {
+                        key = key, booth = before.booth, amount = old.amount,
+                        waitForStockChange = after.sales > before.sales,
+                    }
+                end
+            end
             self.tracked[uid] = nil
         end
         local quantity = old.amount - (new and new.amount or 0)

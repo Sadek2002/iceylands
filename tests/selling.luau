@@ -495,6 +495,55 @@ do
     assert(not sell.receipts.tracked.cocoa)
 end
 
+-- Six removed rows should become eligible again even with unchanged inventory IDs.
+for _, count in ipairs({ 6, 3 }) do
+    local sell, app = setup()
+    seasonalStock(app)
+    local stock = classIndex.Misc._byUID
+    local slots, rows = {}, {}
+    panels = { booth(7, 6, slots) }
+    app.State.SellItems = { app.State.SellItems[1] }
+    app.Webhooks = { Sale = function() error("A delisting is not a sale") end }
+    sell.receipts = load("src/core/SaleReceipts.lua").new(app)
+    for i = 1, 6 do
+        local uid = "cocoa" .. i
+        stock[uid] = { _uid = uid, _data = { id = "Hot Cocoa", _am = i } }
+    end
+    stock.cocoa = nil
+    sell:runOnce()
+    assert(#calls == 6)
+    for i, call in ipairs(calls) do
+        local key = "row" .. i
+        slots[i] = { Name = key, IsA = function() return true end }
+        rows[key] = { DiamondCost = 32500, ItemData = stock[call[1]] }
+    end
+    local function update()
+        sell.receipts:observe({ PlayerID = 7, BoothID = "7", LifetimeSales = 0, Listings = rows })
+    end
+    update()
+    sell:runOnce()
+    local expected = {}
+    for i = 6, 7 - count, -1 do
+        expected[calls[i][1]] = true
+        slots[i], rows["row" .. i] = nil, nil
+    end
+    sell:runOnce()
+    sell:runOnce()
+    assert(#calls == 6, "The panel alone cannot release a listing")
+    update()
+    sell:runOnce()
+    assert(#calls == 6, "Wait for a second clear check")
+    sell:runOnce()
+    sell:runOnce()
+    assert(#calls == 6 + count, ("Expected %d refills, got %d"):format(count, #calls - 6))
+    for i = 7, #calls do
+        local uid, price, quantity = table.unpack(calls[i])
+        assert(expected[uid] and price == 32500 and quantity == stock[uid]._data._am)
+        expected[uid] = nil
+    end
+    assert(not next(expected) and #removes == 0)
+end
+
 -- Inventory includes reserved units. Exercise both sources of confirmation
 -- separately because panel and booth updates can arrive in either order.
 local function listedStock(amount, accepted)
@@ -595,6 +644,72 @@ do
     slots[1] = nil
     update(nil)
     assert(sell:room(panels[1]) == 5)
+end
+
+-- A completed sale frees the slot, but the old inventory can lag behind.
+for _, restocked in ipairs({ 10, 770 }) do
+    local sell, app, data, slots = listedStock(770)
+    local sent = 0
+    app.Webhooks = { Sale = function() sent += 1 end }
+    sell.receipts:observe({ PlayerID = 7, BoothID = "7", LifetimeSales = 770 * 27500, Listings = {} })
+    slots[1] = nil
+    for _ = 1, 4 do sell:runOnce() end
+    assert(#calls == 1 and sent == 1, "Do not replay sold inventory")
+    if restocked == 770 then
+        data._am = 0
+        sell:runOnce()
+    end
+    data._am = restocked
+    sell:runOnce()
+    sell:runOnce()
+    assert(#calls == 2 and calls[2][3] == restocked and sent == 1)
+end
+
+-- A booth may use the inventory ID as the listing key with no separate UID.
+do
+    local sell, app = setup()
+    seasonalStock(app)
+    app.State.SellItems = { app.State.SellItems[1] }
+    sell.receipts = load("src/core/SaleReceipts.lua").new(app)
+    sell:runOnce()
+    local item = { class = "Misc", data = { id = "Hot Cocoa", _am = 770 } }
+    sell.receipts:observe({ PlayerID = 7, BoothID = "7", LifetimeSales = 0, Listings = {
+        cocoa = { DiamondCost = 32500, ItemData = item },
+    } })
+    sell.receipts:observe({ PlayerID = 7, BoothID = "7", LifetimeSales = 0, Listings = {} })
+    sell:runOnce()
+    sell:runOnce()
+    assert(#calls == 2 and calls[2][1] == "cocoa")
+end
+
+-- A late panel, another reservation, or a disabled rule must block a refill.
+for _, reason in ipairs({ "panel", "manual", "disabled", "uncertain", "duplicate", "booth", "reprice" }) do
+    local sell, app, data, slots, update = listedStock(770, reason ~= "uncertain")
+    if reason == "duplicate" then update(770, true) end
+    update(nil)
+    sell:runOnce()
+    sell:runOnce()
+    assert(#calls == 1)
+    if reason == "panel" then
+        slots[1] = nil
+        sell:runOnce()
+        slots[1] = { Name = "row1", IsA = function() return true end }
+    else
+        slots[1] = nil
+    end
+    if reason == "manual" then update(770, false, 30000)
+    elseif reason == "disabled" then app.State.SellItems[1].enabled = false
+    elseif reason == "booth" then panels = { booth(7, 5, {}) }
+    elseif reason == "reprice" then
+        app.State.SellItems[1].price = 31000
+        data._am = 450
+    end
+    for _ = 1, 3 do sell:runOnce() end
+    if reason == "reprice" then
+        assert(#calls == 2 and calls[2][2] == 31000 and calls[2][3] == 450)
+    else
+        assert(#calls == 1 and #removes == 0, reason)
+    end
 end
 
 -- Losing the original booth snapshot invalidates replacement rights.
@@ -708,7 +823,7 @@ for _, reason in ipairs({ "stop", "preset", "disabled", "transit", "refused", "u
     end
     local ok = pcall(sell.runOnce, sell)
     assert(ok == (reason ~= "uncertain") and #calls == 1 and not app.Scanner.busy, reason)
-    assert((sell.listedUids[calls[1][1]] == true) == (reason ~= "refused"), reason)
+    assert((sell.listedUids[calls[1][1]] ~= nil) == (reason ~= "refused"), reason)
 end
 
 -- Missing acknowledgements are different from a refusal. Hold the uncertain

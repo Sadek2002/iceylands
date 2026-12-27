@@ -142,6 +142,13 @@ capacity. The server can have a lower limit. Auto Sell checks every second
 while enabled. A full booth pauses submissions. When a sale frees a slot, the
 next eligible inventory stack can fill it.
 
+**To keep an item off the booth, disable its sell rule before removing it.**
+With Auto Sell on, manually removing a confirmed listing makes its stock
+eligible again after two checks agree that the row is gone from both the
+booth data and the panel. Auto Sell uses the current inventory quantity and
+price rule. If sales increased, the old quantity must first change or leave
+inventory. Removing a listing alone never sends a sale receipt.
+
 If ownership does not arrive, retries give other free positions a turn before
 returning to the nearest one. The five-second cooldown only limits repeat
 claims. Once the booth is owned and its panel is ready, the next check can
