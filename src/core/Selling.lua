@@ -17,6 +17,7 @@ local RS = game:GetService("ReplicatedStorage")
 -- Conservative local ceiling when the booth does not expose a lower limit.
 local RUN_LISTING_CAP = 25
 local REJECTION_DELAY = 30
+local CLAIM_DELAY = 5
 -- Local per-row ceiling. Keep excess inventory out of additional slots.
 local MAX_LISTING_AMOUNT = 50000
 
@@ -111,6 +112,7 @@ function Selling:setState(state)
     self.revision += 1
     self.lastNotice = nil
     self.retryAt, self.claimRetryAt = 0, 0
+    self.claimArrival = nil
     self.rejected = {}
     table.clear(self.attemptedSpots)
     self.rapReaders = {}
@@ -151,6 +153,38 @@ end
 function Selling:ownBooth(userId)
     local folder = boothFolder()
     if folder then return ownedIn(folder, userId) end
+end
+
+local function approachFrame(spot)
+    return spot.CFrame + spot.CFrame.LookVector * -2 + Vector3.new(0, 3, 0)
+end
+
+-- The game can assign a different booth from the one approached. Follow
+-- only a recent successful claim, never an existing booth or a new avatar.
+function Selling:finishArrival(player, booth)
+    local arrival = self.claimArrival
+    if not arrival then return end
+    local character = player.Character
+    if os.clock() >= arrival.expires or character ~= arrival.character
+        or character:FindFirstChild("HumanoidRootPart") ~= arrival.root then
+        self.claimArrival = nil
+        return
+    end
+    if not booth then return end
+    local spot = booth:FindFirstChild("Interact", true)
+    if not spot or not spot:IsA("BasePart") or not spot.CFrame then return end
+    self.claimArrival = nil
+    local node = spot
+    while node and node ~= booth do
+        local owner = node:GetAttribute("Owner")
+        if not vacant(owner) and tonumber(owner) ~= player.UserId then return end
+        node = node.Parent
+    end
+    if node ~= booth or (spot.CFrame.Position - arrival.position).Magnitude <= 3 then return end
+    local target = approachFrame(spot)
+    if (arrival.root.CFrame.Position - target.Position).Magnitude > 3 then
+        arrival.root.CFrame = target
+    end
 end
 
 -- Validate the complete path again after moving. The immediate parent may
@@ -399,6 +433,7 @@ function Selling:runOnce()
     if os.clock() < self.retryAt then return end
     if scanner.busy then return self:setStatus("Waiting for the scanner") end
     local booth = self:ownBooth(player.UserId)
+    self:finishArrival(player, booth)
     -- Throttle repeated claims, not confirmation of a successful claim.
     if not booth and os.clock() < self.claimRetryAt then return end
     self.stockEmpty = false
@@ -452,7 +487,8 @@ function Selling:runOnce()
         local interact, status, recheck = self:freeBoothSpot()
         if not interact then return self:setStatus(status) end
         self:setStatus(status or "Claiming a booth")
-        hrp.CFrame = interact.CFrame + interact.CFrame.LookVector * -2 + Vector3.new(0, 3, 0)
+        local position = interact.CFrame.Position
+        hrp.CFrame = approachFrame(interact)
         task.wait(0.3)
         if not self:current(revision) then return end
         local stillFree = if recheck then recheck() else available(interact, boothFolder())
@@ -462,11 +498,17 @@ function Selling:runOnce()
         local claim = remote("Booths_ClaimAnyBooth")
         if not claim then return self:setStatus("Booth claiming unavailable") end
         local claimed = scanner:withListingLock(function()
-            self.claimRetryAt = os.clock() + 5
+            self.claimRetryAt = os.clock() + CLAIM_DELAY
             self.attemptedSpots[interact] = true
             return claim:InvokeServer()
         end)
         if self:current(revision) then
+            if claimed == true then
+                self.claimRetryAt = os.clock() + CLAIM_DELAY
+                self.claimArrival = {
+                    character = character, root = hrp, position = position, expires = self.claimRetryAt,
+                }
+            end
             self:setStatus(claimed == true and "Checking booth ownership" or "Claim not confirmed • Retrying")
         end
         -- Verify ownership, inventory and prices again on the next pass.
@@ -600,6 +642,7 @@ end
 function Selling:stop()
     if self.receipts then self.receipts:stop() end
     self.running, self.worker = false, nil
+    self.claimArrival = nil
     table.clear(self.signCache)
     table.clear(self.attemptedSpots)
     self.phase = "idle"

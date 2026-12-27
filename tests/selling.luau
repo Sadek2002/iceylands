@@ -348,6 +348,65 @@ do
     scene:Destroy()
 end
 
+-- A free position is only an approach point. The assigned booth may be
+-- elsewhere, and its interaction point can arrive after ownership.
+for _, scenario in ipairs({
+    "different", "same", "late", "respawn", "cancel", "refused", "otherOwner", "expired", "alreadyThere",
+}) do
+    local sell, app = setup()
+    local root = { Position = roblox.Vector3.zero }
+    app.Player.Character = { FindFirstChild = function() return root end }
+    local empty = booth(nil)
+    local spot = empty:FindFirstChild("Interact")
+    spot.Position, spot.CFrame = roblox.Vector3.new(4, 0, 0), roblox.CFrame.new(4, 0, 0)
+    panels, claimResult = { empty }, scenario ~= "refused"
+    sell:runOnce()
+    assert(claimCount == 1 and #calls == 0)
+    local approach = root.CFrame
+    local mine = roblox.Instance.new("Model")
+    mine:SetAttribute("Owner", "7")
+    local parts = roblox.Instance.new("Folder")
+    parts.Parent = mine
+    local assigned = roblox.Instance.new("Part")
+    assigned.Name = "Interact"
+    assigned.CFrame = if scenario == "same" then spot.CFrame else roblox.CFrame.new(65, 0, 0)
+    panels = { booth(9), mine }
+    if scenario == "late" then
+        sell:runOnce()
+        assert(root.CFrame == approach and #calls == 0)
+    elseif scenario == "respawn" then
+        app.Player.Character = { FindFirstChild = function() return root end }
+    elseif scenario == "cancel" then
+        app.State.SellEnabled = false
+        sell:setState(app.State)
+    elseif scenario == "expired" then
+        sell.claimArrival.expires = 0
+    elseif scenario == "alreadyThere" then
+        approach = roblox.CFrame.new(65, 3, 1)
+        root.CFrame = approach
+    elseif scenario == "otherOwner" then
+        parts:SetAttribute("Owner", 9)
+    end
+    assigned.Parent = parts
+    sell:runOnce()
+    if scenario == "different" or scenario == "late" then
+        assert(root.CFrame.Position.X == 65, "Expected the assigned booth in " .. scenario)
+    else
+        assert(root.CFrame == approach, "Unexpected move in " .. scenario)
+    end
+    assert(#calls == 0 and claimCount == 1)
+    -- Moving away after arrival must never pull the player back.
+    local panel = roblox.Instance.new("ScrollingFrame")
+    panel.Name, panel.Parent = "PetScroll", mine
+    root.CFrame = roblox.CFrame.new(100, 0, 0)
+    sell:runOnce()
+    assert(root.CFrame.Position.X == 100)
+    if scenario == "different" or scenario == "late" then
+        assert(#calls == 3 and claimCount == 1, "The assigned booth should still accept listings")
+    end
+    mine:Destroy()
+end
+
 -- Start without a booth and use a class-level item index. A claim alone
 -- must never allow listing before the booth and its panel are visible.
 do
