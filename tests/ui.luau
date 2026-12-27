@@ -541,8 +541,16 @@ do
     local add = assert(gui:FindFirstChild("NewSellItem", true))
     assert(search.Position.Y.Offset >= add.Parent.Size.Y.Offset)
     assert(search.Position.Y.Offset + search.Size.Y.Offset <= gui:FindFirstChild("SellTable", true).Position.Y.Offset)
+    local status = assert(gui:FindFirstChild("SellStatus", true))
+    assert(not status.Visible)
     gui:FindFirstChild("SellEnabled", true).Activated.fire()
-    assert(app.State.SellEnabled)
+    assert(app.State.SellEnabled and status.Visible)
+    local previous = app.Selling
+    app.Selling = loadModule("src/core/Selling.lua").new(app)
+    app.Selling:setStatus("Waiting for a free booth")
+    assert(status.Text == "Waiting for a free booth")
+    assert(status.Position.Y.Offset + status.Size.Y.Offset <= gui:FindFirstChild("SellTable", true).Position.Y.Offset)
+    app.Selling = previous
     gui:FindFirstChild("NewSellItem", true).Activated.fire()
     assert(not gui:FindFirstChild("TierGrid", true))
     typeText(assert(gui:FindFirstChild("CatalogSearch", true)), "robot")

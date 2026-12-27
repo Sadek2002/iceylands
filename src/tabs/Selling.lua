@@ -27,7 +27,6 @@ function SellTab.Mount(page, app)
     local enable, setSell = Components.Switch(heading, state.SellEnabled == true, function(value)
         return window:SetAutomation("SellEnabled", value)
     end, app)
-    window.SyncAutomation = function() setSell(state.SellEnabled) end
     enable.Name = "SellEnabled"
     enable.Position = UDim2.new(1, 0, 0.5, 0)
     local add = Layout.Action(heading, "Add item", compact and 108 or 115, 52, function()
@@ -98,7 +97,20 @@ function SellTab.Mount(page, app)
     main.Name = "SellTable"
     main.BackgroundColor3, main.BackgroundTransparency = Color3.fromRGB(19, 36, 57), 0
     Frost.border(main)
-    main.Size, main.Position = UDim2.new(1, 0, 1, -142), UDim2.fromOffset(0, 142)
+    local status = Layout.Text(page, "", 12, colors.Accent)
+    status.Name = "SellStatus"
+    status.Size, status.Position = UDim2.new(1, 0, 0, 26), UDim2.fromOffset(0, 136)
+    window.DrawSellStatus = function()
+        status.Text = app.Selling and app.Selling.status or "Checking sell rules"
+    end
+    window.SyncAutomation = function()
+        setSell(state.SellEnabled)
+        status.Visible = state.SellEnabled == true
+        local top = status.Visible and 164 or 142
+        main.Size, main.Position = UDim2.new(1, 0, 1, -top), UDim2.fromOffset(0, top)
+        window.DrawSellStatus()
+    end
+    window.SyncAutomation()
     local list = Layout.List(main, 0)
     list.Name = "SellRows"
     window.RuleList = list

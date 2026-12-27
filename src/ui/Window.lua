@@ -465,7 +465,7 @@ function Window:SelectTab(name)
     end
     if name == "Sell" then app.TierDraft = nil end
     self.Selected = name
-    self.SyncAutomation = nil
+    self.SyncAutomation, self.DrawSellStatus = nil, nil
     local editing = (name == "Items" or name == "Sell") and (self.Services.ItemDraft or self.Services.TierDraft)
     self.Save.Visible = not editing
     for tabName, item in pairs(self.Tabs) do

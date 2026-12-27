@@ -36,37 +36,44 @@ local function inventoryStore()
     return type(store) == "table" and store or nil
 end
 
--- Every inventory item, keyed by uid, with its class label attached.
+-- Accept an item index on the class or on its individual stacks.
+-- Only list when the index and item agree on the identity.
 local function collectOffers(store)
-    local offers = {}
-    local byType = store._byType
-    if type(byType) ~= "table" then return offers end
-    for className, bucket in pairs(byType) do
-        local stacks = type(bucket) == "table" and bucket._byStack
-        if type(stacks) == "table" then
-            for _, group in pairs(stacks) do
-                local byUid = type(group) == "table" and group._byUID
-                if type(byUid) == "table" then
-                    for uid, item in pairs(byUid) do
-                        local offer = Booths.normalizeItem(item)
-                        if offer and type(uid) == "string" and uid ~= "" and offer.uid == uid
-                            and type(offer.id) == "string" and offer.id ~= "" and type(className) == "string"
-                            and type(offer.amount) == "number" and Presets.Gems(offer.amount) then
-                            offer.className = className
-                            offers[uid] = offer
-                        end
-                    end
-                end
+    local offers, readable, hasEntries = {}, false, false
+    local function collect(className, index)
+        if type(index) ~= "table" then return end
+        readable = true
+        for uid, item in pairs(index) do
+            hasEntries = true
+            if offers[uid] then continue end
+            local offer = Booths.normalizeItem(item)
+            if offer and type(uid) == "string" and uid ~= "" and offer.uid == uid
+                and type(offer.id) == "string" and offer.id ~= ""
+                and (not offer.className or offer.className == className)
+                and type(offer.amount) == "number" and Presets.Gems(offer.amount) then
+                offer.className = className
+                offers[uid] = offer
             end
         end
     end
+    for className, bucket in pairs(store._byType) do
+        if typeof(className) == "Instance" then className = className.Name end
+        if type(className) ~= "string" or type(bucket) ~= "table" then continue end
+        if type(bucket._byStack) == "table" then
+            if not next(bucket._byStack) then readable = true end
+            for _, group in pairs(bucket._byStack) do
+                if type(group) == "table" then collect(className, group._byUID) end
+            end
+        end
+        collect(className, bucket._byUID)
+    end
+    if not readable or (hasEntries and not next(offers)) then return nil end
     return offers
 end
 
 local function boothFolder()
     local things = workspace:FindFirstChild("__THINGS")
-    local booths = things and things:FindFirstChild("Booths")
-    return booths and booths:IsA("Folder") and booths or nil
+    return things and things:FindFirstChild("Booths")
 end
 
 function Selling.new(services)
@@ -83,6 +90,13 @@ function Selling.new(services)
     }, Selling)
 end
 
+function Selling:setStatus(text)
+    if self.status == text then return end
+    self.status = text
+    local window = self.services.Window
+    if window and window.DrawSellStatus and not window.Destroyed then window.DrawSellStatus() end
+end
+
 function Selling:setState(state)
     self.state = state
     self.revision += 1
@@ -91,6 +105,7 @@ function Selling:setState(state)
     self.rapReaders = {}
     self.stockEmpty, self.emptyChecks = false, 0
     self.phase = "idle"
+    self:setStatus(nil)
 end
 
 function Selling:notify(text)
@@ -116,6 +131,11 @@ function Selling:ownBooth(userId)
     return nil
 end
 
+local function vacant(model)
+    local owner = model:GetAttribute("Owner")
+    return owner == nil or owner == false or owner == 0 or owner == "0"
+end
+
 -- Closest booth without an owner, with the spot to stand for ClaimAnyBooth.
 function Selling:freeBoothSpot()
     local folder = boothFolder()
@@ -124,7 +144,7 @@ function Selling:freeBoothSpot()
     local origin = character and character:FindFirstChild("HumanoidRootPart")
     local best, bestDistance
     for _, model in ipairs(folder:GetChildren()) do
-        if model:IsA("Model") and model:GetAttribute("Owner") == nil then
+        if model:IsA("Model") and vacant(model) then
             local interact = model:FindFirstChild("Interact")
             if interact and interact:IsA("BasePart") then
                 local distance = origin and (origin.Position - interact.Position).Magnitude or math.huge
@@ -235,21 +255,37 @@ end
 function Selling:runOnce()
     local revision, player = self.revision, self.services.Player
     local scanner = self.services.Scanner
-    if not self:current(revision) or scanner.busy or os.clock() < self.retryAt then return end
+    if not self:current(revision) then
+        if self.running and self.revision == revision and self.state and self.state.SellEnabled then
+            self:setStatus(scanner.inTransit and "Changing servers" or "Waiting for the sell phase")
+        end
+        return
+    end
+    if os.clock() < self.retryAt then return end
+    if scanner.busy then return self:setStatus("Waiting for the scanner") end
     local booth = self:ownBooth(player.UserId)
     self.stockEmpty = false
     local occupied = 0
     if booth then
         local room
         room, occupied = self:room(booth)
-        if room == 0 then self.emptyChecks = 0 return end
+        if room == 0 then
+            self.emptyChecks = 0
+            return self:setStatus(occupied and "Booth full • Waiting for a sale" or "Waiting for the booth panel")
+        end
     end
     local store = inventoryStore()
-    if not store or type(store._byType) ~= "table" or not self:current(revision) then
+    if not self:current(revision) then return end
+    if not store or type(store._byType) ~= "table" then
         self.emptyChecks = 0
-        return
+        return self:setStatus("Waiting for inventory")
     end
-    local plan, conflicts, hasStock = self:planListings(self.state.SellItems, collectOffers(store))
+    local offers = collectOffers(store)
+    if not offers then
+        self.emptyChecks = 0
+        return self:setStatus("No readable inventory items")
+    end
+    local plan, conflicts, hasStock = self:planListings(self.state.SellItems, offers)
     if not self:current(revision) then return end
     -- Require two readable, empty observations. Pending listings count as occupied.
     if self.state.BalanceCycle and not hasStock and occupied == 0 and boothFolder()
@@ -260,28 +296,39 @@ function Selling:runOnce()
         self.emptyChecks = 0
     end
     if conflicts then self:notify("Sell skipped items with conflicting prices. Review overlapping rules.") end
-    if #plan == 0 then return end
+    if #plan == 0 then
+        return self:setStatus(conflicts and "Check overlapping sell prices"
+            or hasStock and "Check held items and RAP prices"
+            or "No unlisted items match enabled prices")
+    end
 
     if not booth then
         local character = player.Character
         local hrp = character and character:FindFirstChild("HumanoidRootPart")
-        local interact = hrp and self:freeBoothSpot()
-        if not interact then return end
+        if not hrp then return self:setStatus("Waiting for your character") end
+        if not boothFolder() then return self:setStatus("Waiting for plaza booths") end
+        local interact = self:freeBoothSpot()
+        if not interact then return self:setStatus("Waiting for a free booth") end
+        self:setStatus("Claiming a booth")
         self.retryAt = os.clock() + 5
         hrp.CFrame = interact.CFrame + interact.CFrame.LookVector * -2 + Vector3.new(0, 3, 0)
         task.wait(0.3)
-        if not self:current(revision) or player.Character ~= character or not interact.Parent
-            or interact.Parent:GetAttribute("Owner") ~= nil or self:ownBooth(player.UserId) then return end
+        if not self:current(revision) then return end
+        if player.Character ~= character or not interact.Parent or not vacant(interact.Parent)
+            or self:ownBooth(player.UserId) then return self:setStatus("Checking booth ownership") end
         local claim = remote("Booths_ClaimAnyBooth")
-        if not claim then return end
+        if not claim then return self:setStatus("Booth claiming unavailable") end
         local claimed = scanner:withListingLock(function() return claim:InvokeServer() end)
-        if self:current(revision) and claimed == true then self:notify("Sell: booth claimed.") end
+        if self:current(revision) then
+            self:setStatus(claimed == true and "Checking booth ownership" or "Claim not confirmed • Retrying")
+        end
         -- Verify ownership, inventory and prices again on the next pass.
         return
     end
 
     local rf = remote("Booths_CreateListing")
-    if not rf then return end
+    if not rf then return self:setStatus("Listing unavailable") end
+    self:setStatus("Listing items")
     local placed = 0
     for _, entry in ipairs(plan) do
         if not self:current(revision) or self:ownBooth(player.UserId) ~= booth then break end
@@ -303,12 +350,14 @@ function Selling:runOnce()
         if not self:current(revision) then return end
         if success ~= true then
             self.retryAt = os.clock() + 10
+            self:setStatus("Listing not confirmed • Check alerts")
             self:notify("Sell: " .. (type(reason) == "string" and reason or "Listing not confirmed. Check your booth."))
             break
         end
         placed += 1
     end
     if placed > 0 and self:current(revision) then
+        if self.retryAt <= os.clock() then self:setStatus("Listed " .. placed .. " • Checking stock") end
         self:notify(("Sell: listed %d stack%s."):format(placed, placed == 1 and "" or "s"))
     end
 end
@@ -323,7 +372,7 @@ local function tick(self)
     local rows = state.SellItems
     if type(rows) ~= "table" or not Presets.hasActiveSellRule(rows) then
         self.phase = "idle"
-        return
+        return self:setStatus("Enable an item with a sell price")
     end
     if self.receipts and not self.receipts.connection and RS.FindFirstChild then
         pcall(self.receipts.connect, self.receipts, RS)
@@ -342,6 +391,7 @@ function Selling:start()
             if not ok and self.worker == worker then
                 self.phase = "idle"
                 self.retryAt = os.clock() + 10
+                self:setStatus("Sell interrupted • Check alerts")
                 self:notify("Sell interrupted: " .. tostring(err))
             end
             task.wait(1)
