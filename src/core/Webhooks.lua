@@ -53,7 +53,7 @@ local function schedule(self, retry)
         if self.Stopped or reports ~= self.Reports then return end
         self.Timer = nil
         local hour = reports.data.nextHour
-        if os.time() >= reports:due() and not self.PendingReport then
+        if os.time() >= reports:due() and not self.PendingReport and not reports.queue then
             local ok, report = pcall(reports.summary, reports, hour)
             if ok and reports == self.Reports and not self.Stopped then
                 self.PendingReport = hour
@@ -174,6 +174,7 @@ function Webhooks.item(text, icon, offer)
     local item = { text = text, icon = icon }
     if not offer or not Wallet.cost(offer.diamondCost, offer.amount) then return item end
     item.unit, item.quantity = offer.diamondCost, offer.amount
+    item.stockKey = Reports.stockKey(offer)
     item.name = offer.name or offer.id
     if offer.className == "Pet" and offer.finish ~= "Normal" then item.finish = offer.finish end
     item.override = offer.rapOverride
@@ -272,24 +273,36 @@ local function deliver(self, event)
     end
 end
 
+-- Preserve purchase/sale order even if resolving a purchase's RAP yields.
+-- This runs independently of the receipt routes and Discord delivery queue.
+local function account(self, key, items)
+    local reports = self.Reports
+    if not reports or self.Stopped or (key ~= "Purchases" and key ~= SALE) then return end
+    local at, queue = os.time(), reports.queue or {}
+    for _, item in ipairs(items) do
+        if Wallet.cost(item.unit, item.quantity) then
+            table.insert(queue, { at = at, item = item, sale = key == SALE })
+        end
+    end
+    if reports.queue or #queue == 0 then return end
+    reports.queue = queue
+    task.spawn(function()
+        while #queue > 0 and not self.Stopped and self.Reports == reports do
+            local trade = table.remove(queue, 1)
+            if not trade.sale then resolveRap(trade.item) end
+            if self.Stopped or self.Reports ~= reports then break end
+            local record = trade.sale and reports.recordSale or reports.record
+            if not pcall(record, reports, trade.at, trade.item) then
+                self.Status[SUMMARY] = "Could not save report history."
+            end
+        end
+        reports.queue = nil
+    end)
+end
+
 -- A bounded queue keeps HTTP off the UI thread.
 function Webhooks:Emit(key, message, items, options)
-    -- Account for a confirmed purchase even if receipts are disabled or delivery fails.
-    local reports = self.Reports
-    if reports and key == "Purchases" and items and not (options and options.test) then
-        local at = os.time()
-        task.spawn(function()
-            for _, item in ipairs(items) do
-                if Wallet.cost(item.unit, item.quantity) then
-                    resolveRap(item)
-                    if self.Stopped or reports ~= self.Reports then return end
-                    if not pcall(reports.record, reports, at, item) then
-                        self.Status[SUMMARY] = "Could not save report history."
-                    end
-                end
-            end
-        end)
-    end
+    if items and not (options and options.test) then account(self, key, items) end
     if not self.Routes[key] or self.Stopped then return false end
     if typeof(self.Send) ~= "function" then
         self.Status[key] = "HTTP unavailable"
@@ -374,7 +387,7 @@ function Webhooks:EmitFinds(matches, describe)
 end
 
 function Webhooks:Sale(offer, catalog)
-    if not self.Routes[SALE] or self.Stopped then return end
+    if self.Stopped or not (self.Routes[SALE] or self.Reports) then return end
     local entry = catalog and catalog.entry and catalog.entry(offer.id, offer.className)
     local icon = entry and entry.icon
     if entry and entry.goldenIcon and offer.finish and offer.finish:find("Golden", 1, true) then
@@ -390,9 +403,11 @@ end
 function Webhooks.sample(key, catalog)
     if key == SUMMARY then
         local hour = math.floor(os.time() / 3600) * 3600 - 3600
-        return "3 purchases  •  269.9M paid  •  +18.29M estimated", nil, {
+        return "3 purchases  •  2 sales  •  +16M realized", nil, {
             hour = hour, purchases = 3, units = 3, spent = 269900000, priced = 269900000,
             rap = 288190000, missing = 0, best = 16000000, item = "Exclusive Glitter Egg",
+            sales = 2, sold = 2, revenue = 156000000, matched = 2, cost = 140000000,
+            matchedRevenue = 156000000, realized = 16000000, saleRank = 1, saleCount = 3,
             peakHour = hour, peak = 18290000, rank = 1, count = 3,
         }
     end

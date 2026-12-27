@@ -68,13 +68,14 @@ local MAX_CHANGES = 100
 local function reconcile(self, before, after, value, changes)
     local proceeds = after.sales - before.sales
     local hooks = self.app.Webhooks
-    if not hooks or (hooks.Routes and not hooks.Routes["Auto sell"]) then
+    if not hooks or (hooks.Routes and not hooks.Routes["Auto sell"] and not hooks.Reports) then
         self.pending = nil
         return
     end
     local revision = hooks.Revision and hooks.Revision["Auto sell"]
     local now, pending = os.clock(), self.pending
-    if pending and (now >= pending.expires or revision ~= pending.revision) then
+    if pending and (now >= pending.expires or revision ~= pending.revision
+        or pending.reports ~= hooks.Reports) then
         pending = nil
     end
     if pending then
@@ -102,7 +103,7 @@ local function reconcile(self, before, after, value, changes)
     -- manual delisting. Do not use any of its proceeds twice.
     if value ~= proceeds then
         pending = pending or {
-            expires = now + MATCH_SECONDS, revision = revision, original = before.items,
+            expires = now + MATCH_SECONDS, revision = revision, reports = hooks.Reports, original = before.items,
             value = 0, proceeds = 0, changes = {},
         }
         pending.value += value

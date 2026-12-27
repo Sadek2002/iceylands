@@ -345,8 +345,7 @@ per-item price and gross total. Choose **Visible** to show the seller.
 A receipt requires a drop in listed quantity and a matching increase in
 the booth sales counter. The two updates can arrive in either order within
 five seconds. A removal alone sends nothing. Missing, ambiguous or late
-updates can still leave a sale unreported. The hourly report tracks
-purchases only.
+updates can still leave a sale unreported.
 
 **Hourly summary** sends a separate report for each enabled account shortly
 after each clock hour while Iceylands is running. Paste a separate URL or
@@ -354,18 +353,30 @@ select **Use Purchases URL** to enable it using the current receipts URL.
 The first report covers only the time since enabling it. Enable **Remember
 on device** on each account to retain settings and hourly totals across hops.
 
-The report counts confirmed purchases, stacked units and total spend, even
-when receipts are disabled. The estimated return uses only purchases with a
-known RAP. Test messages never count. The best time of day adds estimated
-profit for each UTC hour across the last seven days. Discord displays times
-in your local timezone. These are estimated resale values before fees.
+The report counts confirmed Iceylands purchases and observed booth sales,
+including manual listings. It works even with both individual receipt
+routes off. Test messages never count. **Net gem flow** subtracts purchases
+from gross sales in this hour. Buying unsold stock reduces this number.
+
+**Realized P&L** compares the sale proceeds of matched units with their
+recorded purchase costs before fees. The oldest tracked purchase of the same
+class, catalog ID, tier and finish is used first, even across hours. Partial
+sales use only the cost of the units sold. Units without a matching cost
+count toward revenue but stay out of profit and its percentage. History
+from before this feature contains no item costs. Unobserved activity such
+as gifts, transfers and trades outside Iceylands can affect the match.
+The ledger keeps up to 8,192 open purchase lots per account. Consecutive
+purchases of the same item at the same price share one lot.
 
 To compare accounts, use the same hourly webhook and thread on each account
 with **Remember on device** enabled. When local file listing is available,
-each report shows its rank by estimated profit among accounts in the same
-workspace with priced purchases that hour. Ties share a rank. Each report
-omits other accounts' names. Changing the summary destination starts a new
-history. Reports are best effort and do not replay a backlog after downtime.
+each report ranks realized profit among accounts with matched sales that
+hour. The separate RAP ranking compares estimated returns on priced buys.
+The best time of day combines those RAP estimates for each UTC hour over
+seven days. Discord displays times in your local timezone. Ties share a
+rank. Each report omits other accounts' names. Changing the summary
+destination starts a new history. Reports are best effort and do not replay a
+backlog after downtime.
 
 **Send test** posts a sample to the configured channel with a
 `[TEST]` label. It never triggers a purchase or changes a setting. **Delivered**

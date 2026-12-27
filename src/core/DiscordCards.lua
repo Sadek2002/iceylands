@@ -98,25 +98,47 @@ local function hourly(row)
     local function field(label, value, wide)
         table.insert(card.fields, { name = label, value = value, inline = not wide })
     end
-    if row.priced > 0 then
-        card.color = delta > 0 and 0x57E7B8 or delta < 0 and 0xFF97A1 or BLUE
-        card.description ..= ("\n**%s gems**  `%+.2f%%`  ·  Est. P&L at RAP"):format(signed(delta), delta / row.priced * 100)
-    else
-        card.description ..= row.purchases == 0 and "\nNo purchases this hour." or "\nRAP unavailable  ·  P&L unavailable"
+    local function activity(value, transactions, units)
+        return ("**%s gems**\n%s %s · %s %s"):format(amount(value),
+            grouped(transactions), transactions == 1 and "trade" or "trades",
+            grouped(units), units == 1 and "item" or "items")
     end
-    field("Purchases", ("%s  ·  %s items"):format(grouped(row.purchases), grouped(row.units)))
-    field("Total paid", amount(row.spent))
-    field("RAP value", row.priced > 0 and amount(row.rap) or "—")
-    if row.rank then field("Account rank", ("**#%d** of %d by est. profit"):format(row.rank, row.count)) end
+    if row.realized then
+        card.color = row.realized > 0 and 0x57E7B8 or row.realized < 0 and 0xFF97A1 or BLUE
+        card.description ..= ("\n**%s gems**  `%+.2f%%`  ·  Realized P&L before fees"):format(
+            signed(row.realized), row.realized / row.cost * 100)
+    elseif row.sold > 0 then
+        card.description ..= "\nRealized P&L unavailable · No matching purchase costs"
+    else
+        card.description ..= row.purchases == 0 and "\nNo purchases or sales this hour." or "\nNo sales this hour."
+    end
+
+    field("Bought", activity(row.spent, row.purchases, row.units))
+    field("Sold", activity(row.revenue, row.sales, row.sold))
+    field("Net gem flow", "**" .. signed(row.revenue - row.spent) .. " gems**\nSales minus purchases")
+    if row.realized then
+        field("Matched sales", ("%s of %s sold · %s revenue − %s cost"):format(
+            grouped(row.matched), grouped(row.sold), amount(row.matchedRevenue), amount(row.cost)), not row.saleRank)
+    end
+    if row.saleRank then field("Realized profit rank", ("**#%d** of %d"):format(row.saleRank, row.saleCount)) end
+    if row.sold > row.matched then
+        field("Unknown cost", ("%s sold · %s gems excluded from realized P&L"):format(
+            grouped(row.sold - row.matched), amount(row.revenue - row.matchedRevenue)), true)
+    end
+    if row.priced > 0 then
+        field("Purchases at RAP", ("%s value\n%s gems (%+.2f%%) est."):format(
+            amount(row.rap), signed(delta), delta / row.priced * 100))
+    end
+    if row.rank then field("RAP estimate rank", ("**#%d** of %d"):format(row.rank, row.count)) end
     if row.item and row.best then
         local cut = utf8.offset(row.item, 121)
-        field("Best purchase", (cut and row.item:sub(1, cut - 1) .. "…" or row.item) .. "  ·  " .. signed(row.best))
+        field("Best buy at RAP", (cut and row.item:sub(1, cut - 1) .. "…" or row.item) .. "  ·  " .. signed(row.best))
     end
     if row.peakHour then
-        field("Best time of day  ·  last 7 days", window(row.peakHour) .. "  ·  " .. signed(row.peak) .. " gems combined", true)
+        field("Best time by RAP estimate  ·  7 days", window(row.peakHour) .. "  ·  " .. signed(row.peak) .. " gems combined", true)
     end
     if row.missing > 0 then
-        field("Missing RAP", ("%d of %d purchases excluded from P&L."):format(row.missing, row.purchases), true)
+        field("Missing RAP", ("%d of %d purchases excluded from RAP estimates."):format(row.missing, row.purchases), true)
     end
     return card
 end

@@ -914,12 +914,16 @@ do
     assert(#calls == 1)
 end
 
--- A webhook alone should start the observer, without starting automation.
-do
+-- Either webhook alone should start the observer, without starting automation.
+for _, summaryOnly in ipairs({ true, false }) do
     local _, app = setup()
     local sent = {}
     app.State.SellEnabled, app.State.SellItems = false, {}
     app.Webhooks = { Routes = { ["Auto sell"] = true }, Sale = function(_, offer) table.insert(sent, offer) end }
+    if summaryOnly then
+        app.Webhooks.Routes = { ["Hourly summary"] = true }
+        app.Webhooks.Reports = {}
+    end
     local sell = Selling.new(app)
     sell:setState(app.State)
     local listener
