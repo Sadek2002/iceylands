@@ -16,6 +16,7 @@ local RS = game:GetService("ReplicatedStorage")
 
 -- Conservative local ceiling when the booth does not expose a lower limit.
 local RUN_LISTING_CAP = 25
+local LISTING_DELAY = 1.5
 local REJECTION_DELAY = 30
 local CLAIM_DELAY = 5
 -- Local per-row ceiling. Keep excess inventory out of additional slots.
@@ -92,6 +93,7 @@ function Selling.new(services)
         phase = "idle",
         revision = 0,
         notices = {},
+        nextListingAt = 0,
         listedUids = {},
         removals = {},
         signCache = {},
@@ -469,6 +471,8 @@ function Selling:runOnce()
             self.emptyChecks = 0
             return self:setStatus(occupied and "Booth full • Waiting for a sale" or "Waiting for the booth panel")
         end
+        -- Check capacity on the usual tick, but build a fresh plan only when due.
+        if os.clock() < self.nextListingAt then return self:setStatus("Waiting for next listing") end
     end
     local store = inventoryStore()
     if not self:current(revision) then return end
@@ -546,14 +550,12 @@ function Selling:runOnce()
     local rf = remote("Booths_CreateListing")
     if not rf then return self:setStatus("Listing unavailable") end
     self:setStatus("Listing items")
-    local placed, failed = 0, false
     for _, entry in ipairs(plan) do
         if not self:current(revision) or self:ownBooth(player.UserId) ~= booth then break end
         local room = self:room(booth)
         if room == 0 or scanner.busy then break end
         local offer = entry.offer
         if entry.replace then
-            -- Previous requests in this batch may have yielded.
             local key = self:activeRelist(offer, entry.price, booth)
             if key ~= entry.replace then continue end
             local remove = remote("Booths_RemoveListing")
@@ -573,7 +575,6 @@ function Selling:runOnce()
             end
             if not self:current(revision) then return end
             if removed ~= true then
-                failed = true
                 self:setStatus("Relist not confirmed • Check alerts")
                 self:notify(("Sell: %s — %s"):format(offer.id, removed == false
                     and "Removal declined. Retrying later." or "Removal unconfirmed. Check your booth."))
@@ -584,18 +585,20 @@ function Selling:runOnce()
             break
         end
         if self:reserved(offer.uid) then continue end
-        -- A partial batch count cannot identify which UIDs actually succeeded.
         -- Never replay an ambiguous request automatically after a transport error.
         local success, reason = scanner:withListingLock(function()
             local pending = {}
             self.listedUids[offer.uid], self.pendingListings[offer.uid] = pending, pending
             return rf:InvokeServer(offer.uid, entry.price, offer.amount)
         end)
-        if success == true and self.receipts then
-            local record = self.receipts:listed(offer, entry.price, booth)
-            self.listedUids[offer.uid], self.pendingListings[offer.uid] = record, record
-        end
-        if success == false then
+        if success == true then
+            -- Count from acknowledgement, even if a preset changed during the request.
+            self.nextListingAt = os.clock() + LISTING_DELAY
+            if self.receipts then
+                local record = self.receipts:listed(offer, entry.price, booth)
+                self.listedUids[offer.uid], self.pendingListings[offer.uid] = record, record
+            end
+        elseif success == false then
             self.listedUids[offer.uid] = nil
             self.pendingListings[offer.uid] = nil
         end
@@ -603,7 +606,6 @@ function Selling:runOnce()
         if success ~= true then
             -- Only a definite refusal releases this stack. Uncertain submissions
             -- stay reserved and must never be resubmitted automatically.
-            failed = true
             local detail = "Listing not confirmed. Check your booth."
             if success == false then
                 self.rejected[offer.uid] = os.clock() + REJECTION_DELAY
@@ -617,11 +619,9 @@ function Selling:runOnce()
             break
         end
         self.rejected[offer.uid] = nil
-        placed += 1
-    end
-    if placed > 0 and self:current(revision) then
-        if not failed and not next(self.removals) then self:setStatus("Listed " .. placed .. " • Checking stock") end
-        self:notify(("Sell: listed %d stack%s."):format(placed, placed == 1 and "" or "s"))
+        if not next(self.removals) then self:setStatus("Listed 1 • Checking stock") end
+        self:notify("Sell: listed 1 stack.")
+        return
     end
 end
 
@@ -659,7 +659,9 @@ function Selling:start()
                 self:setStatus("Sell interrupted • Check alerts")
                 self:notify("Sell interrupted: " .. tostring(err))
             end
-            task.wait(1)
+            -- Wake at the deadline instead of rounding 1.5 seconds up to two ticks.
+            local remaining = self.nextListingAt - os.clock()
+            task.wait(remaining > 0 and math.min(1, remaining) or 1)
         end
     end)
 end

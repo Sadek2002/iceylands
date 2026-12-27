@@ -155,6 +155,10 @@ claims. Once the booth is owned and its panel is ready, the next check can
 start listing. Existing rows are matched by ID, including any stack IDs
 available in the booth snapshot.
 
+After a successful listing, Auto Sell waits at least 1.5 seconds before
+submitting another stack. It still checks booth capacity during the wait
+and rechecks inventory and prices before the next submission.
+
 A declined stack waits 30 seconds while other stacks get a turn. After trying
 new stock, Auto Sell retries the oldest eligible decline first. Check **Recent
 alerts** for the item, quantity and any reason returned by the booth.

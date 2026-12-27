@@ -3,6 +3,7 @@ local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local roblox = require("@lune/roblox")
 local inventory, panels, calls, removes, onList = {}, {}, {}, {}, nil
+local now = 100
 local classIndex, claimResult, claimCount, onWait, workerThread, onRemove
 local fakeList = {
     IsA = function(_, name) return name == "RemoteFunction" end,
@@ -72,6 +73,7 @@ local function load(path, scene)
     if scene or not modules[path] then
         local env = {
             _G = { IceylandsLoader = { LoadModule = load } },
+            os = setmetatable({ clock = function() return now end }, { __index = os }),
             game = game, workspace = scene or world, require = mockRequire, Enum = roblox.Enum,
             Vector3 = roblox.Vector3,
             task = {
@@ -80,7 +82,7 @@ local function load(path, scene)
                     assert(coroutine.resume(workerThread))
                 end,
                 wait = function(seconds)
-                    if seconds == 1 then return coroutine.yield() end
+                    if seconds then return coroutine.yield(seconds) end
                     if onWait then onWait() end
                 end,
             },
@@ -118,6 +120,7 @@ local function booth(owner, cap, items)
 end
 local row = { class = "Pet", name = "Huge Cat", price = 100 }
 local function setup()
+    now = 100
     calls, inventory, onList = {}, {}, nil
     removes, onRemove = {}, nil
     classIndex, claimResult, claimCount, onWait = nil, false, 0, nil
@@ -131,6 +134,13 @@ local function setup()
     selling:setState(state)
     selling.running = true
     return selling, app
+end
+
+local function nextListings(sell, count)
+    for _ = 1, count or 1 do
+        now += 1.5
+        sell:runOnce()
+    end
 end
 
 do
@@ -197,14 +207,14 @@ do
     assert(not app.Scanner.busy and sell:room(panels[1]) == 0)
     -- One sale and one confirmation in the same refresh.
     slots[1] = { Name = calls[1][1], IsA = existing.IsA }
-    sell:runOnce()
+    nextListings(sell)
     sell:runOnce()
     assert(#calls == 2 and calls[1][1] ~= calls[2][1])
     slots[2] = { Name = calls[2][1], IsA = existing.IsA }
     sell:runOnce()
     assert(#calls == 2)
     table.remove(slots, 1)
-    sell:runOnce()
+    nextListings(sell)
     sell:runOnce()
     assert(#calls == 3 and calls[3][1] ~= calls[2][1] and calls[3][1] ~= calls[1][1])
     panels = { booth(7, 5, nil) }
@@ -335,6 +345,7 @@ do
     mine:SetAttribute("Owner", app.Player.UserId)
     child("ScrollingFrame", "PetScroll", mine)
     sell:runOnce()
+    nextListings(sell, 2)
     assert(#calls == 3 and claimCount == 1)
     mine:Destroy()
     stands:Destroy()
@@ -409,6 +420,7 @@ for _, scenario in ipairs({
     sell:runOnce()
     assert(frame.Position.X == 100 and moves == (shouldMove and 1 or 0))
     if shouldMove then
+        nextListings(sell, 2)
         assert(#calls == 3 and claimCount == 1, "The assigned booth should still accept listings")
     end
     mine:Destroy()
@@ -463,6 +475,36 @@ local function seasonalStock(app)
     }
 end
 
+-- Pace from acknowledgement, across preset changes. Keep checking capacity
+-- while waiting and discard the previous plan before the next submission.
+do
+    local sell, app = setup()
+    seasonalStock(app)
+    local slots = {}
+    panels = { booth(7, 2, slots) }
+    onList = function()
+        now += 0.25
+        return true
+    end
+    sell:runOnce()
+    assert(#calls == 1 and calls[1][1] == "cocoa")
+    onList = nil
+    sell:setState(app.State)
+    slots[1] = { Name = "manual", IsA = function() return true end }
+    now += 1
+    sell:runOnce()
+    assert(#calls == 1 and sell.status:find("Booth full"))
+    slots[1] = nil
+    now += 0.375
+    sell:runOnce()
+    assert(#calls == 1 and not app.Scanner.busy, "Still less than 1.5s since acknowledgement")
+    app.State.SellItems[2].enabled = false
+    app.State.SellItems[3].price = 36000
+    now += 0.125
+    sell:runOnce()
+    assert(#calls == 2 and calls[2][1] == "cookie" and calls[2][2] == 36000)
+end
+
 -- Existing rows and a rejection on the first stack must not starve other stock.
 do
     local sell, app = setup()
@@ -473,10 +515,14 @@ do
     sell:runOnce()
     assert(#calls == 2 and calls[1][1] == "cocoa" and calls[2][1] == "candy")
     assert(calls[2][2] == 27500 and calls[2][3] == 2694)
-    sell:runOnce()
+    nextListings(sell)
     assert(#calls == 2 and sell:room(panels[1]) == 1 and not sell.listedUids.cocoa)
     assert(sell.notices[1]:find("Hot Cocoa") and sell.status:find("retry"))
-    sell.rejected.cocoa, onList = 0, nil
+    onList = nil
+    now += 28.375
+    sell:runOnce()
+    assert(#calls == 2, "A declined item must wait the full 30 seconds")
+    now += 0.125
     sell:runOnce()
     assert(#calls == 3 and calls[3][1] == "cocoa" and sell:room(panels[1]) == 0)
 end
@@ -491,6 +537,7 @@ do
     } })
     panels = { booth(7, 5, { { Name = "row1", IsA = function() return true end } }) }
     sell:runOnce()
+    nextListings(sell)
     assert(#calls == 2 and calls[1][1] == "candy" and calls[2][1] == "cookie")
     assert(not sell.receipts.tracked.cocoa)
 end
@@ -511,6 +558,7 @@ for _, count in ipairs({ 6, 3 }) do
     end
     stock.cocoa = nil
     sell:runOnce()
+    nextListings(sell, 5)
     assert(#calls == 6)
     for i, call in ipairs(calls) do
         local key = "row" .. i
@@ -521,7 +569,7 @@ for _, count in ipairs({ 6, 3 }) do
         sell.receipts:observe({ PlayerID = 7, BoothID = "7", LifetimeSales = 0, Listings = rows })
     end
     update()
-    sell:runOnce()
+    nextListings(sell)
     local expected = {}
     for i = 6, 7 - count, -1 do
         expected[calls[i][1]] = true
@@ -534,7 +582,7 @@ for _, count in ipairs({ 6, 3 }) do
     sell:runOnce()
     assert(#calls == 6, "Wait for a second clear check")
     sell:runOnce()
-    sell:runOnce()
+    nextListings(sell, count)
     assert(#calls == 6 + count, ("Expected %d refills, got %d"):format(count, #calls - 6))
     for i = 7, #calls do
         local uid, price, quantity = table.unpack(calls[i])
@@ -567,6 +615,7 @@ local function listedStock(amount, accepted)
     end
     update(calls[1][3])
     slots[1] = { Name = "row1", IsA = function() return true end }
+    now += 1.5
     return sell, app, data, slots, update
 end
 
@@ -615,7 +664,7 @@ do
     sell:runOnce()
     assert(#removes == 1 and #calls == 2 and calls[2][1] == "cocoa")
     sell.rejected.candy, onRemove = 0, nil
-    sell:runOnce()
+    nextListings(sell)
     assert(#removes == 2 and #calls == 2)
 end
 
@@ -677,8 +726,7 @@ do
         cocoa = { DiamondCost = 32500, ItemData = item },
     } })
     sell.receipts:observe({ PlayerID = 7, BoothID = "7", LifetimeSales = 0, Listings = {} })
-    sell:runOnce()
-    sell:runOnce()
+    nextListings(sell, 2)
     assert(#calls == 2 and calls[2][1] == "cocoa")
 end
 
@@ -798,8 +846,12 @@ do
     assert(coroutine.resume(workerThread))
     assert(claimCount == 1 and #calls == 0 and sell.status == "Checking booth ownership")
     panels = { booth(7, 5, {}) }
-    assert(coroutine.resume(workerThread))
-    assert(#calls == 3)
+    for i, waitTime in ipairs({ 1, 0.5, 1, 0.5, 1 }) do
+        local ok, delay = coroutine.resume(workerThread)
+        assert(ok and delay == waitTime, "Worker must check the booth after 1s and wake at 1.5s")
+        assert(#calls == math.ceil(i / 2) and not app.Scanner.busy)
+        now += delay
+    end
     assert(calls[1][1] == "cocoa" and calls[1][2] == 32500 and calls[1][3] == 770)
     assert(calls[2][1] == "candy" and calls[2][2] == 27500 and calls[2][3] == 2694)
     assert(calls[3][1] == "cookie" and calls[3][2] == 35000 and calls[3][3] == 362)
@@ -849,7 +901,7 @@ do
     sell:runOnce()
     assert(#calls == 1 and calls[1][1] == "a")
 end
--- A request that completes after the sell deadline must end the current batch.
+-- A request that completes after the sell deadline must not start another listing.
 do
     local sell, app = setup()
     app.State.CycleEnabled, app.CycleDeadline = true, os.time() + 60
@@ -858,6 +910,7 @@ do
         return true
     end
     sell:runOnce()
+    nextListings(sell)
     assert(#calls == 1)
 end
 
@@ -887,6 +940,7 @@ do
     receipts:connect(mockStorage)
     sell.receipts = receipts
     sell:runOnce()
+    nextListings(sell, 2)
     assert(#calls == 3 and #sent == 0)
     local function entry(uid, quantity)
         return { DiamondCost = 100, ItemData = { uid = uid, class = "Pet", data = { id = "Huge Cat", _am = quantity } } }
