@@ -171,7 +171,7 @@ function Preferences.Settings(page, app)
             app.Window:AutoSave("AlertTone")
         end
     end
-    selectTone(app.State.AlertTone or "Frost")
+    selectTone(app.State.AlertTone or Presets.AlertTones[1])
     for i, name in ipairs(Presets.AlertTones) do
         local option = Layout.Action(menu, name, 1, 138, function() selectTone(name) end)
         option.Size = tone.Size

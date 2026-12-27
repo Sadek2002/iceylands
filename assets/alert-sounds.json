@@ -1,23 +1,23 @@
 [
   {
-    "name": "Frost",
-    "take": 2,
-    "generation_id": "2r3fdYCsHD3Nt47sTTXP",
+    "name": "Ping 17",
+    "take": 17,
+    "generation_id": "fJWZ8wMiPCF7gsDr7Frb",
     "model": "eleven_text_to_sound_v2",
-    "file": "alert-frost-v1.mp3"
+    "file": "alert-ping-17-v1.mp3"
   },
   {
-    "name": "Ripple",
-    "take": 8,
-    "generation_id": "gya3VfWC6VTTT4Itrkh3",
+    "name": "Ping 19",
+    "take": 19,
+    "generation_id": "foEbyVZ5kErXGKaCXF3z",
     "model": "eleven_text_to_sound_v2",
-    "file": "alert-ripple-v1.mp3"
+    "file": "alert-ping-19-v1.mp3"
   },
   {
-    "name": "Glimmer",
-    "take": 12,
-    "generation_id": "4trjUkWURb1npN7IT1bC",
+    "name": "Ping 3",
+    "take": 3,
+    "generation_id": "SV1OuGfEFC2QNyhHBSxv",
     "model": "eleven_text_to_sound_v2",
-    "file": "alert-glimmer-v1.mp3"
+    "file": "alert-ping-3-v1.mp3"
   }
 ]

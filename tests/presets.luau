@@ -84,10 +84,16 @@ imported.ToggleKey = "Insert"
 assert(store:Save("Second", imported))
 imported.Items[1].maxGems = 1
 do
+    assert(table.concat(Presets.AlertTones, ",") == "Ping 17,Ping 19,Ping 3")
+    assert(Presets.Defaults().AlertTone == "Ping 17")
+    for index, old in ipairs({ "Frost", "Ripple", "Glimmer" }) do
+        assert(Presets.Validate({ AlertTone = old }).AlertTone == Presets.AlertTones[index])
+    end
+    assert(not Presets.Validate({ AlertTone = "Ping 4" }))
     local account = Config.new(777)
     local live = assert(account:Load("Default"))
     live.Items, live.SellItems, live.SellEnabled, live.HopDelay = imported.Items, {{class="Egg", name="Egg", price=5}}, true, 12
-    live.AutoBuy, live.Motion, live.AlertTone = true, false, "Glimmer"
+    live.AutoBuy, live.Motion, live.AlertTone = true, false, "Ping 3"
     assert(account:SaveField(live, "Motion"))
     assert(account:SaveField(live, "AlertTone"))
     assert(account:SaveField(live, "AutoBuy"))
@@ -95,7 +101,7 @@ do
     assert(not account:SaveField(live, "SellEnabled") and not account:SaveField(live, "Items"))
     local fresh = Config.new(777)
     local saved = fresh:Load("Default")
-    assert(fresh.AutoExecute and not saved.Motion and saved.AlertTone == "Glimmer" and saved.AutoBuy)
+    assert(fresh.AutoExecute and not saved.Motion and saved.AlertTone == "Ping 3" and saved.AutoBuy)
     assert(#saved.Items == 0 and #saved.SellItems == 0 and not saved.SellEnabled and saved.HopDelay == 7)
     assert(not Config.Export(saved):find("AutoExecute", 1, true))
 end

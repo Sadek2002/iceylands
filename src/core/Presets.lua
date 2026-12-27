@@ -9,7 +9,8 @@ Presets.Plazas = {
     Pro = tostring(Constants.PlaceIds.Pro),
 }
 
-Presets.AlertTones = { "Frost", "Ripple", "Glimmer" }
+Presets.AlertTones = { "Ping 17", "Ping 19", "Ping 3" }
+local previousTones = { Frost = "Ping 17", Ripple = "Ping 19", Glimmer = "Ping 3" }
 
 local legacyLimits = {
     ScanInterval = { 0.1, 30, 0.1 },
@@ -37,7 +38,7 @@ function Presets.Defaults()
         MaxTriesPerListing = 6,
         ToastDuration = 6,
         ToastSounds = false,
-        AlertTone = "Frost",
+        AlertTone = Presets.AlertTones[1],
         LowDetail = false,
         Motion = true,
         Mode = "List",
@@ -430,6 +431,7 @@ function Presets.Validate(data)
                 return nil, "Invalid place ID"
             end
         elseif key == "AlertTone" then
+            value = previousTones[value] or value
             if not table.find(Presets.AlertTones, value) then return nil, "Invalid alert tone" end
             state.AlertTone = value
         elseif key == "ToggleKey" then

@@ -313,7 +313,7 @@ before resetting anything. A pause can happen before the first booth scan.
 
 Bottom-right notifications stay visible when the window is minimized. Tap
 the header bell for up to 40 recent updates in this plaza.
-In **Settings → Notifications**, choose **Frost**, **Ripple** or **Glimmer**.
+In **Settings → Notifications**, choose **Ping 17** (default), **Ping 19** or **Ping 3**.
 Select **Play sound** to listen even when **Alert sounds** is off. Clients
 without custom audio support use a built-in tone. The preview leaves the toggle and
 alert history unchanged and sends no webhook.

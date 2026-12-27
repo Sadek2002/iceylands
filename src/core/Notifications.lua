@@ -60,7 +60,7 @@ end
 -- The preview and real alerts share one sound owned by the toast holder.
 function Notifications:PlayAlertSound()
     local state = self:_state()
-    local tone = state and state.AlertTone or "Frost"
+    local tone = state and state.AlertTone or Presets.AlertTones[1]
     self.Sounds = self.Sounds or {}
     if self.Sounds[tone] == nil then
         if self.LoadingTone == tone then return end

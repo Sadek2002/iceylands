@@ -713,14 +713,14 @@ do
     local assets = loadModule("src/shared/Assets.lua")
     local original, reads = assets.Get, 0
     assets.Get = function(key)
-        if key ~= "AlertRipple" then return original(key) end
+        if key ~= "AlertPing 19" then return original(key) end
         reads += 1
         return "rbxassetid://8844"
     end
     local picker = assert(gui:FindFirstChild("ToneDropdown", true))
     picker.Activated.fire()
-    click("Ripple")
-    assert(app.State.AlertTone == "Ripple" and app.Config.Profiles[app.Config.Active].AlertTone == "Ripple")
+    click("Ping 19")
+    assert(app.State.AlertTone == "Ping 19" and app.Config.Profiles[app.Config.Active].AlertTone == "Ping 19")
     assert(not pcall(label, "Alert history"))
     local alerts = #notifications.History
     assert(not app.State.ToastSounds and plays == 0)

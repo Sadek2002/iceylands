@@ -87,7 +87,7 @@ local function take(services)
     if data.state.SellEnabled == nil and data.state.SellItems == nil then
         data.state.SellEnabled, data.state.SellItems = false, {}
     end
-    if data.state.AlertTone == nil then data.state.AlertTone = "Frost" end
+    if data.state.AlertTone == nil then data.state.AlertTone = Presets.AlertTones[1] end
     -- A partial copy must never silently inherit zero spending limits.
     for key in pairs(Presets.Defaults()) do
         assert(data.state[key] ~= nil)
