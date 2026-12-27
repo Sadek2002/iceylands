@@ -5,6 +5,13 @@ the finish. A price is per item. Enabling Auto Sell applies the enabled rules
 to **every matching stack**. The quantity is the full stack. Turning off a
 rule prevents future submissions and leaves existing listings in place.
 
+## Sell tabs
+
+**All** shows every sell rule. **Active** groups items with a fixed price or a
+Live RAP adjustment, including 0%. Each switch still controls whether the
+item can be listed. **Needs price** shows unpriced items. Search filters the
+selected tab.
+
 ## Copy from Watchlist
 
 Select **Sell → Copy from Watchlist** to copy enabled rules with an exact

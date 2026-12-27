@@ -11,6 +11,10 @@ local colors = Theme.Colors
 local Presets = Runtime.LoadModule("src/core/Presets.lua")
 local SellTab = {}
 
+local function needsPrice(item)
+    return item.price == nil and item.rapPercent == nil
+end
+
 -- Sell list management: enable switch, searchable rows with per-row price and
 -- toggle, and the shared item editor in sell mode. The Selling service reads
 -- state.SellItems live, so edits here take effect on the next tick.
@@ -32,37 +36,52 @@ function SellTab.Mount(page, app)
     add.Name = "NewSellItem"
     Frost.action(add, "Plus", compact and 12 or 14)
 
-    local search = Instance.new("TextBox")
-    search.Name = "SellSearch"
-    search.BackgroundColor3 = colors.Chrome
-    search.Size = UDim2.new(1, 0, 0, 38)
-    local actions = Layout.Row(page, 38)
-    actions.Position = UDim2.fromOffset(0, 48)
-    local heldCount = 0
+    local total, heldCount = #state.SellItems, 0
     for _, item in ipairs(state.SellItems) do
-        if not item.price and item.rapPercent == nil then heldCount += 1 end
+        if needsPrice(item) then heldCount += 1 end
+    end
+    -- Pricing and permission to list are independent. Changing tabs never enables a rule.
+    local counts = { All = total, Active = total - heldCount, ["Needs price"] = heldCount }
+    local selected = app.SellFilter or "All"
+    if counts[selected] == 0 then
+        selected = total > 0 and heldCount == 0 and "Active" or "All"
+    end
+    local narrow = window.InnerWidth < 440
+    app.SellFilter = selected
+    local labels, keys, current = {}, {}
+    for _, key in ipairs({ "All", "Active", "Needs price" }) do
+        local text = key .. (narrow and "\n" or " ") .. "(" .. counts[key] .. ")"
+        table.insert(labels, text)
+        keys[text] = key
+        if key == selected then current = text end
     end
     local filter
-    local heldOnly = false
-    local only
-    only = Layout.Action(actions, "Needs price (" .. heldCount .. ")", 1, 0, function()
-        if heldCount == 0 then return end
-        heldOnly = not heldOnly
-        only.Text = heldOnly and "Show all" or "Needs price (" .. heldCount .. ")"
+    local tabs = Components.Segments(page, labels, current, function(text)
+        selected = keys[text]
+        app.SellFilter = selected
         filter()
     end)
-    only.Size = UDim2.new(0.45, -4, 0, 34)
-    local copy = Layout.Action(actions, "Copy from Watchlist", 1, 0, function()
+    tabs.Name = "SellFilters"
+    tabs.Position = UDim2.fromOffset(0, 46)
+
+    local copyWidth = compact and 146 or 178
+    local copy = Layout.Action(page, "Copy from Watchlist", copyWidth, 0, function()
         local count, skipped = Presets.copyToSell(state)
         if not count then app.Toasts:Push(skipped) return end
         if count == 0 then app.Toasts:Push("No new enabled rules to copy.") return end
+        app.SellFilter = "Needs price"
         window:SellRulesChanged()
         window:SelectTab("Sell")
         app.Toasts:Push(("%d copied on hold  •  %d skipped. Set prices before enabling."):format(count, skipped))
     end)
-    copy.Position, copy.Size = UDim2.new(0.55, -4, 0.5, 0), UDim2.new(0.55, -4, 0, 34)
-    if compact then copy.TextSize, only.TextSize = 12, 12 end
-    search.Position = UDim2.fromOffset(0, 94)
+    copy.Position, copy.Size = UDim2.new(1, 0, 0, 117), UDim2.fromOffset(copyWidth, 38)
+    if compact then copy.TextSize = 12 end
+
+    local search = Instance.new("TextBox")
+    search.Name = "SellSearch"
+    search.BackgroundColor3 = colors.Chrome
+    search.Size = UDim2.new(1, -copyWidth - 8, 0, 38)
+    search.Position = UDim2.fromOffset(0, 98)
     search.Text, search.ClearTextOnFocus = "", false
     search.Font, search.TextSize = Theme.FontBold, 13
     search.TextXAlignment = Enum.TextXAlignment.Left
@@ -98,6 +117,7 @@ function SellTab.Mount(page, app)
         local row = Layout.Row(list, compact and 64 or 69)
         local titleText, icon = Picker.describe(app, item)
         local finish = Picker.finishLabel(item)
+        local held = needsPrice(item)
         local priceText = item.price and (Layout.Amount(item.price) .. " gems each") or (item.rapPercent and ("%d%% of live RAP"):format(100 + item.rapPercent) or "On hold  •  Needs price")
         local tile = Picker.tile(row, titleText, icon, item.tier, compact and 38 or 46)
         tile.Position = UDim2.new(0, compact and 10 or 22, 0.5, compact and -19 or -23)
@@ -113,35 +133,37 @@ function SellTab.Mount(page, app)
         edit.BackgroundTransparency = 1
         edit.Size = UDim2.new(1, compact and -56 or -68, 1, 0)
         local switch = Components.Switch(row, item.enabled ~= false, function(value)
-            if value and not item.price and item.rapPercent == nil then
+            if value and held then
                 app.Toasts:Push("Choose a price before enabling this rule.")
                 Editor.Open(app, i, true)
                 return false
             end
             item.enabled = value
             window:SellRulesChanged()
-            filter(false, true)
         end, app)
         switch.Position = UDim2.new(1, compact and -10 or -18, 0.5, 0)
-        if not item.price and item.rapPercent == nil then meta.TextColor3 = colors.Warning end
-        rows[#rows + 1] = { row = row, held = not item.price and item.rapPercent == nil,
+        if held then meta.TextColor3 = colors.Warning end
+        rows[#rows + 1] = { row = row, group = held and "Needs price" or "Active",
             text = (titleText .. " " .. (item.name or "") .. " " .. (item.uid or "") .. " " .. meta.Text):lower() }
     end
 
-    filter = function(_, keepScroll)
+    filter = function()
         local term = search.Text:lower()
         local visible = 0
         for _, record in ipairs(rows) do
-            local show = (not heldOnly or record.held) and record.text:find(term, 1, true) ~= nil
+            local show = (selected == "All" or record.group == selected) and record.text:find(term, 1, true) ~= nil
             record.row.Visible = show
             if show then visible += 1 end
         end
         empty.Visible = visible == 0
-        message.Text = #rows == 0 and "No sell items yet. Add one to list it automatically." or "No matching items."
-        if not keepScroll then list.CanvasPosition = Vector2.zero end
+        message.Text = if total == 0 then "No sell items yet. Add one to list it automatically."
+            elseif counts[selected] > 0 then "No matching items."
+            elseif selected == "Active" then "Set a price to see items here."
+            else "All items have a price."
+        list.CanvasPosition = Vector2.zero
     end
-    search:GetPropertyChangedSignal("Text"):Connect(function() filter(false) end)
-    filter(false)
+    search:GetPropertyChangedSignal("Text"):Connect(filter)
+    filter()
     if app.ItemDraft then ItemsTab.Drawer(page, app) end
 end
 
