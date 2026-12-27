@@ -101,6 +101,30 @@ do
     assert(client:Sale(offer))
     table.remove(threads, 1)()
     assert(not sent[4].Body:find("Local_Seller"))
+    assert(card.author.name:find("Auto sell", 1, true))
+    assert(client:Save(sales, true, "Hidden"))
+    -- Feed a partial manual sale through the real observer, formatter and queue.
+    modules["src/core/Targets.lua"], modules["src/core/LiveCatalog.lua"] = {}, {}
+    modules["src/core/Booths.lua"] = luau.load(fs.readFile("src/core/Booths.lua"), { environment = env })()
+    local receipts = luau.load(fs.readFile("src/core/SaleReceipts.lua"), { environment = env })()
+    local observer = receipts.new({ Player = { UserId = 78 }, Webhooks = client })
+    local row = { DiamondCost = 35000, ItemData = {
+        uid = "cookie", class = "Misc", data = { id = "Christmas Cookie", _am = 10 },
+    } }
+    observer:observe({ PlayerID = 78, BoothID = "7", LifetimeSales = 0, Listings = { x = row } })
+    row.ItemData.data._am = 7
+    observer:observe({ PlayerID = 78, BoothID = "7", Listings = { x = row } })
+    assert(#threads == 0)
+    observer:observe({ PlayerID = 78, BoothID = "7", LifetimeSales = 105000 })
+    observer:observe({ PlayerID = 78, BoothID = "7", LifetimeSales = 105000 })
+    assert(#threads == 1 and #client.Queue == 1)
+    table.remove(threads, 1)()
+    local manual = http:JSONDecode(sent[5].Body).embeds[1]
+    assert(sent[5].Url == sales["Auto sell"] .. "?wait=true")
+    assert(manual.author.name:find("Booth sale", 1, true) and not manual.author.name:find("Local_Seller"))
+    assert(manual.description:find("||@Local_Seller||", 1, true))
+    assert(manual.title == "Christmas Cookie  × 3" and manual.fields[1].value == "**105,000 gems**")
+    assert(manual.fields[2].value == "35K gems")
     table.clear(sent)
 end
 local store = files[instance.Path]

@@ -15,8 +15,16 @@ function SaleReceipts:listed(offer, price, booth)
     return record
 end
 
-local function snapshot(state)
-    if not state.BoothID or not Wallet.valid(state.LifetimeSales) or type(state.Listings) ~= "table" then return end
+local function snapshot(state, before)
+    if not state.BoothID then return end
+    local previous = before and before.booth == state.BoothID and before
+    local sales = state.LifetimeSales
+    if sales == nil and previous then sales = previous.sales end
+    if not Wallet.valid(sales) then return end
+    if state.Listings == nil and previous and state.LifetimeSales ~= nil then
+        return { booth = state.BoothID, sales = sales, items = previous.items, byUid = previous.byUid }
+    end
+    if type(state.Listings) ~= "table" then return end
     local items, byUid = {}, {}
     for key, listing in pairs(state.Listings) do
         if type(listing) ~= "table" then return end
@@ -29,7 +37,7 @@ local function snapshot(state)
             byUid[item.uid] = if byUid[item.uid] == nil then key else false
         end
     end
-    return { booth = state.BoothID, sales = state.LifetimeSales, items = items, byUid = byUid }
+    return { booth = state.BoothID, sales = sales, items = items, byUid = byUid }
 end
 
 local function same(a, b)
@@ -52,11 +60,75 @@ function SaleReceipts:replacementKey(offer, price, booth)
     return nil
 end
 
+-- The booth can publish quantities and proceeds separately. Keep one short
+-- batch per booth, and never extend its lifetime on duplicate snapshots.
+local MATCH_SECONDS = 5
+local MAX_CHANGES = 100
+
+local function reconcile(self, before, after, value, changes)
+    local proceeds = after.sales - before.sales
+    local hooks = self.app.Webhooks
+    if not hooks or (hooks.Routes and not hooks.Routes["Auto sell"]) then
+        self.pending = nil
+        return
+    end
+    local revision = hooks.Revision and hooks.Revision["Auto sell"]
+    local now, pending = os.clock(), self.pending
+    if pending and (now >= pending.expires or revision ~= pending.revision) then
+        pending = nil
+    end
+    if pending then
+        for _, change in ipairs(pending.changes) do
+            if change.gone and (after.items[change.key] or after.byUid[change.offer.uid] ~= nil) then
+                -- A row returned before payment was confirmed.
+                pending = nil
+                break
+            end
+        end
+    end
+    if pending and pending.proceeds > pending.value then
+        -- A payment cannot belong to a listing added after that payment.
+        for _, change in ipairs(changes) do
+            if not pending.original[change.key] then
+                pending = nil
+                break
+            end
+        end
+    end
+    self.pending = pending
+    if value == 0 and proceeds == 0 then return end
+
+    -- An independently balanced update must not be blocked by an earlier
+    -- manual delisting. Do not use any of its proceeds twice.
+    if value ~= proceeds then
+        pending = pending or {
+            expires = now + MATCH_SECONDS, revision = revision, original = before.items,
+            value = 0, proceeds = 0, changes = {},
+        }
+        pending.value += value
+        pending.proceeds += proceeds
+        if #pending.changes + #changes > MAX_CHANGES or not Wallet.valid(pending.value) then
+            self.pending = nil
+            return
+        end
+        for _, change in ipairs(changes) do table.insert(pending.changes, change) end
+        self.pending = pending
+        if pending.value ~= pending.proceeds then return end
+        changes = pending.changes
+        self.pending = nil
+    end
+    for _, change in ipairs(changes) do
+        if change.departure then change.departure.waitForStockChange = true end
+        hooks:Sale(change.offer, self.app.Catalog)
+    end
+end
+
 function SaleReceipts:observe(state)
     if type(state) ~= "table" or tostring(state.PlayerID) ~= tostring(self.app.Player.UserId) then return end
-    local before, after = self.last, snapshot(state)
+    local before, after = self.last, snapshot(state, self.last)
     self.last = after
     if not after or (before and before.booth ~= after.booth) then
+        self.pending = nil
         table.clear(self.tracked)
         return
     end
@@ -68,7 +140,8 @@ function SaleReceipts:observe(state)
     if after.sales > before.sales and self.app.LastSaleAt then
         self.app.LastSaleAt = os.time()
     end
-    local total, sold, changed = 0, {}, false
+    local total, changes, changed = 0, {}, false
+    local removals = self.app.Selling and self.app.Selling.removals
     for key, old in pairs(before.items) do
         local new = after.items[key]
         local uid = self.tracked[old.uid] and old.uid or key
@@ -99,20 +172,28 @@ function SaleReceipts:observe(state)
         end
         local quantity = old.amount - (new and new.amount or 0)
         if quantity > 0 then
-            -- Include manual sales in reconciliation, but send only Auto Sell receipts.
-            total += old.diamondCost * quantity
-            if record and record.price == old.diamondCost and same(record.offer, old)
-                and old.amount <= record.offer.amount then
-                local offer = table.clone(record.offer)
-                offer.diamondCost, offer.amount = old.diamondCost, quantity
-                table.insert(sold, offer)
+            local removal = removals and (removals[old.uid] or removals[key])
+            if not new and removal and removal.key == key then continue end
+            if not new and old.uid and after.byUid[old.uid] ~= nil then
+                -- A reservation moved to another row or its identity is ambiguous.
+                changed = true
+                continue
             end
+            local automatic = record and record.price == old.diamondCost
+                and same(record.offer, old) and old.amount <= record.offer.amount
+            local offer = table.clone(automatic and record.offer or old)
+            offer.diamondCost, offer.amount, offer.manual = old.diamondCost, quantity, not automatic
+            total += old.diamondCost * quantity
+            table.insert(changes, {
+                offer = offer, key = key, gone = not new, departure = record and record.departure,
+            })
         end
     end
-    if changed or total == 0 or after.sales - before.sales ~= total then return end
-    for _, offer in ipairs(sold) do
-        self.app.Webhooks:Sale(offer, self.app.Catalog)
+    if changed or not Wallet.valid(total) then
+        self.pending = nil
+        return
     end
+    reconcile(self, before, after, total, changes)
 end
 
 function SaleReceipts:connect(storage)
@@ -122,7 +203,7 @@ function SaleReceipts:connect(storage)
     if not event or not event:IsA("RemoteEvent") then return end
     self.connection = event.OnClientEvent:Connect(function(player, state)
         if state == nil and player == self.app.Player then
-            self.last = nil
+            self.last, self.pending = nil, nil
             table.clear(self.tracked)
         else
             self:observe(state)
@@ -132,7 +213,7 @@ end
 
 function SaleReceipts:stop()
     if self.connection then self.connection:Disconnect() end
-    self.connection, self.last = nil, nil
+    self.connection, self.last, self.pending = nil, nil, nil
     table.clear(self.tracked)
 end
 

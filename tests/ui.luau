@@ -1588,6 +1588,7 @@ do
             purchases.FocusLost.fire()
             local reuse = active.Window.Compact and "Reuse URL" or "Use Purchases URL"
             local sales = root:FindFirstChild("URL_Auto sell", true)
+            assert(find("TextLabel", "Booth sales", sales.Parent))
             click(reuse, sales.Parent)
             assert(active.Webhooks.Routes["Auto sell"] == hook and sales.TextEditable)
             typeText(sales, hook .. "3")

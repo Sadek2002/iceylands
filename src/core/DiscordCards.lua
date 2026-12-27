@@ -131,6 +131,9 @@ function Cards.render(event, urls)
         embeds[1] = { description = event.text, color = event.key == "Warnings" and 0xFFBD63 or BLUE }
     end
     local label = #embeds > 1 and "Matching listings" or labels[event.key]
+    if event.key == "Auto sell" and event.items and event.items[1] and event.items[1].manual then
+        label = "Booth sale"
+    end
     if event.account and event.hiddenAccount then
         local role = event.key == "Auto sell" and "Seller" or "Account"
         embeds[1].description ..= "\n**" .. role .. "**  ||@" .. event.account .. "||"

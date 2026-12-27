@@ -630,6 +630,12 @@ local function tick(self)
     if changed then self.refreshPending = true end
     if reason then self:notify("Cycle paused. " .. reason) end
     local state = self.state
+    local routes = self.services.Webhooks and self.services.Webhooks.Routes
+    -- Manual listings can sell with no active sell rules or automation.
+    if self.receipts and not self.receipts.connection and RS.FindFirstChild
+        and ((state and state.SellEnabled) or (routes and routes["Auto sell"])) then
+        pcall(self.receipts.connect, self.receipts, RS)
+    end
     if not state or state.SellEnabled ~= true then
         self.phase = "idle"
         return
@@ -638,9 +644,6 @@ local function tick(self)
     if type(rows) ~= "table" or not Presets.hasActiveSellRule(rows) then
         self.phase = "idle"
         return self:setStatus("Enable an item with a sell price")
-    end
-    if self.receipts and not self.receipts.connection and RS.FindFirstChild then
-        pcall(self.receipts.connect, self.receipts, RS)
     end
     self.phase = "selling"
     self:runOnce()
