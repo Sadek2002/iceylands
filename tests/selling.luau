@@ -213,7 +213,7 @@ do
 end
 
 -- Use real instance ancestry for grouped booths, replacement and ownership
--- changes during the approach. A nested parts folder is not the owner.
+-- changes during the availability check. A nested parts folder is not the owner.
 do
     local sell, app = setup()
     local original = folder
@@ -348,13 +348,25 @@ do
     scene:Destroy()
 end
 
--- A free position is only an approach point. The assigned booth may be
--- elsewhere, and its interaction point can arrive after ownership.
+-- Count every move. A free position is not a destination, even when the
+-- game ends up assigning that same booth.
 for _, scenario in ipairs({
     "different", "same", "late", "respawn", "cancel", "refused", "otherOwner", "expired", "alreadyThere",
 }) do
     local sell, app = setup()
-    local root = { Position = roblox.Vector3.zero }
+    local frame = if scenario == "alreadyThere" then roblox.CFrame.new(65, 3, 1) else roblox.CFrame.new()
+    local moves = 0
+    local root = setmetatable({}, {
+        __index = function(_, key)
+            if key == "Position" then return frame.Position end
+            if key == "CFrame" then return frame end
+        end,
+        __newindex = function(_, key, value)
+            assert(key == "CFrame")
+            moves += 1
+            frame = value
+        end,
+    })
     app.Player.Character = { FindFirstChild = function() return root end }
     local empty = booth(nil)
     local spot = empty:FindFirstChild("Interact")
@@ -362,7 +374,7 @@ for _, scenario in ipairs({
     panels, claimResult = { empty }, scenario ~= "refused"
     sell:runOnce()
     assert(claimCount == 1 and #calls == 0)
-    local approach = root.CFrame
+    assert(moves == 0, "Never move to an unconfirmed booth")
     local mine = roblox.Instance.new("Model")
     mine:SetAttribute("Owner", "7")
     local parts = roblox.Instance.new("Folder")
@@ -373,7 +385,7 @@ for _, scenario in ipairs({
     panels = { booth(9), mine }
     if scenario == "late" then
         sell:runOnce()
-        assert(root.CFrame == approach and #calls == 0)
+        assert(moves == 0 and #calls == 0)
     elseif scenario == "respawn" then
         app.Player.Character = { FindFirstChild = function() return root end }
     elseif scenario == "cancel" then
@@ -381,27 +393,22 @@ for _, scenario in ipairs({
         sell:setState(app.State)
     elseif scenario == "expired" then
         sell.claimArrival.expires = 0
-    elseif scenario == "alreadyThere" then
-        approach = roblox.CFrame.new(65, 3, 1)
-        root.CFrame = approach
     elseif scenario == "otherOwner" then
         parts:SetAttribute("Owner", 9)
     end
     assigned.Parent = parts
     sell:runOnce()
-    if scenario == "different" or scenario == "late" then
-        assert(root.CFrame.Position.X == 65, "Expected the assigned booth in " .. scenario)
-    else
-        assert(root.CFrame == approach, "Unexpected move in " .. scenario)
-    end
+    local shouldMove = scenario == "different" or scenario == "late" or scenario == "same"
+    assert(moves == (shouldMove and 1 or 0), "Unexpected movement count in " .. scenario)
+    if shouldMove then assert(frame.Position.X == assigned.CFrame.Position.X) end
     assert(#calls == 0 and claimCount == 1)
     -- Moving away after arrival must never pull the player back.
     local panel = roblox.Instance.new("ScrollingFrame")
     panel.Name, panel.Parent = "PetScroll", mine
-    root.CFrame = roblox.CFrame.new(100, 0, 0)
+    frame = roblox.CFrame.new(100, 0, 0)
     sell:runOnce()
-    assert(root.CFrame.Position.X == 100)
-    if scenario == "different" or scenario == "late" then
+    assert(frame.Position.X == 100 and moves == (shouldMove and 1 or 0))
+    if shouldMove then
         assert(#calls == 3 and claimCount == 1, "The assigned booth should still accept listings")
     end
     mine:Destroy()
@@ -423,7 +430,7 @@ do
     classIndex = { Egg = { _byUID = { egg = { _data = { id = "Exclusive Egg 75", _am = 3 }, _uid = "egg" } } } }
     onWait = function() spot.Parent = booth(9) end
     sell:runOnce()
-    assert(claimCount == 0 and #calls == 0, "A booth can be taken while approaching")
+    assert(claimCount == 0 and #calls == 0, "A booth can be taken during the availability check")
     spot.Parent, onWait = empty, nil
     sell:runOnce()
     assert(claimCount == 1 and #calls == 0 and sell.status:find("Retrying"))
