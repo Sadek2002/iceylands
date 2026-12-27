@@ -31,9 +31,9 @@ local function quickControls(rail, window, app)
     box.Size = UDim2.new(1, -30, 0, 136)
     Frost.line(box, 0)
     local heading = Layout.Text(box, "QUICK CONTROLS", 11, colors.Muted, true)
-    heading.Position, heading.Size = UDim2.fromOffset(10, 19), UDim2.new(1, -14, 0, 26)
+    heading.Position, heading.Size = UDim2.fromOffset(10, 6), UDim2.new(1, -14, 0, 26)
     local function quick(y, key, title, icon)
-        local row = Layout.Row(box, 42)
+        local row = Layout.Row(box, 34)
         row.Position = UDim2.fromOffset(0, y)
         Frost.icon(row, icon, 17, 9)
         local text = Layout.Text(row, title, 13, colors.Text, true)
@@ -45,11 +45,13 @@ local function quickControls(rail, window, app)
         button.Name = "Quick" .. key
         return set
     end
-    local hop = quick(50, "HopEnabled", "Auto hop", "Hop")
-    local buy = quick(94, "AutoBuy", "Auto buy", "Cart")
+    local hop = quick(34, "HopEnabled", "Auto hop", "Hop")
+    local buy = quick(68, "AutoBuy", "Auto buy", "Cart")
+    local sell = quick(102, "SellEnabled", "Auto sell", "Budget")
     window.SyncQuick = function()
         hop(app.State.HopEnabled)
         buy(app.State.AutoBuy)
+        sell(app.State.SellEnabled)
     end
     return box
 end
@@ -203,7 +205,7 @@ function Chrome.mount(window, frame, name, onAlerts)
         edge.Size = wide and UDim2.new(0, 1, 1, 0) or UDim2.new(1, 0, 0, 1)
         edge.Position = wide and UDim2.new(1, -1, 0, 0) or UDim2.fromOffset(0, 0)
         presets.Visible = wide
-        tabArea.Position = wide and UDim2.fromOffset(15, short and 8 or 25) or UDim2.fromOffset(4, 6)
+        tabArea.Position = wide and UDim2.fromOffset(15, short and 8 or height < 680 and 15 or 25) or UDim2.fromOffset(4, 6)
         tabArea.Size = UDim2.new(1, -8, 0, 53)
         tabs.Padding = UDim.new(0, wide and not short and 6 or 2)
         tabs.FillDirection = wide and Enum.FillDirection.Vertical or Enum.FillDirection.Horizontal

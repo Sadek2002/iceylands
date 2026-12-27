@@ -89,6 +89,7 @@ function Selling:setState(state)
     self.lastNotice = nil
     self.retryAt = 0
     self.rapReaders = {}
+    self.stockEmpty, self.emptyChecks = false, 0
     self.phase = "idle"
 end
 
@@ -156,29 +157,26 @@ function Selling:priceFor(row)
     return nil
 end
 
--- Only compare named rules to their own class and directory ID. A broad
--- tier and an exact rule can overlap. Conflicting prices require review.
+-- Match only a UID or a specific class and item ID, even for stale in-memory rules.
 function Selling:planListings(rows, offers)
-    local pets, byName = {}, {}
+    local byName = {}
     for _, offer in pairs(offers) do
         local class = offer.className:lower()
-        if class == "pet" then table.insert(pets, offer) end
         local key = class .. "\0" .. offer.id:lower()
         byName[key] = byName[key] or {}
         table.insert(byName[key], offer)
     end
     local prices, order, blocked, conflicts = {}, {}, {}, false
     for _, row in ipairs(rows) do
-        -- Unpriced identities are explicit holds even under a broader priced rule.
+        if not Presets.isSellIdentity(row) then continue end
+        -- An unpriced finish still blocks overlapping prices for the same item.
         local held = row.price == nil and row.rapPercent == nil
-        if (row.enabled == false and not held) or row.partial then continue end
+        if row.enabled == false and not held then continue end
         local candidates
         if row.uid then
             candidates = { offers[row.uid] }
-        elseif row.name and row.class then
+        else
             candidates = byName[row.class:lower() .. "\0" .. row.name:lower()]
-        elseif row.tier then
-            candidates = pets
         end
         if not candidates or #candidates == 0 then continue end
         local price = self:priceFor(row)
@@ -198,7 +196,7 @@ function Selling:planListings(rows, offers)
     for _, uid in ipairs(order) do
         if not blocked[uid] and prices[uid] then table.insert(plan, { offer = offers[uid], price = prices[uid] }) end
     end
-    return plan, conflicts
+    return plan, conflicts, #order > 0
 end
 
 -- Don't interpret a missing panel as an empty booth. Include newly accepted
@@ -231,6 +229,7 @@ function Selling:current(revision)
     return self.running and self.revision == revision and self.state == self.services.State
         and self.state.SellEnabled == true and not self.state.AutoBuy and not scanner.inTransit and not scanner.stopped
         and (not self.state.CycleEnabled or os.time() < (self.services.CycleDeadline or 0))
+        and TradeCycle.canList(self.services)
 end
 
 function Selling:runOnce()
@@ -238,11 +237,28 @@ function Selling:runOnce()
     local scanner = self.services.Scanner
     if not self:current(revision) or scanner.busy or os.clock() < self.retryAt then return end
     local booth = self:ownBooth(player.UserId)
-    if booth and self:room(booth) == 0 then return end
+    self.stockEmpty = false
+    local occupied = 0
+    if booth then
+        local room
+        room, occupied = self:room(booth)
+        if room == 0 then self.emptyChecks = 0 return end
+    end
     local store = inventoryStore()
-    if not store or not self:current(revision) then return end
-    local plan, conflicts = self:planListings(self.state.SellItems, collectOffers(store))
+    if not store or type(store._byType) ~= "table" or not self:current(revision) then
+        self.emptyChecks = 0
+        return
+    end
+    local plan, conflicts, hasStock = self:planListings(self.state.SellItems, collectOffers(store))
     if not self:current(revision) then return end
+    -- Require two readable, empty observations. Pending listings count as occupied.
+    if self.state.BalanceCycle and not hasStock and occupied == 0 and boothFolder()
+        and (booth or not self.booth) and next(store._byType) then
+        self.emptyChecks = (self.emptyChecks or 0) + 1
+        self.stockEmpty = self.emptyChecks >= 2
+    else
+        self.emptyChecks = 0
+    end
     if conflicts then self:notify("Sell skipped items with conflicting prices. Review overlapping rules.") end
     if #plan == 0 then return end
 
@@ -298,25 +314,14 @@ function Selling:runOnce()
 end
 
 local function tick(self)
-    if self.state and self.state.CycleEnabled then TradeCycle.advance(self.services, os.time()) end
+    TradeCycle.advance(self.services, os.time())
     local state = self.state
     if not state or state.SellEnabled ~= true then
         self.phase = "idle"
         return
     end
     local rows = state.SellItems
-    if type(rows) ~= "table" or #rows == 0 then
-        self.phase = "idle"
-        return
-    end
-    local enabled = false
-    for _, row in ipairs(rows) do
-        if row.enabled ~= false then
-            enabled = true
-            break
-        end
-    end
-    if not enabled then
+    if type(rows) ~= "table" or not Presets.hasActiveSellRule(rows) then
         self.phase = "idle"
         return
     end

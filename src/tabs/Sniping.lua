@@ -121,12 +121,18 @@ function Sniping.Mount(page, services)
     local _, setBuy, buyHint = Components.Toggle(controls, "Auto buy", "", state.AutoBuy, function(value)
         return window:SetAutomation("AutoBuy", value)
     end, services)
+    Frost.line(controls, 0)
+    local _, setSell = Components.Toggle(controls, "Auto sell", "Turns off Auto buy and pauses Auto hop.", state.SellEnabled, function(value)
+        return window:SetAutomation("SellEnabled", value)
+    end, services)
     local schedule = Frost.panel(right, "Buy & sell cycle", window.Compact)
     local _, setCycle, phase = Components.Toggle(schedule, "Repeat cycle", "", state.CycleEnabled, function(enabled)
         return window:SetAutomation("CycleEnabled", enabled)
     end, services)
     local function phaseLabel()
-        if not state.CycleEnabled then
+        if state.BalanceCycle then
+            phase.Text = "Balance cycle is on in Budget. Enabling this replaces it."
+        elseif not state.CycleEnabled then
             phase.Text = "Starts with Auto buy. Auto hop pauses during sales."
         else
             local remaining = math.max(0, (services.CycleDeadline or os.time()) - os.time())
@@ -155,6 +161,7 @@ function Sniping.Mount(page, services)
     refreshHop = function()
         setCycle(state.CycleEnabled)
         phaseLabel()
+        setSell(state.SellEnabled)
         setBuy(state.AutoBuy)
         buyHint.Text = state.SellEnabled and "Paused while selling." or state.AutoBuy and "Buy matches within your budget." or "Manual mode  /  Show matching booths only."
         local reason = Targets.blockReason(state)

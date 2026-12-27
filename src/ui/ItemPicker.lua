@@ -81,8 +81,11 @@ function Picker.mount(list, app, choose)
     search:FindFirstChildOfClass("UIPadding").PaddingLeft = UDim.new(0, 38)
     Frost.icon(search, "Search", 17, -26)
     local pool, generation = {}, 0
-    local grid = Layout.Row(list, 230)
-    grid.Name, grid.LayoutOrder = "TierGrid", 1
+    local grid
+    if not app.ItemSell then
+        grid = Layout.Row(list, 230)
+        grid.Name, grid.LayoutOrder = "TierGrid", 1
+    end
     local update, category
     local categories = Components.Segments(list, { "All", "Pet", "Egg", "Gift" }, "All", function(choice)
         category = choice ~= "All" and choice or nil
@@ -172,17 +175,19 @@ function Picker.mount(list, app, choose)
             if not current() then return end
             list.CanvasPosition = Vector2.zero
             local count = 0
-            for slot, tier in ipairs(tierOrder) do
-                if (not category or category == "Pet") and (tiers[tier]:lower():find(query, 1, true) or tier:lower():find(query, 1, true)) then
-                    count += 1
-                    option(slot, tiers[tier], "Pet", tierIcons[tier], {
-                        tier = tier, class = "Pet", finish = "Normal",
-                    })
-                    pool[slot].row.Position = UDim2.new(((count-1)%3)/3, 3, 0, count <= 3 and 0 or 118)
+            if grid then
+                for slot, tier in ipairs(tierOrder) do
+                    if (not category or category == "Pet") and (tiers[tier]:lower():find(query, 1, true) or tier:lower():find(query, 1, true)) then
+                        count += 1
+                        option(slot, tiers[tier], "Pet", tierIcons[tier], {
+                            tier = tier, class = "Pet", finish = "Normal",
+                        })
+                        pool[slot].row.Position = UDim2.new(((count-1)%3)/3, 3, 0, count <= 3 and 0 or 118)
+                    end
                 end
+                grid.Visible = count > 0
+                grid.Size = UDim2.new(1, 0, 0, count > 3 and 228 or 110)
             end
-            grid.Visible = count > 0
-            grid.Size = UDim2.new(1, 0, 0, count > 3 and 228 or 110)
             empty.Text = app.Catalog and app.Catalog.isLoading() and "Loading catalog..." or "No matching items."
             empty.Parent.Visible = count == 0 and #hits == 0
             for i, hit in ipairs(hits) do

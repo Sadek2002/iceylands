@@ -98,12 +98,17 @@ do
     assert(account:SaveField(live, "AlertTone"))
     assert(account:SaveField(live, "AutoBuy"))
     assert(account:SaveStartup(true))
-    assert(not account:SaveField(live, "SellEnabled") and not account:SaveField(live, "Items"))
+    assert(not account:SaveField(live, "Items"))
     local fresh = Config.new(777)
     local saved = fresh:Load("Default")
     assert(fresh.AutoExecute and not saved.Motion and saved.AlertTone == "Ping 3" and saved.AutoBuy)
     assert(#saved.Items == 0 and #saved.SellItems == 0 and not saved.SellEnabled and saved.HopDelay == 7)
     assert(not Config.Export(saved):find("AutoExecute", 1, true))
+    live.AutoBuy, live.ResumeHop = false, true
+    assert(account:SaveField(live, "SellEnabled"))
+    local selling = Config.new(777):Load("Default")
+    assert(selling.SellEnabled and not selling.AutoBuy and not selling.HopEnabled and selling.ResumeHop)
+    assert(#selling.SellItems == 0 and #selling.Items == 0)
 end
 local reopened = Config.new(111)
 assert(reopened.Active == "Second")
@@ -225,6 +230,22 @@ do
     assert(sell[1].maxGems == nil and not Presets.Items({ { name = "Cat", maxGems = 10, price = 10 } })[1].price)
     assert(not Presets.SellItems({ { name = "Cat", price = "abc" } }))
     assert(not Presets.SellItems({ { name = "Cat", price = 0 } }))
+
+    local legacy = Presets.Defaults()
+    legacy.SellEnabled = true
+    for _, tier in ipairs(constants.TierOrder) do
+        local group = { tier = tier, class = "Pet", price = 20e6 }
+        assert(not Presets.SellItems({ group }))
+        table.insert(legacy.SellItems, group)
+        table.insert(legacy.Items, { tier = tier, class = "Pet", maxGems = 20e6 })
+    end
+    local onlyTiers = assert(Presets.Validate(legacy))
+    assert(#onlyTiers.Items == 6 and #onlyTiers.SellItems == 0 and not onlyTiers.SellEnabled)
+    table.insert(legacy.SellItems, 2, sell[1])
+    table.insert(legacy.SellItems, sell[3])
+    local cleaned = assert(Config.Import(serde.encode("json", legacy), legacy))
+    assert(#cleaned.Items == 6 and #cleaned.SellItems == 2 and cleaned.SellEnabled)
+    assert(cleaned.SellItems[1].name == "Huge Robot" and cleaned.SellItems[2].rapPercent == -5)
 
     local state2 = Presets.Defaults()
     state2.SellEnabled = true

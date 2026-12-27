@@ -417,6 +417,19 @@ do
     quickBuy.Activated.fire()
     assert(config.Profiles.Default.AutoBuy and config.Profiles.Default.HopEnabled)
     assert(#config.Profiles.Default.Items == 0, "Quick controls cannot store pending rules")
+    local quickSell = window.Frame:FindFirstChild("QuickSellEnabled", true)
+    local sellToggle = find("TextButton", "", find("TextLabel", "Auto sell", window.Content).Parent)
+    quickSell.Activated.fire()
+    assert(app.State.SellEnabled and not app.State.HopEnabled and not app.State.AutoBuy)
+    assert(sellToggle:FindFirstChildOfClass("Frame").Position.X.Scale == 1)
+    assert(config.Profiles.Default.SellEnabled and not config.Profiles.Default.AutoBuy)
+    sellToggle.Activated.fire()
+    assert(not app.State.SellEnabled and app.State.HopEnabled and not app.State.AutoBuy)
+    quickBuy.Activated.fire()
+    sellToggle.Activated.fire()
+    assert(app.State.SellEnabled and not app.State.HopEnabled and not app.State.AutoBuy)
+    assert(quickSell:FindFirstChildOfClass("Frame").Position.X.Scale == 1)
+    quickBuy.Activated.fire()
     assert(app.State.AutoBuy and app.State.HopEnabled)
     for _, title in ipairs({ "Auto hop", "Auto buy" }) do
         local row = find("TextLabel", title, window.Content).Parent
@@ -522,6 +535,7 @@ do
     gui:FindFirstChild("SellEnabled", true).Activated.fire()
     assert(app.State.SellEnabled)
     gui:FindFirstChild("NewSellItem", true).Activated.fire()
+    assert(not gui:FindFirstChild("TierGrid", true))
     typeText(assert(gui:FindFirstChild("CatalogSearch", true)), "robot")
     assert(delayed[#delayed].seconds == 0.12)
     delayed[#delayed].run()
@@ -541,6 +555,11 @@ do
     click("Save anyway")
     assert(#app.State.SellItems == 1 and app.State.SellItems[1].price == 22e6)
     assert(app.State.SellItems[1].name == "Robot" and label("Robot"))
+    click("Active (1)")
+    assert(label("Robot").Parent.Visible)
+    click("Needs price (0)")
+    assert(not label("Robot").Parent.Visible and label("All items have a price.").Parent.Visible)
+    click("Active (1)")
     label("Robot").Parent:FindFirstChild("EditSellItem").Activated.fire()
     fill("Price per unit", "")
     click("Live RAP")
@@ -558,6 +577,9 @@ do
     app.State.SellItems[2] = { rapPercent = 0, name = "Dog", class = "Pet", finish = "Normal", enabled = false }
     window:SelectTab("Sell")
     assert(label("Pet  •  Normal  •  100% of live RAP"))
+    click("Active (2)")
+    assert(label("Dog").Parent.Visible and label("Robot").Parent.Visible)
+    assert(not app.State.SellItems[2].enabled, "Pricing tabs must never enable paused items")
     for _, button in ipairs(label("Dog").Parent:GetChildren()) do
         if button:IsA("TextButton") and button.Name ~= "EditSellItem" then
             button.Activated.fire()
@@ -578,14 +600,53 @@ do
     click("Copy from Watchlist")
     delayed[#delayed].run()
     assert(#app.State.SellItems == 2 and app.State.SellItems[2].enabled == false)
+    local held = label("Exclusive Egg 75").Parent
+    assert(app.SellFilter == "Needs price" and held.Visible and not label("Dog").Parent.Visible)
+    click("Active (1)")
+    assert(label("Dog").Parent.Visible and not held.Visible)
+    local query = gui:FindFirstChild("SellSearch", true)
+    typeText(query, "dog")
     click("Needs price (1)")
-    assert(not label("Dog").Parent.Visible)
-    click("Show all")
+    assert(not label("Dog").Parent.Visible and not held.Visible)
+    typeText(query, "")
+    assert(held.Visible and not label("Dog").Parent.Visible)
+    click("All (2)")
+    assert(held.Visible and label("Dog").Parent.Visible)
+    click("Needs price (1)")
+    held:FindFirstChild("EditSellItem").Activated.fire()
+    fill("Price per unit", "180M")
+    click("Save changes")
+    click("Save anyway")
+    assert(app.State.SellItems[2].price == 180e6 and not app.State.SellItems[2].enabled)
+    assert(app.SellFilter == "Active" and label("Exclusive Egg 75").Parent.Visible)
+    local oldSize = gui.AbsoluteSize
+    gui.AbsoluteSize = roblox.Vector2.new(360, 720)
+    gui:GetPropertyChangedSignal("AbsoluteSize").fire()
+    click("Active\n(2)")
+    assert(label("Dog").Parent.Visible and label("Exclusive Egg 75").Parent.Visible)
+    gui.AbsoluteSize = oldSize
+    gui:GetPropertyChangedSignal("AbsoluteSize").fire()
     window:SelectTab("Sniping")
     click("", label("Repeat cycle").Parent)
     assert(app.State.AutoBuy and app.State.CycleEnabled and not app.State.SellEnabled)
     click("", label("Repeat cycle").Parent)
     assert(not app.State.AutoBuy and not app.State.CycleEnabled)
+    window:SelectTab("Budget")
+    local balanceToggle = find("TextLabel", "Switch by balance", window.Content).Parent
+    local threshold = find("TextBox", nil, label("Sell at or below").Parent)
+    typeText(threshold, "250M")
+    threshold.FocusLost.fire()
+    assert(app.State.SellAt == 250e6 and config.Profiles.Default.SellAt == 250e6)
+    click("", balanceToggle)
+    assert(app.State.BalanceCycle and app.State.SellEnabled and not app.State.AutoBuy)
+    assert(config.Profiles.Default.BalanceCycle and #config.Profiles.Default.SellItems == 0)
+    local upper = find("TextBox", nil, label("Buy again at").Parent)
+    typeText(upper, "100M")
+    upper.FocusLost.fire()
+    assert(app.State.BuyAt == 10e9 and upper.Text == "10B")
+    delayed[#delayed].run()
+    click("", balanceToggle)
+    assert(not app.State.BalanceCycle and not app.State.SellEnabled and not config.Profiles.Default.BalanceCycle)
     window:SelectTab("Sell")
     app.State.SellItems, app.State.SellEnabled = {}, false
     window:SelectTab("Items")
@@ -678,6 +739,55 @@ do
     window:SelectTab("Items")
 end
 print("Cancel isolation, price-only edits and narrow finish controls passed")
+
+-- Opening and closing the drawer rebuilds the list. Preserve the user's place
+-- through both rebuilds, including a scroll made while the editor is open.
+do
+    local items, sales = app.State.Items, app.State.SellItems
+    app.State.Items, app.State.SellItems = {}, {}
+    for i = 1, 21 do
+        local name = "Scroll test " .. i
+        app.State.Items[i] = { class = "Egg", name = name, maxGems = 100, rap = 200, enabled = true }
+        app.State.SellItems[i] = { class = "Egg", name = name, price = 300, rap = 200, enabled = false }
+    end
+    for _, sell in ipairs({ true, false }) do
+        window:SelectTab(sell and "Sell" or "Items")
+        local searchName = sell and "SellSearch" or "Search"
+        local listName = sell and "SellRows" or "WatchRows"
+        local function list() return gui:FindFirstChild(listName, true) end
+        local function query() return gui:FindFirstChild(searchName, true) end
+        local function open()
+            local button = sell and "EditSellItem" or "EditItem"
+            label("Scroll test 14").Parent:FindFirstChild(button).Activated.fire()
+        end
+        assert(list().CanvasPosition.Y == 0)
+        if sell then click("Active (21)") else click("Enabled", gui:FindFirstChild("WatchTable", true)) end
+        typeText(query(), "scroll test")
+        list().CanvasPosition = roblox.Vector2.new(0, 770)
+        open()
+        assert(list().CanvasPosition.Y == 770)
+        list().CanvasPosition = roblox.Vector2.new(0, 825)
+        fill(sell and "Price per unit" or "Max per item", sell and "350" or "150")
+        click("Save changes")
+        assert(not app.ItemDraft and list().CanvasPosition.Y == 825 and query().Text == "scroll test")
+        if sell then
+            assert(app.SellFilter == "Active" and app.State.SellItems[14].price == 350)
+        else
+            assert(app.ItemFilter == "Enabled" and app.State.Items[14].maxGems == 150)
+        end
+        open()
+        click("Close")
+        assert(list().CanvasPosition.Y == 825)
+        typeText(query(), "test 14")
+        assert(list().CanvasPosition.Y == 0)
+        typeText(query(), "")
+        list().CanvasPosition = roblox.Vector2.new(0, 350)
+        if sell then click("All (21)") else click("All items", gui:FindFirstChild("WatchTable", true)) end
+        assert(list().CanvasPosition.Y == 0)
+    end
+    app.State.Items, app.State.SellItems = items, sales
+    window:SelectTab("Items")
+end
 edit("Robot")
 fill("Max per item", "0")
 click("Save changes")

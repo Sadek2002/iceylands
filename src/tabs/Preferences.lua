@@ -44,10 +44,11 @@ local function sessionSummary(list, services)
         if not current() then return end
         local sessionSpend = scanner and scanner.sessionSpend or 0
         local remaining = state.SessionCap > 0 and state.SessionCap - sessionSpend or math.huge
+        local floor = state.BalanceCycle and Presets.balanceFloor(state) or state.Reserve
         fill.Size = UDim2.new(state.SessionCap > 0 and math.clamp(sessionSpend / state.SessionCap, 0, 1) or 0, 0, 0, 7)
         spent.Text = gems(sessionSpend)
         balance.Text = ok and value and gems(value) or "—"
-        available.Text = ok and value and gems(math.max(0, math.min(remaining, value - state.Reserve))) or "—"
+        available.Text = ok and value and gems(math.max(0, math.min(remaining, value - floor))) or "—"
     end
     local refreshBalance = services.Window:Poll(list, renderBalance)
     if not scanner then return refreshBalance end
@@ -88,6 +89,43 @@ function Preferences.Budget(page, app)
     Layout.Text(Layout.Row(list, 26), "Always keep this much in your balance.", 12, colors.Muted)
     local cap = Components.StackedField(list, "Maximum session spending", gems(state.SessionCap), "800M")
     Layout.Text(Layout.Row(list, 26), "Use 0 for no session limit.", 12, colors.Muted)
+    local cycle = Frost.panel(left, "Balance cycle", app.Window.Compact)
+    local _, setCycle, hint = Components.Toggle(cycle, "Switch by balance", "", state.BalanceCycle, function(value)
+        return app.Window:SetAutomation("BalanceCycle", value, true)
+    end, app)
+    local low = Components.StackedField(cycle, "Sell at or below", gems(state.SellAt), "100M")
+    local high = Components.StackedField(cycle, "Buy again at", gems(state.BuyAt), "10B")
+    Components.Slider(cycle, "No sales timeout (min)", "", 0, Presets.Limits.NoSaleMinutes[2],
+        state.NoSaleMinutes, function(value)
+            state.NoSaleMinutes = value
+            app.Window:AutoSave("NoSaleMinutes")
+        end, 1, tostring, true)
+    local help = Layout.Text(Layout.Row(cycle, 64),
+        "Above the floor, buying resumes when priced stock runs out or sales stall. Each sale resets the timeout. Set 0 to disable it.",
+        12, colors.Muted)
+    help.TextWrapped = true
+    local function sync()
+        setCycle(state.BalanceCycle)
+        local floor = Presets.balanceFloor(state)
+        if not state.BalanceCycle then
+            hint.Text = "Uses your gem balance instead of the timed cycle."
+        elseif not state.SellEnabled then
+            hint.Text = "Buying  •  Keeping at least " .. gems(floor) .. " gems."
+        else
+            local current = app.Wallet.read()
+            if not current then
+                hint.Text = "Selling  •  Waiting for gem balance."
+            elseif current <= floor then
+                hint.Text = "Selling  •  Buying paused at the " .. gems(floor) .. " floor."
+            elseif state.SessionCap > 0 and app.Scanner and app.Scanner.sessionSpend >= state.SessionCap then
+                hint.Text = "Selling  •  Session spending limit reached."
+            else
+                hint.Text = "Selling  •  Buy again at " .. gems(state.BuyAt) .. "."
+            end
+        end
+    end
+    app.Window.SyncAutomation = sync
+    app.Window:Poll(cycle, sync)
     local function amount(text, key)
         local range = Presets.Limits[key]
         local value = text == "0" and 0 or Presets.Gems(text)
@@ -101,7 +139,13 @@ function Preferences.Budget(page, app)
             if not value then
                 app.Toasts:Push("Use steps of 1,000 gems.")
             elseif value ~= state[key] then
+                local previous = state[key]
                 state[key] = value
+                if state.BalanceCycle and state.BuyAt <= Presets.balanceFloor(state) then
+                    state[key], input.Text = previous, gems(previous)
+                    app.Toasts:Push("Buy again at must be above the sell threshold and reserve.")
+                    return
+                end
                 app.Window:RulesChanged(key)
                 if refresh then refresh() end
             end
@@ -109,6 +153,8 @@ function Preferences.Budget(page, app)
     end
     bind(cap, "SessionCap")
     bind(reserve, "Reserve")
+    bind(low, "SellAt")
+    bind(high, "BuyAt")
 end
 
 local function windowControls(parent, services)

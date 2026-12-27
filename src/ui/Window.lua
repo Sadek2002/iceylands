@@ -478,8 +478,24 @@ function Window:SelectTab(name)
     end
     self:Refresh()
     self.Content.ZIndex = editing and 3 or 1
+    -- Opening or closing a drawer rebuilds the page, including its scrolling frame.
+    local previous = not switching and self.RuleList
+    local offset = previous and previous.CanvasPosition
+    local group = previous and previous:GetAttribute("Group")
+    self.RuleList = nil
     self.Content:ClearAllChildren()
     tab.Mount(self.Content, self.Services)
+    local list = self.RuleList
+    if list and offset and offset.Y > 0 and group == list:GetAttribute("Group") then
+        list.CanvasPosition = offset
+        -- AutomaticCanvasSize can still be zero until the first layout pass.
+        if list.CanvasPosition.Y < offset.Y then
+            task.spawn(function()
+                task.wait()
+                if list.Parent then list.CanvasPosition = offset end
+            end)
+        end
+    end
     if switching and self.Services.State.Motion ~= false and not self.Services.LowDetail and not GuiService.ReducedMotionEnabled then
         self.Content.Position = self.Origin + UDim2.fromOffset(0, 7)
         TweenService:Create(self.Content, TweenInfo.new(0.18, Enum.EasingStyle.Quart), { Position = self.Origin }):Play()

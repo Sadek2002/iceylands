@@ -131,7 +131,10 @@ See [Auto Sell](docs/sell-feature-plan.md) for per-item pricing, full stacks and
 
 New installations start with an empty list. To keep Auto buy or Auto hop
 after restarting Roblox, turn on the desired switches and save the active
-preset. Quick controls save just the switch you change.
+preset. Quick controls save the switch and any linked automation changes.
+Turn on **Auto sell** in **Sniping → Automation**, **Quick controls** or **Sell**
+to stop Auto buy and pause Auto hop. Turning Auto sell off restores hopping
+if it was on and the buy target is still valid.
 Manually loading a preset pauses automation. Importing creates a paused copy.
 
 In **Single Item**, click **Select item** or **Change** to choose an enabled

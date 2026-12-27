@@ -40,6 +40,9 @@ function SaleReceipts:observe(state)
         self.last = before
         return
     end
+    if after.sales > before.sales and self.app.LastSaleAt then
+        self.app.LastSaleAt = os.time()
+    end
     local total, sold = 0, {}
     for key, old in pairs(before.items) do
         local new = after.items[key]

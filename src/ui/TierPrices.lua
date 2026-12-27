@@ -279,7 +279,6 @@ function TierPrices.editor(page, app)
             return
         end
         app.State.Items = items
-        app.ItemQuery, app.ItemFilter = "", "All"
         app.Window:RulesChanged()
         back()
         app.Toasts:Push("Updated " .. Constants.TierLabels[draft.tier], "success")

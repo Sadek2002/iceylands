@@ -19,6 +19,7 @@ local Purchase = Runtime.LoadModule("src/core/Purchase.lua")
 local Plaza = Runtime.LoadModule("src/core/Plaza.lua")
 
 local Targets = Runtime.LoadModule("src/core/Targets.lua")
+local Presets = Runtime.LoadModule("src/core/Presets.lua")
 local Scanner = {}
 Scanner.__index = Scanner
 
@@ -232,13 +233,27 @@ local function capture(self, version)
         or previous.unreadable ~= coverage.unreadable or previous.missingFolder ~= coverage.missingFolder) then
         self.onCoverage(coverage)
     end
+    -- Keep both scan and departure checks consistent after an early return.
+    -- Ignore stacks that still cannot fit until another purchase is made.
+    local spendable
+    if self.state.BalanceCycle then
+        local balance = self.session:balance(Wallet.read())
+        local floor = Presets.balanceFloor(self.state)
+        if not balance or balance <= floor or self.floorReached then
+            showMatches(self, nil)
+            clearWait(self)
+            return nil
+        end
+        -- A stack that cannot fit even at the return target is not a reason to sell.
+        spendable = (self.waitForSpend and balance or math.max(balance, self.state.BuyAt)) - floor
+    end
     local matches, invalid, seen = {}, 0, self.seen
     table.clear(seen)
     for _, offer in ipairs(offers) do
         -- Keep booth coverage intact, but exclude our own listings from all matches.
         if self.userId and tonumber(offer.sellerUserId) == self.userId then continue end
         local cost, malformed = matchingCost(self.state, offer)
-        if cost then
+        if cost and (not spendable or cost <= spendable) then
             -- Rows can overlap during a refresh. Match each seller/listing pair once.
             local key = offer.sellerUserId and (tostring(offer.sellerUserId) .. "/" .. offer.uid) or offer.uid
             if not seen[key] then
@@ -461,6 +476,7 @@ local function charge(self, version, match, balance, result)
         self.outcomes[key] = "bought"
         result.purchases += 1
         result.available = balance - cost
+        self.waitForSpend = false
         result.recheck = true
     else
         self.nextAttempt = os.clock() + (retry and BUSY_RETRY or ATTEMPT_COOLDOWN)
@@ -503,6 +519,11 @@ local function process(self, version, match, result)
     end
     local balance = result.available
     if not self:current(version) then return end
+    if state.BalanceCycle and cost > balance - Presets.balanceFloor(state) then
+        result.floorDenied = (result.floorDenied or 0) + 1
+        result.budgetDenied += 1
+        return
+    end
     if not Wallet.canSpend(balance, cost, self.session.spent, state.Reserve, state.SessionCap) then
         if not result.budgetOffer then
             result.budgetOffer = offer
@@ -558,6 +579,15 @@ local function run(self, version)
             self.budgetWarning = nil
         end
         result.budgetOffer, result.budgetReason = nil, nil
+        if state.BalanceCycle and not result.blocked then
+            local atFloor = result.available and result.available <= Presets.balanceFloor(state)
+            local noRoom = result.floorDenied and result.eligible == 0 and result.available < state.BuyAt
+            if atFloor or (noRoom and not self.waitForSpend) then
+                self.floorReached = true
+                clearWait(self)
+                return result
+            end
+        end
         checkIdle(self, version, result)
     end
     return result
@@ -619,6 +649,8 @@ end
 function Scanner:setState(state)
     self.generation += 1
     self.state = state
+    self.floorReached = nil
+    if not state.BalanceCycle then self.waitForSpend = false end
     self.coverage, self.preview = nil, nil
     showMatches(self, nil)
     clearWait(self)

@@ -18,6 +18,9 @@ local legacyLimits = {
     HopDelay = { 0.5, 630, 0.5 },
 }
 Presets.Limits = {
+    SellAt = { 0, 1e12, 1000 },
+    BuyAt = { 0, 1e12, 1000 },
+    NoSaleMinutes = { 0, 240, 1 },
     BuyMinutes = { 1, 240, 1 },
     SellMinutes = { 1, 240, 1 },
     ScanInterval = { 0.5, 5, 0.1 },
@@ -50,6 +53,10 @@ function Presets.Defaults()
         SessionCap = 0,
         Items = {},
         CycleEnabled = false,
+        BalanceCycle = false,
+        SellAt = 100e6,
+        BuyAt = 10e9,
+        NoSaleMinutes = 15,
         BuyMinutes = 60,
         SellMinutes = 60,
         ResumeHop = false,
@@ -230,7 +237,7 @@ function Presets.RuleKey(row)
     return itemKey(row.uid, row.tier, row.class, row.name, row.partial, row.finish, row.variants)
 end
 
-local function normalizeRows(rows, identityOnly, sell)
+local function normalizeRows(rows, identityOnly, sell, skipLegacyTiers)
     if type(rows) ~= "table" then
         return nil, "Expected an item array"
     end
@@ -255,6 +262,11 @@ local function normalizeRows(rows, identityOnly, sell)
         local price = Presets.Gems(row.price)
         local offset = sell and Presets.RapOffset(row.rapPercent) or nil
         local tier, okTier = tierOf(row)
+        if sell and tier then
+            -- Drop the entire legacy rule. Removing only its tier could change what it matches.
+            if skipLegacyTiers then continue end
+            return nil, "Choose an individual item to sell"
+        end
         local finish, okFinish = finishOf(row)
         local variants, okVariants = variantsOf(row)
         if (not identityOnly and not sell and not gems) or not (uid or name or tier) or (row.partial ~= nil and type(row.partial) ~= "boolean")
@@ -264,7 +276,7 @@ local function normalizeRows(rows, identityOnly, sell)
             or (row.uuid ~= nil and (not uid or uuid(row.uuid) ~= uid))
             or (sell and row.price ~= nil and not price)
             or (sell and row.rapPercent ~= nil and (not offset or price or row.rap ~= nil))
-            or (sell and (row.partial == true or (not class and not uid and not tier)))
+            or (sell and (row.partial == true or (not class and not uid)))
             or (tier and class and class:lower() ~= "pet")
             or (row.partial == true and (not name or uid ~= nil))
             or not okTier or not okFinish or not okVariants
@@ -285,7 +297,7 @@ local function normalizeRows(rows, identityOnly, sell)
         if row.rap ~= nil and not rap then
             return nil, "Invalid RAP for item " .. i
         end
-        result[i] = { name = name, uid = uid, class = class, tier = tier, finish = finish, rap = rap,
+        result[#result + 1] = { name = name, uid = uid, class = class, tier = tier, finish = finish, rap = rap,
             variants = variants, maxGems = gems, price = sell and price or nil, rapPercent = offset, partial = row.partial or nil,
             enabled = row.enabled ~= false and (not sell or price ~= nil or offset ~= nil),
             groupPaused = (tier and row.enabled == false and row.groupPaused == true) or nil }
@@ -301,6 +313,23 @@ function Presets.SellItems(rows)
     return normalizeRows(rows, false, true)
 end
 
+function Presets.balanceFloor(state)
+    return math.max(state.Reserve or 0, state.SellAt or 0)
+end
+
+function Presets.isSellIdentity(row)
+    return row.tier == nil and not row.partial and (row.uid ~= nil or (row.name ~= nil and row.class ~= nil))
+end
+
+function Presets.hasActiveSellRule(rows)
+    for _, row in ipairs(rows) do
+        if row.enabled ~= false and Presets.isSellIdentity(row) and (row.price or row.rapPercent) then
+            return true
+        end
+    end
+    return false
+end
+
 -- Copy only exact identities. Buy caps, manual RAP and activation never carry over.
 function Presets.copyToSell(state)
     local seen, additions, skipped = {}, {}, 0
@@ -308,11 +337,11 @@ function Presets.copyToSell(state)
     for _, row in ipairs(state.Items) do
         if row.enabled == false then continue end
         local key = Presets.RuleKey(row)
-        if seen[key] or row.partial or not (row.class or row.tier or row.uid) then
+        if seen[key] or not Presets.isSellIdentity(row) then
             skipped += 1
             continue
         end
-        local copy = { name = row.name, uid = row.uid, class = row.class, tier = row.tier,
+        local copy = { name = row.name, uid = row.uid, class = row.class,
             finish = row.finish, variants = row.variants and table.clone(row.variants), enabled = false }
         seen[key] = true
         table.insert(additions, copy)
@@ -431,7 +460,7 @@ function Presets.Validate(data)
             end
             state.Items = items
         elseif key == "SellItems" then
-            local items, err = Presets.SellItems(value)
+            local items, err = normalizeRows(value, false, true, true)
             if not items then
                 return nil, err
             end
@@ -484,6 +513,11 @@ function Presets.Validate(data)
             return nil, "Unexpected preset field"
         end
     end
+    -- Never resume a cycle that depended entirely on removed tier prices.
+    if data.SellItems and #state.SellItems < #data.SellItems and not Presets.hasActiveSellRule(state.SellItems) then
+        if state.CycleEnabled or state.BalanceCycle then state.AutoBuy, state.HopEnabled = false, false end
+        state.CycleEnabled, state.BalanceCycle, state.SellEnabled = false, false, false
+    end
     -- Old profiles could enable all three switches together. Buying takes
     -- precedence on load, and a standalone seller stays in its current plaza.
     if state.AutoBuy then state.SellEnabled = false end
@@ -493,7 +527,12 @@ function Presets.Validate(data)
     else
         state.ResumeHop = false
     end
-    if not state.AutoBuy and not state.SellEnabled then state.CycleEnabled = false end
+    if not state.AutoBuy and not state.SellEnabled then state.CycleEnabled, state.BalanceCycle = false, false end
+    if state.BalanceCycle then
+        if state.CycleEnabled or state.BuyAt <= Presets.balanceFloor(state) then
+            return nil, "Invalid balance cycle settings"
+        end
+    end
     Presets.linkSingle(state)
     if state.Mode == "Single" and not state.Single then state.HopEnabled = false end
     return state
